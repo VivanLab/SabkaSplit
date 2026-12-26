@@ -63,7 +63,10 @@ label{display:block;font-size:13px;color:var(--muted);margin:9px 0 4px;font-weig
 .entry:last-child{border-bottom:0}
 .entry .ic{font-size:20px;width:40px;height:40px;border-radius:12px;background:var(--brand-soft);
   display:flex;align-items:center;justify-content:center;flex:none}
-.entry .grow{flex:1;min-width:0}.entry .desc{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.entry .grow{flex:1;min-width:0}.entry .descrow{display:flex;align-items:center;gap:5px;min-width:0}
+.entry .desc{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.entry-photo-icon{display:inline-flex;flex:none;width:16px;height:16px;color:var(--brand)}
+.entry-photo-icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .entry .amt{text-align:right}.entry .mine{font-weight:800;font-size:17px}
 .tabs{display:flex;gap:8px;margin:10px 0;overflow-x:auto}
 .tabs button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;
@@ -910,3 +913,34 @@ html[data-theme="light"] .sheet .panel{background:var(--bg)}
 #ptr-indicator.ptr-busy .ptr-spin{animation:ptrspin .8s linear infinite}
 @keyframes ptrspin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){#ptr-indicator{transition:none}#ptr-indicator.ptr-busy .ptr-spin{animation:none}}
+
+/* Entry Save pill + category picker (tk-v1.12.8 queued) */
+.sheethead.entry-head{grid-template-columns:44px 1fr auto}
+.save-pill{min-width:76px;height:44px;padding:0 18px;border:0;border-radius:999px;background:var(--brand-grad);color:var(--on-accent);font-size:16px;font-weight:900;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;box-shadow:var(--shadow)}
+.save-pill:disabled{opacity:.72;cursor:wait}
+.save-pill.saving::before{content:"";width:15px;height:15px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:save-spin .7s linear infinite}
+@keyframes save-spin{to{transform:rotate(360deg)}}
+.category-picker{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.52);display:flex;align-items:flex-end;justify-content:center}
+.category-picker-panel{width:100%;max-width:640px;max-height:88dvh;overflow-y:auto;background:var(--bg);color:var(--ink);border-radius:22px 22px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+.category-picker-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:18px}
+.category-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.category-choice{min-height:52px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);font-size:15px;font-weight:800;cursor:pointer;display:flex;align-items:center;gap:9px;padding:10px 12px;text-align:left}
+.category-choice:active{background:var(--brand-soft)}
+@media (max-width:420px){.sheethead.entry-head{grid-template-columns:38px 1fr auto}.save-pill{min-width:70px;height:38px;padding:0 15px;font-size:15px}}
+
+/* Sign-in warning + install/Android guide (tk-v1.12.8 queued) */
+.auth-warning{flex:none;text-align:center;color:var(--muted);font-size:12px;line-height:1.45;margin:10px 2px 0}
+.install-guide{flex:none;margin-top:10px;border:1px solid var(--line);border-radius:14px;background:var(--card);padding:10px 12px;font-size:13.5px;line-height:1.5;color:var(--ink)}
+.install-guide summary{font-weight:800;cursor:pointer;list-style:none;text-align:center}
+.install-guide summary::-webkit-details-marker{display:none}
+.install-guide p{margin:8px 0 0;color:var(--muted)}
+.install-guide ol{margin:8px 0 0;padding-left:20px;color:var(--muted)}
+.install-guide li{margin:5px 0}
+.auth-wrap .install-guide{max-height:38dvh;overflow-y:auto}
+.auth-wrap:has(.install-guide[open]) .auth-hero{display:none}
+.auth-wrap:has(.install-guide[open]) .auth-foot{display:none}
+body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{display:none}
+.android-app{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.android-download{display:flex;width:100%;margin-top:8px;text-decoration:none;justify-content:center}
+.android-app .install-guide{margin-top:8px}
+.card .install-guide{margin:10px 0}

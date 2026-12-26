@@ -54,7 +54,7 @@ function makeEnv() {
   const db = new DatabaseSync(':memory:');
   for (const f of ['0001_init.sql', '0002_google_login.sql', '0003_friends.sql',
     '0004_list_icon_color.sql', '0005_offline_client_uuid.sql',
-    '0006_password_reset_tokens.sql', '0008_entry_photos.sql']) {
+    '0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -103,6 +103,7 @@ test('photo API: attach, member view, non-member blocked, export, delete cascade
 
   const detail = await call(`/api/lists/${listId}`, { cookie: a.cookie });
   assert.equal(detail.data.entries[0].has_photo, true);
+  assert.ok(!('data' in detail.data.entries[0]), 'list detail carries has_photo only, no photo blob');
   assert.equal(detail.data.entries[0].photo_mime, 'image/avif');
   assert.equal(detail.data.entries[0].photo_bytes, 200);
 
@@ -144,6 +145,14 @@ test('photo API: attach, member view, non-member blocked, export, delete cascade
   assert.equal(expRes.data.lists[0].entries[0].photo.mime, 'image/avif');
   assert.equal(expRes.data.lists[0].entries[0].photo.data_base64, photo.data_base64);
 
+  const noPhoto = await call(`/api/lists/${listId}/entries`, { method: 'POST', cookie: a.cookie, body: {
+    type: 'expense', description: 'No photo', amount_paise: 100, payer_id: idA,
+    entry_date: '2026-12-26', split_type: 'equal', parts: [{ member_id: idA }],
+  } });
+  assert.equal(noPhoto.status, 201);
+  const mixedDetail = await call(`/api/lists/${listId}`, { cookie: a.cookie });
+  assert.equal(mixedDetail.data.entries.find((e) => e.description === 'No photo').has_photo, false);
+
   // Remove via PATCH photo:null
   const patch = await call(`/api/lists/${listId}/entries/${entryId}`, { method: 'PATCH', cookie: a.cookie, body: {
     type: 'expense', description: 'Bill with photo', amount_paise: 50000, payer_id: idA,
@@ -162,13 +171,16 @@ test('photo API: attach, member view, non-member blocked, export, delete cascade
   assert.equal(db.prepare('SELECT COUNT(*) c FROM entry_photos').get().c, 1, 'delete entry deletes its photo');
 });
 
-test('photo: UI markers + version tk-v1.12.7', () => {
+test('photo: UI markers + version tk-v1.12.8', () => {
+  assert.ok(app.includes('entry-photo-icon'));
+  assert.ok(app.includes('Receipt photo attached'));
+  assert.ok(app.includes('x.payload?.photo'), 'offline pending photo shows icon');
   assert.ok(app.includes('Upload Bill'));
   assert.ok(app.includes('compressReceiptPhoto'));
   assert.ok(app.includes('detail-photo'));
-  assert.ok(index.includes('/photo.js?v=tk-v1.12.7'));
-  assert.ok(sw.includes("'/photo.js?v=tk-v1.12.7'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.7'"));
+  assert.ok(index.includes('/photo.js?v=tk-v1.12.8'));
+  assert.ok(sw.includes("'/photo.js?v=tk-v1.12.8'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.8'"));
   // Auto crop ke baad sirf crop area upload: moderate confidence quad
   // bhi lagta hai, Full sirf user tap par, margin na ke barabar, aur
   // warped canvas hi compress hota hai.

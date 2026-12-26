@@ -1,7 +1,7 @@
 // SabkaSplit service worker. Bump CACHE_VERSION on every deploy that
 // changes the app shell, so phones get the new version (not a stale shell).
-const CACHE_VERSION = 'tk-v1.12.7';
-const SHELL = ['/', '/index.html', '/style.css?v=tk-v1.12.7', '/app.js?v=tk-v1.12.7', '/names.js?v=tk-v1.12.7', '/calc.js?v=tk-v1.12.7', '/photo.js?v=tk-v1.12.7', '/activity.js?v=tk-v1.12.7', '/balances.js?v=tk-v1.12.7', '/entry-detail.js?v=tk-v1.12.7', '/route.js?v=tk-v1.12.7', '/update.js?v=tk-v1.12.7', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+const CACHE_VERSION = 'tk-v1.12.8';
+const SHELL = ['/', '/index.html', '/style.css?v=tk-v1.12.8', '/app.js?v=tk-v1.12.8', '/names.js?v=tk-v1.12.8', '/calc.js?v=tk-v1.12.8', '/photo.js?v=tk-v1.12.8', '/activity.js?v=tk-v1.12.8', '/balances.js?v=tk-v1.12.8', '/entry-detail.js?v=tk-v1.12.8', '/route.js?v=tk-v1.12.8', '/update.js?v=tk-v1.12.8', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 // Heavy lazy libs (receipt/autocrop/qrcode/pdf ~141KB) precache NAHI hote:
 // pehle istemal par load hokar staleWhileRevalidate se cache ho jate hain.
 // qrcode.js / receipt.js / autocrop.js are lazy-loaded on demand and cached then.

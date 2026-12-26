@@ -22,3 +22,14 @@ migrations_dir = "migrations"
 #   wrangler secret put TURNSTILE_SECRET
 # Secret set hote hi signup par Turnstile token lazmi ho jayega
 # (frontend widget jodna baki rahega — README dekho).
+
+[vars]
+# Owner uploaded SabkaSplit.apk (809KB, v1.1.0) to Google Drive and shared
+# the link 2026-12-26; verified public (title "SabkaSplit.apk", Download shown).
+ANDROID_APK_DRIVE_URL = "https://drive.google.com/file/d/19sMbE92G5CQdXzqQwTYr9MQ94Cv9g0vY/view?usp=drivesdk"
+# Set to "1" to make the daily inactive-cleanup cron only count, not delete.
+INACTIVE_CLEANUP_DRY_RUN = ""
+
+[triggers]
+# Daily 04:20 IST (22:50 UTC): delete accounts inactive for 2 years.
+crons = ["50 22 * * *"]

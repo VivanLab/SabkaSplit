@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeSplits, computeBalances, minimizeSettlements, suggestCategory } from '../src/money.js';
+import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, CATEGORIES } from '../src/money.js';
 
 const sum = (rows) => rows.reduce((s, r) => s + r.amount_paise, 0);
 
@@ -100,10 +100,23 @@ test('4-member trip: balances zero-sum, settlement minimized and settles fully',
 });
 
 test('category suggestion avoids Other for common words', () => {
-  assert.equal(suggestCategory('Petrol pump'), 'travel');
+  assert.equal(suggestCategory('Petrol pump'), 'fuel');
   assert.equal(suggestCategory('Hotel Manali'), 'stay');
   assert.equal(suggestCategory('Dinner dhaba'), 'khana');
   assert.equal(suggestCategory('Small blanket'), 'shopping');
   assert.equal(suggestCategory('Fire Works'), 'fun');
+  assert.equal(suggestCategory('Kirana rashan sabzi'), 'groceries');
+  assert.equal(suggestCategory('Train ticket'), 'travel');
+  assert.equal(suggestCategory('Ghar kiraya'), 'rent');
+  assert.equal(suggestCategory('Bijli bill'), 'bills');
+  assert.equal(suggestCategory('School fees'), 'education');
+  assert.equal(suggestCategory('Birthday gift'), 'gifts');
+  assert.equal(suggestCategory('Office printing'), 'work');
+  assert.equal(suggestCategory('Late fee penalty'), 'fees');
+  assert.equal(suggestCategory('Dawai pharmacy'), 'health');
+  assert.equal(suggestCategory('Plumber repair'), 'ghar');
   assert.equal(suggestCategory('Kuch bhi xyz'), 'other');
+  assert.deepEqual(CATEGORIES.map((c) => c.key),
+    ['khana','groceries','travel','fuel','stay','shopping','ghar','rent','bills','health','education','fun','gifts','work','fees','other'],
+    'old khana/ghar keys preserved, new categories added');
 });

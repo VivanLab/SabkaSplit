@@ -11,13 +11,19 @@
   'use strict';
 
   const CATEGORY_WORDS = [
-    ['health', ['pharmacy', 'medical', 'chemist', 'hospital', 'clinic', 'diagnostic', 'lab']],
-    ['khana', ['restaurant', 'dhaba', 'haveli', 'cafe', 'coffee', 'pizza', 'burger', 'food', 'kitchen', 'bakery', 'sweets', 'mithai', 'chai', 'tea', 'paratha', 'diner', 'eatery', 'biryani', 'thali']],
-    ['stay', ['hotel', 'resort', 'homestay', 'lodge', 'inn', 'rooms', 'stay', 'airbnb', 'oyo']],
-    ['travel', ['petrol', 'diesel', 'fuel', 'pump', 'cab', 'taxi', 'toll', 'parking', 'airlines', 'railway', 'irctc', 'uber', 'ola']],
-    ['ghar', ['kirana', 'grocery', 'provision', 'vegetables', 'sabzi', 'milk', 'dairy']],
-    ['shopping', ['mart', 'store', 'shop', 'bazaar', 'market', 'mall', 'garments', 'textiles', 'electronics', 'supermarket']],
-    ['fun', ['cinema', 'movie', 'theatre', 'theater', 'pvr', 'inox', 'game', 'park']],
+    ['fuel', ['petrol','diesel','fuel','cng','pump','filling station']],
+    ['groceries', ['kirana','grocery','groceries','provision','vegetables','sabzi','milk','dairy','supermarket','bigbasket','blinkit','zepto']],
+    ['bills', ['electricity','electric bill','water bill','gas bill','lpg','broadband','wifi','internet','recharge','utility']],
+    ['education', ['school','college','tuition','coaching','stationery','books','admission']],
+    ['gifts', ['gift','gifts','tohfa','shagun']],
+    ['health', ['pharmacy','medical','chemist','hospital','clinic','diagnostic','lab']],
+    ['khana', ['restaurant','dhaba','haveli','cafe','coffee','pizza','burger','food','kitchen','bakery','sweets','mithai','chai','tea','paratha','diner','eatery','biryani','thali']],
+    ['stay', ['hotel','resort','homestay','lodge','inn','rooms','stay','airbnb','oyo','guest house']],
+    ['travel', ['cab','taxi','toll','parking','airlines','railway','irctc','uber','ola','rapido','metro']],
+    ['shopping', ['mart','store','shop','bazaar','market','mall','garments','textiles','electronics']],
+    ['work', ['office','printing','xerox','courier','business']],
+    ['fees', ['fees','fee','penalty','challan','service charge']],
+    ['fun', ['cinema','movie','theatre','theater','pvr','inox','game','park']],
   ];
 
   function suggestCategory(text) {

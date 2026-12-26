@@ -87,13 +87,13 @@ test('detail UI wiring: tap opens detail, menu Edit/Duplicate/Delete, duplicate 
     'entry_date: opts.duplicate ? today() : existing.entry_date',
     'const editing = !!existing && !opts.duplicate;',
     "editing ? 'Edit entry' : 'New ' + draft.type",
-    'Duplicate ready — date is today, check and tap ✓ to save',
+    'Duplicate ready — date is today, check and tap Save',
   ]) assert.ok(app.includes(marker), marker);
   // Entry tap ab seedha edit sheet nahi kholta (detail pehle).
   assert.ok(!app.includes("if (entry) openEntrySheet(entry);"));
   for (const marker of ['.detail-card', '.detail-menu', '.you-badge', '.detail-person']) {
     assert.ok(css.includes(marker), marker);
   }
-  assert.ok(index.includes('/entry-detail.js?v=tk-v1.12.7'));
-  assert.ok(sw.includes("'/entry-detail.js?v=tk-v1.12.7'"));
+  assert.ok(index.includes('/entry-detail.js?v=tk-v1.12.8'));
+  assert.ok(sw.includes("'/entry-detail.js?v=tk-v1.12.8'"));
 });

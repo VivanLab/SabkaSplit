@@ -12,10 +12,25 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'tk-v1.12.7';
+const APP_VERSION = 'tk-v1.12.8';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
+const INACTIVE_DELETE_MS = 730 * 24 * 60 * 60 * 1000; // 2 years
+const ACTIVITY_TOUCH_MS = 24 * 60 * 60 * 1000; // last_active at most daily
+// Real Android APK download (Google Drive). Owner uploads SabkaSplit.apk to
+// Drive, shares "anyone with the link", and sets this Worker var. Empty =
+// UI honestly shows "coming soon"; never invent a Drive URL in code.
+const androidDriveUrl = (env) => {
+  const u = String(env.ANDROID_APK_DRIVE_URL || '').trim();
+  return /^https:\/\/drive\.google\.com\//.test(u) ? u : '';
+};
+const appConfig = (env) => ({
+  version: APP_VERSION,
+  google_login: googleConfigured(env),
+  email_reset: emailResetConfigured(env),
+  android_drive_url: androidDriveUrl(env),
+});
 
 export default {
   async fetch(request, env) {
@@ -60,6 +75,15 @@ export default {
       return new Response(res.body, { status: res.status, headers: h });
     }
     return new Response('SabkaSplit API is running. Frontend assets binding missing.', { status: 200 });
+  },
+  // Daily cron (wrangler.toml [triggers]): delete accounts inactive for
+  // 2 years. Set INACTIVE_CLEANUP_DRY_RUN=1 to only count candidates.
+  async scheduled(event, env, ctx) {
+    const job = cleanupInactiveAccounts(env, {
+      dryRun: String(env.INACTIVE_CLEANUP_DRY_RUN || '') === '1',
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(job);
+    return job;
   },
 };
 
@@ -181,8 +205,13 @@ async function currentUser(request, env) {
   const match = cookie.match(/tk_session=([^;]+)/);
   if (!match) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.name, u.email, u.upi_id, u.google_sub, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT u.id, u.name, u.email, u.upi_id, u.google_sub, u.username, u.last_active_at
+     FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`).bind(await sha256Hex(match[1]), now()).first();
+  if (row && (!row.last_active_at || now() - row.last_active_at > ACTIVITY_TOUCH_MS)) {
+    await touchActivity(env, row.id);
+    row.last_active_at = now();
+  }
   return row || null;
 }
 
@@ -191,6 +220,73 @@ const publicUser = (u) => ({
   username: u.username || null,
   google: Boolean(u.google_sub),
 });
+
+async function touchActivity(env, userId) {
+  await env.DB.prepare('UPDATE users SET last_active_at = ? WHERE id = ?')
+    .bind(now(), userId).run();
+}
+
+// Shared account erasure (manual delete + 2-year inactive cleanup):
+// personal data erased, sole-member lists deleted, owned shared lists pass
+// to the next member, shared ledger keeps a "Deleted user" placeholder so
+// other members' balances/history never silently change.
+async function eraseAccount(env, userId) {
+  const { results: memberships } = await env.DB.prepare(
+    `SELECT m.list_id, m.role,
+            (SELECT COUNT(*) FROM list_members x WHERE x.list_id = m.list_id) AS member_count
+     FROM list_members m WHERE m.user_id = ?`).bind(userId).all();
+  for (const m of memberships) {
+    if (m.member_count <= 1) {
+      await env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(m.list_id).run();
+    } else if (m.role === 'owner') {
+      const nextOwner = await env.DB.prepare(
+        `SELECT user_id FROM list_members WHERE list_id = ? AND user_id <> ?
+         ORDER BY joined_at LIMIT 1`).bind(m.list_id, userId).first();
+      if (nextOwner) {
+        await env.DB.batch([
+          env.DB.prepare('UPDATE lists SET owner_id = ? WHERE id = ?').bind(nextOwner.user_id, m.list_id),
+          env.DB.prepare(`UPDATE list_members SET role = 'owner' WHERE list_id = ? AND user_id = ?`)
+            .bind(m.list_id, nextOwner.user_id),
+        ]);
+      }
+    }
+  }
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM entry_photos WHERE created_by = ?').bind(userId),
+    env.DB.prepare('DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?').bind(userId, userId),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').bind(userId),
+    env.DB.prepare(
+      `UPDATE users SET name = 'Deleted user',
+         email = 'deleted-' || id || '@deleted.travelkhata.invalid',
+         password_hash = ?, recovery_hash = ?, upi_id = NULL,
+         username = NULL, google_sub = NULL, last_active_at = NULL
+       WHERE id = ?`).bind(GOOGLE_ONLY, GOOGLE_ONLY, userId),
+  ]);
+}
+
+// Accounts with no activity for 2 years are deleted with their personal
+// data. Dry-run only counts. Tombstones (already deleted) are excluded;
+// a small daily limit keeps one cron run bounded and safe.
+async function cleanupInactiveAccounts(env, { at = now(), dryRun = false, limit = 100 } = {}) {
+  const cutoff = at - INACTIVE_DELETE_MS;
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM users
+     WHERE last_active_at IS NOT NULL AND last_active_at < ?
+       AND email NOT LIKE 'deleted-%@deleted.travelkhata.invalid'
+     ORDER BY last_active_at ASC LIMIT ?`).bind(cutoff, limit).all();
+  if (dryRun) return { dry_run: true, candidates: results.length, deleted: 0, cutoff };
+  let deleted = 0;
+  for (const u of results) {
+    // Re-check right before erasing: a login in between must save them.
+    const fresh = await env.DB.prepare('SELECT last_active_at FROM users WHERE id = ?')
+      .bind(u.id).first();
+    if (!fresh || !fresh.last_active_at || fresh.last_active_at >= cutoff) continue;
+    await eraseAccount(env, u.id);
+    deleted++;
+  }
+  return { dry_run: false, candidates: results.length, deleted, cutoff };
+}
 
 // ---------- usernames + friends ----------
 const validUsername = (u) => /^[a-z0-9_]{3,20}$/.test(u);
@@ -446,8 +542,8 @@ async function googleCallback(request, env, url) {
       const name = String(claims.name || '').trim() || email.split('@')[0];
       const username = await generateUsername(env, name, email);
       await env.DB.prepare(
-        'INSERT INTO users (id, name, email, password_hash, recovery_hash, upi_id, google_sub, username, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)')
-        .bind(userId, name, email, GOOGLE_ONLY, GOOGLE_ONLY, claims.sub, username, now()).run();
+        'INSERT INTO users (id, name, email, password_hash, recovery_hash, upi_id, google_sub, username, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)')
+        .bind(userId, name, email, GOOGLE_ONLY, GOOGLE_ONLY, claims.sub, username, now(), now()).run();
       user = { id: userId, name, email, google_sub: claims.sub, username };
     }
   }
@@ -456,6 +552,7 @@ async function googleCallback(request, env, url) {
     location: join && /^[A-Za-z0-9_-]{8,64}$/.test(join) ? `/join/${join}` : '/',
   });
   clearOauthCookies(headers);
+  await touchActivity(env, user.id);
   headers.append('set-cookie', await createSession(env, user.id));
   return new Response(null, { status: 302, headers });
 }
@@ -587,7 +684,7 @@ async function handleApi(request, env, url) {
   if (path === '/api/version') return json({ version: APP_VERSION });
   // Frontend ko batao Google button active hai ya "jald aa raha hai".
   if (path === '/api/config' && method === 'GET') {
-    return json({ version: APP_VERSION, google_login: googleConfigured(env), email_reset: emailResetConfigured(env) }, 200, { 'cache-control': 'private, max-age=30' });
+    return json(appConfig(env), 200, { 'cache-control': 'private, max-age=30' });
   }
   if (path === '/api/auth/google/start' && method === 'GET') return googleStart(request, env, url);
   if (path === '/api/auth/google/callback' && method === 'GET') return googleCallback(request, env, url);
@@ -623,11 +720,11 @@ async function handleApi(request, env, url) {
     const recoveryCode = makeRecoveryCode();
     const userId = uid();
     await env.DB.prepare(
-      'INSERT INTO users (id, name, email, password_hash, recovery_hash, upi_id, username, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(userId, name, email, await hashPassword(password), await hashPassword(recoveryCode), upiId, username, now()).run();
+      'INSERT INTO users (id, name, email, password_hash, recovery_hash, upi_id, username, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(userId, name, email, await hashPassword(password), await hashPassword(recoveryCode), upiId, username, now(), now()).run();
     const cookie = await createSession(env, userId);
     // Recovery code dikhaya jata hai SIRF EK BAAR. Email/SMS nahi hai (₹0 design).
-    return json({ user: { id: userId, name, email, upi_id: upiId, username }, lists: [], version: APP_VERSION, google_login: googleConfigured(env), email_reset: emailResetConfigured(env), recovery_code: recoveryCode }, 201, { 'set-cookie': cookie });
+    return json({ user: { id: userId, name, email, upi_id: upiId, username }, lists: [], ...appConfig(env), recovery_code: recoveryCode }, 201, { 'set-cookie': cookie });
   }
 
   if (path === '/api/login' && method === 'POST') {
@@ -637,7 +734,7 @@ async function handleApi(request, env, url) {
     // blocked ho to password verify phir bhi nahi hota.
     const [allowed, user] = await Promise.all([
       rateLimit(env, `login:${clientIp(request)}:${email}`, 10, 15 * 60 * 1000),
-      env.DB.prepare('SELECT id, name, email, upi_id, google_sub, username, password_hash FROM users WHERE email = ?').bind(email).first(),
+      env.DB.prepare('SELECT id, name, email, upi_id, google_sub, username, password_hash, last_active_at FROM users WHERE email = ?').bind(email).first(),
     ]);
     if (!allowed) {
       const rl = await env.DB.prepare('SELECT window_start FROM rate_limits WHERE key = ?')
@@ -656,9 +753,11 @@ async function handleApi(request, env, url) {
     // me hi — client ko alag /api/lists call nahi karni padti.
     const [cookie, fullUser, lists] = await Promise.all([
       createSession(env, user.id), ensureUsername(env, user), listsWithBalances(env, user.id),
+      // Activity touch sirf purana ho tab — fresh login par extra query nahi.
+      (!user.last_active_at || now() - user.last_active_at > ACTIVITY_TOUCH_MS)
+        ? touchActivity(env, user.id) : Promise.resolve(),
     ]);
-    return json({ user: publicUser(fullUser), lists, version: APP_VERSION,
-      google_login: googleConfigured(env), email_reset: emailResetConfigured(env),
+    return json({ user: publicUser(fullUser), lists, ...appConfig(env),
       overall_net_paise: lists.reduce((sum, l) => sum + l.my_net_paise, 0) },
       200, { 'set-cookie': cookie });
   }
@@ -679,9 +778,8 @@ async function handleApi(request, env, url) {
     await env.DB.prepare('UPDATE users SET password_hash = ?, recovery_hash = ? WHERE id = ?')
       .bind(await hashPassword(newPassword), await hashPassword(newCode), user.id).run();
     await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
-    const [cookie, lists] = await Promise.all([createSession(env, user.id), listsWithBalances(env, user.id)]);
-    return json({ user: publicUser(user), lists, version: APP_VERSION,
-      google_login: googleConfigured(env), email_reset: emailResetConfigured(env),
+    const [cookie, lists] = await Promise.all([createSession(env, user.id), listsWithBalances(env, user.id), touchActivity(env, user.id)]);
+    return json({ user: publicUser(user), lists, ...appConfig(env),
       recovery_code: newCode }, 200, { 'set-cookie': cookie });
   }
 
@@ -742,8 +840,7 @@ async function handleApi(request, env, url) {
     // Boot par login screen ko config chahiye; bootstrap ke 401 me hi de do,
     // taaki client ko dusri /api/config call na karni pade.
     if (path === '/api/bootstrap' && method === 'GET') {
-      return json({ error: 'Please log in first', version: APP_VERSION,
-        google_login: googleConfigured(env), email_reset: emailResetConfigured(env) }, 401);
+      return json({ error: 'Please log in first', ...appConfig(env) }, 401);
     }
     return bad('Please log in first', 401);
   }
@@ -759,7 +856,7 @@ async function handleApi(request, env, url) {
   // One call for app boot: config + user + lists (was 3 sequential calls).
   if (path === '/api/bootstrap' && method === 'GET') {
     const lists = await listsWithBalances(env, me.id);
-    return json({ version: APP_VERSION, google_login: googleConfigured(env), email_reset: emailResetConfigured(env),
+    return json({ ...appConfig(env),
       user: publicUser(me), lists,
       // Additive (old clients ignore it): viewer's net across all lists.
       // Client still sums merged lists so offline pending entries adjust it.
@@ -846,37 +943,7 @@ async function handleApi(request, env, url) {
     } else if (!(await verifyPassword(String(body.password || ''), user.password_hash))) {
       return bad('Password is wrong', 401);
     }
-    const { results: memberships } = await env.DB.prepare(
-      `SELECT m.list_id, m.role,
-              (SELECT COUNT(*) FROM list_members x WHERE x.list_id = m.list_id) AS member_count
-       FROM list_members m WHERE m.user_id = ?`).bind(me.id).all();
-    for (const m of memberships) {
-      if (m.member_count <= 1) {
-        await env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(m.list_id).run();
-      } else if (m.role === 'owner') {
-        const nextOwner = await env.DB.prepare(
-          `SELECT user_id FROM list_members WHERE list_id = ? AND user_id <> ?
-           ORDER BY joined_at LIMIT 1`).bind(m.list_id, me.id).first();
-        if (nextOwner) {
-          await env.DB.batch([
-            env.DB.prepare('UPDATE lists SET owner_id = ? WHERE id = ?').bind(nextOwner.user_id, m.list_id),
-            env.DB.prepare(`UPDATE list_members SET role = 'owner' WHERE list_id = ? AND user_id = ?`)
-              .bind(m.list_id, nextOwner.user_id),
-          ]);
-        }
-      }
-    }
-    await env.DB.batch([
-      env.DB.prepare('DELETE FROM entry_photos WHERE created_by = ?').bind(me.id),
-      env.DB.prepare('DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?').bind(me.id, me.id),
-      env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(me.id),
-      env.DB.prepare(
-        `UPDATE users SET name = 'Deleted user',
-           email = 'deleted-' || id || '@deleted.travelkhata.invalid',
-           password_hash = ?, recovery_hash = ?, upi_id = NULL,
-           username = NULL, google_sub = NULL
-         WHERE id = ?`).bind(GOOGLE_ONLY, GOOGLE_ONLY, me.id),
-    ]);
+    await eraseAccount(env, me.id);
     return json({ ok: true, deleted: true }, 200,
       { 'set-cookie': 'tk_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0' });
   }

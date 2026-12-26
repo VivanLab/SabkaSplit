@@ -60,6 +60,13 @@ def execute(code: str) -> dict:
 def main() -> int:
     toml = open(os.path.join(ROOT, "wrangler.toml")).read()
     db_id = re.search(r'database_id\s*=\s*"([^"]+)"', toml).group(1)
+    vars_section = re.search(r'\[vars\](.*?)(?=\n\[|\Z)', toml, re.S)
+    plain_vars = {}
+    if vars_section:
+        for k, v in re.findall(r'^([A-Z_][A-Z0-9_]*)\s*=\s*"([^"]*)"', vars_section.group(1), re.M):
+            plain_vars[k] = v
+    crons = re.findall(r'crons\s*=\s*\[([^\]]*)\]', toml)
+    cron_list = re.findall(r'"([^"]+)"', crons[0]) if crons else []
     if db_id == "REPLACE_AFTER_D1_CREATE":
         print("database_id placeholder hai — pehle D1 banao", file=sys.stderr)
         return 1
@@ -138,16 +145,16 @@ async () => {
     # Phase 3: modules + PUT worker with completion JWT.
     phase2 = """
 async () => {
-  const MODS=%s, DB_ID=%s, JWT=%s;
+  const MODS=%s, DB_ID=%s, JWT=%s, PLAIN_VARS=%s, CRONS=%s;
 %s
   let completion=JWT;
   let keep=[];
   try{const cur=await cloudflare.request({method:'GET',
     path:`/accounts/${accountId}/workers/scripts/travel-khata/settings`});
-    keep=(cur.result.bindings||[]).filter(b=>b.type==='secret_text'||b.type==='plain_text');
+    keep=(cur.result.bindings||[]).filter(b=>b.type==='secret_text'||(b.type==='plain_text'&&!(b.name in PLAIN_VARS)));
   }catch(e){keep=[];}
   const metadata={main_module:'worker.js',compatibility_date:'2026-12-01',
-    bindings:[{type:'d1',name:'DB',id:DB_ID},{type:'assets',name:'ASSETS'},...keep],
+    bindings:[{type:'d1',name:'DB',id:DB_ID},{type:'assets',name:'ASSETS'},...keep,...Object.entries(PLAIN_VARS).map(([name,text])=>({type:'plain_text',name,text}))],
     assets:{jwt:completion,config:{not_found_handling:'single-page-application',
       run_worker_first:true}}};
   const form=new FormData();
@@ -156,15 +163,19 @@ async () => {
     form.append(name,new Blob([raw],{type:'application/javascript+module'}),name);}
   const put=await cloudflare.request({method:'PUT',
     path:`/accounts/${accountId}/workers/scripts/travel-khata`,body:form});
+  let schedules=null;
+  if(CRONS.length){try{const sc=await cloudflare.request({method:'PUT',
+    path:`/accounts/${accountId}/workers/scripts/travel-khata/schedules`,
+    body:CRONS.map(cron=>({cron}))});schedules=sc.result;}catch(e){schedules='schedules-error: '+e.message;}}
   let sub=null;
   try{const s=await cloudflare.request({method:'POST',
     path:`/accounts/${accountId}/workers/scripts/travel-khata/subdomain`,
     body:{enabled:true}});sub=s.result;}catch(e){sub='subdomain-error: '+e.message;}
   return {deployed:true,script_id:put.result&&put.result.id,
     etag:put.result&&put.result.etag,subdomain:sub,
-    preserved_bindings:keep.map(b=>b.name)};
+    preserved_bindings:keep.map(b=>b.name),plain_vars:Object.keys(PLAIN_VARS),schedules};
 }
-""" % (json.dumps(mods), json.dumps(db_id), json.dumps(completion), GUNZIP_JS)
+""" % (json.dumps(mods), json.dumps(db_id), json.dumps(completion), json.dumps(plain_vars), json.dumps(cron_list), GUNZIP_JS)
     result = execute(phase2)
     print(json.dumps(result, indent=1)[:2000])
     return 0 if result.get("deployed") else 1

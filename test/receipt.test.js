@@ -47,7 +47,7 @@ test('restaurant bill with GST: subtotal/tax not picked, total payable picked', 
   assert.equal(r.category, 'khana');
 });
 
-test('petrol slip: amount line, pump name, travel category', () => {
+test('petrol slip: amount line, pump name, fuel category', () => {
   const r = parseReceiptText(`
     INDIAN OIL PETROL PUMP
     NH-44, Karnal
@@ -59,7 +59,7 @@ test('petrol slip: amount line, pump name, travel category', () => {
   `);
   assert.equal(r.amount_paise, 100000);
   assert.equal(r.date, '2026-12-22');
-  assert.equal(r.category, 'travel');
+  assert.equal(r.category, 'fuel');
 });
 
 test('total on next line after label still found', () => {
@@ -71,7 +71,7 @@ test('total on next line after label still found', () => {
     106.00
   `);
   assert.equal(r.amount_paise, 10600);
-  assert.equal(r.category, 'shopping');
+  assert.equal(r.category, 'groceries');
 });
 
 test('messy OCR with no clear total: largest amount, medium confidence', () => {

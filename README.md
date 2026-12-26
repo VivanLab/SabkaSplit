@@ -7,8 +7,7 @@ signup. No ads, no Premium paywall, no payment gateway — UPI settlement via
 QR + `upi://` deep link, money moves bank-to-bank outside the app.
 
 **Status: LIVE at https://travel-khata.wingames.workers.dev
-(version `tk-v1.12.7`, verified 2026-12-26 — Upload Bill + Scan Bill, pull-to-refresh,
-migration `0008_entry_photos.sql` applied live). Google sign-in code is live
+(live version `tk-v1.12.8`, deployed+verified 2026-12-26 — entry photo icon, expanded categories, Save pill, category-on-save, fast duplicate-safe save, 2-year inactive-account deletion (migration `0009_last_active.sql` + daily cron 04:20 IST, existing users' clock starts at migration), sign-in inactivity warning + iPhone/Android shortcut guide, Android APK Drive-download section (sign-in + Account, `ANDROID_APK_DRIVE_URL` set 2026-12-26 to owner's Drive link for `SabkaSplit.apk` 809KB v1.1.0, verified public with Download shown); migration `0009_last_active.sql` applied live 2026-12-26, cron `50 22 * * *` UTC = 04:20 IST set live; migration `0008_entry_photos.sql` applied live earlier). Google sign-in code is live
 but NOT configured yet (no OAuth client/secrets) — button shows "Google
 login coming soon" until `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` Worker
 secrets are set (steps below).**
@@ -851,7 +850,7 @@ tab neeche kheenchne par indicator aata hai, threshold par chhodne se
 sirf data fresh hota hai (full reload nahi, wahi screen rehti hai),
 offline par toast aata hai.
 
-## Update 2026-12-26 (tk-v1.12.7 LOCAL ONLY — NOT deployed)
+## Update 2026-12-26 (tk-v1.12.7 crop padding + photo viewer + 20KB)
 - User: crop view chhota karo full photo dikhe, full photo open me close +
   mobile fit + download, compression 30 -> 20KB max best quality. No deploy.
 - Crop stage smaller (max 480px, reserved height badha) + 28px padding,
@@ -862,4 +861,28 @@ offline par toast aata hai.
 - Compression max 20KB (20480 bytes) binary-search best quality
   AVIF -> WebP -> JPEG; server new-upload cap 20KB. Purani 30KB tak ki
   photos ab bhi khulti/download hoti hain (GET par cap nahi).
-- Live remains tk-v1.12.6 until user says deploy.
+- Deployed live tk-v1.12.7 on user approval.
+
+## Update 2026-12-26 (tk-v1.12.8 entry photo icon)
+- List ke andar entry row me title ke bagal chhota gallery icon sirf tab
+  dikhta hai jab entry me receipt photo uploaded ho; bina photo wali
+  entry par koi icon nahi. API list detail pehle se `has_photo` boolean
+  deta hai (photo blob nahi jata); offline pending entry par bhi icon
+  dikhta hai (queue payload photo se).
+- Categories expanded (same local batch): Food & Drink, Groceries, Travel,
+  Fuel, Stay, Shopping, Home, Rent, Bills & Utilities, Health, Education,
+  Fun, Gifts, Work, Fees, Other — icons + Hindi/English auto-suggest
+  keywords in app, server and receipt scan. Old keys `khana`/`ghar` and all
+  existing category values preserved, so old entries/insights/filters keep
+  working. NOT deployed.
+
+- Entry sheet top-right check is now a clear **Save** pill. New entry
+  category starts unselected (`Select category`); a non-Other auto-suggest
+  counts as selected, existing/duplicate entry category counts as selected,
+  and explicit Other saves. If Save is tapped with no category selected,
+  a category picker opens and choosing one saves immediately.
+- Fast duplicate-safe save: first tap instantly disables with spinner/
+  `Saving…`; new entries close optimistically into the pending queue and
+  sync in background (online too), reusing one stable `client_uuid` per
+  sheet. Server dedupes the same `client_uuid`, so double-tap/retry cannot
+  create a duplicate. NOT deployed.

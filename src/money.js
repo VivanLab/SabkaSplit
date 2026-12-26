@@ -126,20 +126,30 @@ export function minimizeSettlements(balances) {
 }
 
 export const CATEGORIES = [
-  { key: 'khana', label: 'Food & Drink', icon: '🍽️', words: ['khana', 'dinner', 'lunch', 'breakfast', 'chai', 'coffee', 'restaurant', 'dhaba', 'pizza', 'burger', 'snack', 'mithai', 'food', 'nashta'] },
-  { key: 'travel', label: 'Travel', icon: '⛽', words: ['petrol', 'diesel', 'cab', 'taxi', 'auto', 'bus', 'train', 'flight', 'toll', 'parking', 'ola', 'uber', 'rickshaw', 'yatra', 'ticket'] },
-  { key: 'stay', label: 'Stay', icon: '🏨', words: ['hotel', 'stay', 'room', 'resort', 'homestay', 'dharamshala', 'lodge', 'airbnb'] },
-  { key: 'shopping', label: 'Shopping', icon: '🛍️', words: ['shopping', 'kapde', 'blanket', 'kambal', 'shoes', 'gift', 'bazaar', 'market', 'saman', 'samaan'] },
-  { key: 'ghar', label: 'Home', icon: '🏠', words: ['ghar', 'rent', 'kiraya', 'bijli', 'pani', 'gas', 'rashan', 'sabzi', 'doodh', 'grocery', 'kirana'] },
-  { key: 'health', label: 'Health', icon: '💊', words: ['dawai', 'medicine', 'doctor', 'hospital', 'test', 'lab', 'clinic'] },
-  { key: 'fun', label: 'Fun', icon: '🎉', words: ['movie', 'film', 'party', 'fireworks', 'fire work', 'patakhe', 'game', 'masti', 'ghumna', 'picnic'] },
+  { key: 'khana', label: 'Food & Drink', icon: '🍽️', words: ['khana','dinner','lunch','breakfast','chai','coffee','restaurant','dhaba','pizza','burger','snack','snacks','mithai','food','nashta','paratha','biryani','thali','cafe','bakery','sweets','juice','ice cream','zomato','swiggy'] },
+  { key: 'groceries', label: 'Groceries', icon: '🛒', words: ['grocery','groceries','kirana','rashan','sabzi','vegetable','phal','fruit','fruits','doodh','milk','dahi','atta','chawal','dal','masala','supermarket','provision','bigbasket','blinkit','zepto'] },
+  { key: 'travel', label: 'Travel', icon: '🚗', words: ['cab','taxi','auto rickshaw','rickshaw','bus','train','flight','toll','parking','ola','uber','rapido','yatra','ticket','metro','ferry','boat','travel'] },
+  { key: 'fuel', label: 'Fuel', icon: '⛽', words: ['petrol','diesel','fuel','cng','ev charging','charging','pump'] },
+  { key: 'stay', label: 'Stay', icon: '🏨', words: ['hotel','stay','room','resort','homestay','dharamshala','lodge','airbnb','oyo','guest house','hostel stay'] },
+  { key: 'shopping', label: 'Shopping', icon: '🛍️', words: ['shopping','kapde','clothes','blanket','kambal','shoes','joote','bazaar','market','saman','samaan','mall','electronics','mobile phone','laptop','watch','bag'] },
+  { key: 'ghar', label: 'Home', icon: '🏠', words: ['ghar','home','furniture','repair','plumber','electrician','carpenter','paint','cleaning','maid','bai','cook','household','kitchen saman'] },
+  { key: 'rent', label: 'Rent', icon: '🔑', words: ['rent','kiraya','kiraye','house rent','room rent','pg rent','hostel rent','maintenance rent'] },
+  { key: 'bills', label: 'Bills & Utilities', icon: '💡', words: ['bijli','electricity','electric bill','bijli bill','pani bill','water bill','gas bill','lpg','cylinder','broadband','wifi','internet','mobile recharge','recharge','dth','utility','utilities'] },
+  { key: 'health', label: 'Health', icon: '💊', words: ['dawai','medicine','doctor','hospital','clinic','pharmacy','medical','chemist','lab test','blood test','diagnostic','health checkup','dentist','physio'] },
+  { key: 'education', label: 'Education', icon: '🎓', words: ['school','college','tuition','coaching','course','books','kitab','stationery','exam','admission','school fees','college fees','padhai','class fees'] },
+  { key: 'fun', label: 'Fun', icon: '🎉', words: ['movie','film','cinema','party','fireworks','fire works','fire work','patakhe','game','games','masti','ghumna','picnic','waterfall','water fall','sightseeing','entry ticket','museum','park ticket'] },
+  { key: 'gifts', label: 'Gifts', icon: '🎁', words: ['gift','gifts','tohfa','birthday gift','shagun','present'] },
+  { key: 'work', label: 'Work', icon: '💼', words: ['office','work','kaam','business','client','meeting','printing','xerox','courier','delivery charges','tools','software','subscription work'] },
+  { key: 'fees', label: 'Fees', icon: '💸', words: ['fees','fee','charge','charges','penalty','fine','late fee','service charge','processing fee','bank charge','gst','tax payment','challan'] },
   { key: 'other', label: 'Other', icon: '🧾', words: [] },
 ];
+const CATEGORY_MATCH_ORDER = ['fuel','groceries','rent','bills','gifts','education','health','stay','khana','fun','travel','shopping','ghar','work','fees','other'];
 
 export function suggestCategory(description) {
   const text = String(description || '').toLowerCase();
-  for (const cat of CATEGORIES) {
-    if (cat.words.some((w) => text.includes(w))) return cat.key;
+  for (const key of CATEGORY_MATCH_ORDER) {
+    const cat = CATEGORIES.find((c) => c.key === key);
+    if (cat?.words.some((w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(text))) return cat.key;
   }
   return 'other';
 }

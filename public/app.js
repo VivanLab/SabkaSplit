@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.7';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'tk-v1.12.8';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -211,7 +211,7 @@ function writeSnapshotNow() {
     if (state.list) state.listCache[state.list.list.id] = state.list;
     localStorage.setItem('tk-snap', JSON.stringify({
       me: state.me, lists: state.lists, list: state.list, listCache: state.listCache,
-      friends: state.friends, activity: state.activity || null, googleLogin: state.googleLogin, emailReset: state.emailReset,
+      friends: state.friends, activity: state.activity || null, googleLogin: state.googleLogin, emailReset: state.emailReset, androidDriveUrl: state.androidDriveUrl,
     }));
   } catch {}
 }
@@ -598,7 +598,7 @@ function mergedListDetail(d) {
   const serverUuids = new Set(d.entries.map((e) => e.client_uuid).filter(Boolean));
   const pending = pendingForList(d.list.id).filter((x) => !serverUuids.has(x.client_uuid));
   if (!pending.length) return d;
-  const entries = [...pending.map((x) => x.entry), ...d.entries];
+  const entries = [...pending.map((x) => ({ ...x.entry, has_photo: Boolean(x.entry.has_photo || x.entry.photo_data_url || x.payload?.photo) })), ...d.entries];
   const balances = computeLocalBalances(d.members.map((m) => m.id), entries, d.settlements);
   return {
     ...d, entries, balances, payments: minimizeLocal(balances),
@@ -629,7 +629,8 @@ function mergedLists() {
 }
 
 async function syncPending(manual = false) {
-  if (state.syncing || !state.me || !state.pending.length) return;
+  if (state.syncing) { state.syncAgain = true; return; }
+  if (!state.me || !state.pending.length) return;
   if (!isOnline()) { if (manual) toast('Still offline — entries are safe on this phone'); return; }
   state.syncing = true;
   let synced = 0, stopped = false;
@@ -655,6 +656,7 @@ async function syncPending(manual = false) {
       }
     }
   } finally { state.syncing = false; }
+  if (state.syncAgain) { state.syncAgain = false; if (state.pending.length) setTimeout(() => syncPending(), 0); }
   if (synced) {
     const openId = state.list?.list.id;
     await loadLists().catch(() => {});
@@ -714,19 +716,29 @@ const requireOnline = (what) => {
 
 // Category suggestion — same keyword rules as server (money.js)
 const CAT_WORDS = [
-  ['khana', '🍽️', ['khana','dinner','lunch','breakfast','chai','coffee','restaurant','dhaba','pizza','burger','snack','mithai','food','nashta']],
-  ['travel', '⛽', ['petrol','diesel','cab','taxi','auto','bus','train','flight','toll','parking','ola','uber','rickshaw','yatra','ticket']],
-  ['stay', '🏨', ['hotel','stay','room','resort','homestay','dharamshala','lodge','airbnb']],
-  ['shopping', '🛍️', ['shopping','kapde','blanket','kambal','shoes','gift','bazaar','market','saman','samaan']],
-  ['ghar', '🏠', ['ghar','rent','kiraya','bijli','pani','gas','rashan','sabzi','doodh','grocery','kirana']],
-  ['health', '💊', ['dawai','medicine','doctor','hospital','test','lab','clinic']],
-  ['fun', '🎉', ['movie','film','party','fireworks', 'fire work','patakhe','game','masti','ghumna','picnic']],
+  ['fuel', '⛽', ['petrol','diesel','fuel','cng','ev charging','charging','pump']],
+  ['groceries', '🛒', ['grocery','groceries','kirana','rashan','sabzi','vegetable','phal','fruit','fruits','doodh','milk','dahi','paneer ghar','atta','chawal','dal','masala','supermarket','provision','bigbasket','blinkit','zepto']],
+  ['rent', '🔑', ['rent','kiraya','kiraye','house rent','room rent','pg rent','hostel rent','maintenance rent']],
+  ['bills', '💡', ['bijli','electricity','electric bill','bijli bill','pani bill','water bill','gas bill','lpg','cylinder','broadband','wifi','internet','mobile recharge','recharge','dth','utility','utilities']],
+  ['gifts', '🎁', ['gift','gifts','tohfa','birthday gift','shagun','present']],
+  ['education', '🎓', ['school','college','tuition','coaching','course','books','kitab','stationery','exam','admission','school fees','college fees','padhai','class fees']],
+  ['health', '💊', ['dawai','medicine','doctor','hospital','clinic','pharmacy','medical','chemist','lab test','blood test','diagnostic','health checkup','dentist','physio']],
+  ['stay', '🏨', ['hotel','stay','room','resort','homestay','dharamshala','lodge','airbnb','oyo','guest house','hostel stay']],
+  ['khana', '🍽️', ['khana','dinner','lunch','breakfast','chai','coffee','restaurant','dhaba','pizza','burger','snack','snacks','mithai','food','nashta','paratha','biryani','thali','cafe','bakery','sweets','juice','ice cream','zomato','swiggy']],
+  ['fun', '🎉', ['movie','film','cinema','party','fireworks','fire works','fire work','patakhe','game','games','masti','ghumna','picnic','waterfall','water fall','sightseeing','entry ticket','museum','park ticket']],
+  ['travel', '🚗', ['cab','taxi','auto rickshaw','rickshaw','bus','train','flight','toll','parking','ola','uber','rapido','yatra','ticket','metro','ferry','boat','travel']],
+  ['shopping', '🛍️', ['shopping','kapde','clothes','blanket','kambal','shoes','joote','bazaar','market','saman','samaan','mall','electronics','mobile phone','laptop','watch','bag']],
+  ['ghar', '🏠', ['ghar','home','furniture','repair','plumber','electrician','carpenter','paint','cleaning','maid','bai','cook','household','kitchen saman']],
+  ['work', '💼', ['office','work','kaam','business','client','meeting','printing','xerox','courier','delivery charges','tools','software','subscription work']],
+  ['fees', '💸', ['fees','fee','charge','charges','penalty','fine','late fee','service charge','processing fee','bank charge','gst','tax payment','challan']],
 ];
-const CAT_LABEL = { khana: 'Food & Drink', travel: 'Travel', stay: 'Stay', shopping: 'Shopping', ghar: 'Home', health: 'Health', fun: 'Fun', other: 'Other' };
+const CAT_LABEL = { khana: 'Food & Drink', groceries: 'Groceries', travel: 'Travel', fuel: 'Fuel', stay: 'Stay', shopping: 'Shopping', ghar: 'Home', rent: 'Rent', bills: 'Bills & Utilities', health: 'Health', education: 'Education', fun: 'Fun', gifts: 'Gifts', work: 'Work', fees: 'Fees', other: 'Other' };
 const CAT_ICON = Object.fromEntries([...CAT_WORDS.map(([k, i]) => [k, i]), ['other', '🧾']]);
 function suggestCategory(desc) {
   const t = String(desc || '').toLowerCase();
-  for (const [key, , words] of CAT_WORDS) if (words.some((w) => t.includes(w))) return key;
+  for (const [key, , words] of CAT_WORDS) {
+    if (words.some((w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(t))) return key;
+  }
   return 'other';
 }
 
@@ -750,6 +762,37 @@ async function doInstall() {
     return;
   }
   toast(isIos() ? 'Tap Share in Safari, then Add to Home Screen' : 'Use the browser menu: Install app / Add to Home Screen');
+}
+
+// Shortcut (PWA) + real Android APK guide — sign-in aur Account dono par.
+// Drive link server config se aata hai; khali ho to saaf "coming soon",
+// kabhi nakli link nahi.
+function androidAppHtml() {
+  const url = /^https:\/\/drive\.google\.com\//.test(state.androidDriveUrl || '') ? state.androidDriveUrl : '';
+  return `<div class="android-app">
+    <b>📱 Android app</b>
+    ${url
+      ? `<a class="btn secondary android-download" href="${esc(url)}" target="_blank" rel="noopener">⬇ Download Android app (Google Drive)</a>`
+      : '<button type="button" class="btn secondary android-download" disabled>⬇ Android app download link coming soon</button>'}
+    <details class="install-guide">
+      <summary>Install warning aaye to kya karein?</summary>
+      <ol>
+        <li>Download ki hui <b>SabkaSplit.apk</b> file kholo.</li>
+        <li>“Install unknown apps” / “Allow from this source” maange to <b>Allow</b> karo (ye sirf browser/Drive ke liye hota hai).</li>
+        <li>Play Protect warning par <b>More details → Install anyway</b> dabao. Ye warning isliye aati hai kyunki app abhi Play Store par nahi hai.</li>
+        <li>Install ke baad wahi email se log in karo — lists aur data waisa hi milega.</li>
+      </ol>
+    </details>
+  </div>`;
+}
+function installGuideHtml() {
+  return `<details class="install-guide">
+    <summary>📲 Make SabkaSplit an app on your phone</summary>
+    <p><b>iPhone (Safari):</b> Share button → <b>Add to Home Screen</b> → Add.</p>
+    <p><b>Android (Chrome):</b> ⋮ menu → <b>Install app</b> (ya <b>Add to Home screen</b>) → Install.</p>
+    <p>Home screen par SabkaSplit ka icon ban jayega aur app ki tarah khulega.</p>
+    ${androidAppHtml()}
+  </details>`;
 }
 
 // ---------- boot ----------
@@ -826,7 +869,7 @@ async function boot() {
     state.listCache = snap.listCache || (snap.list ? { [snap.list.list.id]: snap.list } : {});
     state.friends = snap.friends || null; state.activity = snap.activity || null;
     state.allDetails = Object.values(state.listCache);
-    state.googleLogin = !!snap.googleLogin; state.emailReset = !!snap.emailReset;
+    state.googleLogin = !!snap.googleLogin; state.emailReset = !!snap.emailReset; state.androidDriveUrl = snap.androidDriveUrl || '';
     applyRoute(savedRoute, { fromSnapshot: true });
     render();
     restoreScrollIfPending();
@@ -842,7 +885,7 @@ async function boot() {
   }
   try {
     const [data] = await Promise.all([api('/api/bootstrap'), pendingReady]); // config + user + lists, queue ke saath parallel
-    state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true;
+    state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true; state.androidDriveUrl = data.android_drive_url || '';
     state.me = data.user;
     state.lists = data.lists;
     seedGetCache('/api/lists', { lists: data.lists });
@@ -896,8 +939,9 @@ async function boot() {
     if (e.data && ('google_login' in e.data || 'email_reset' in e.data)) {
       state.googleLogin = e.data.google_login === true;
       state.emailReset = e.data.email_reset === true;
+      state.androidDriveUrl = e.data.android_drive_url || '';
     } else {
-      try { const cfg = await api('/api/config'); state.emailReset = cfg.email_reset === true; state.googleLogin = cfg.google_login === true; } catch {}
+      try { const cfg = await api('/api/config'); state.emailReset = cfg.email_reset === true; state.googleLogin = cfg.google_login === true; state.androidDriveUrl = cfg.android_drive_url || ''; } catch {}
     }
     const formTouched = optimisticAuth && [...document.querySelectorAll('#authform input')]
       .some((el) => el.value);
@@ -1037,6 +1081,8 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
           ? '<div><a href="#" id="to-login">Back to log in</a></div>' + (isForgot ? '<div><a href="#" id="to-recover">Use recovery code instead</a></div>' : '')
           : '<div>New here? <a href="#" id="to-signup">Create account</a></div><div>Forgot password? <a href="#" id="to-forgot">Email reset link</a> <span class="auth-dot">·</span> <a href="#" id="to-recover">Recovery code</a></div>'}
     </nav>
+    <p class="auth-warning">⚠️ Accounts inactive for 2 years are deleted with their data. Log in once in a while to keep your account.</p>
+    ${installGuideHtml()}
     <p class="auth-foot">Keep the recovery code you get at sign-up safe — it always works.</p>
   </div>`;
   const go = (id, m) => { const el = document.getElementById(id); if (el) el.onclick = (e) => { e.preventDefault(); renderAuth(m); }; };
@@ -1116,6 +1162,7 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
       lastRenderedHtml = '';
       if (data.google_login !== undefined) state.googleLogin = data.google_login === true;
       if (data.email_reset !== undefined) state.emailReset = data.email_reset === true;
+      if (data.android_drive_url !== undefined) state.androidDriveUrl = data.android_drive_url || '';
       if (Array.isArray(data.lists)) { state.lists = data.lists; seedGetCache('/api/lists', { lists: data.lists }); }
       if (data.recovery_code) { renderRecovery(data.recovery_code); return; }
       if (state.joinToken) { await doJoin(); await loadLists(); }
@@ -1429,9 +1476,12 @@ function entryRow(e) {
   const right = mine > 0 ? `<div class="mine pos">you lent</div><div class="pos">${rs(mine)}</div>`
     : mine < 0 ? `<div class="mine neg">you borrowed</div><div class="neg">${rs(mine)}</div>`
     : '<div class="zero">settled</div>';
+  const photoIcon = (e.has_photo || e.photo_data_url)
+    ? '<span class="entry-photo-icon" role="img" aria-label="Receipt photo attached" title="Receipt photo attached"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m5 17 4.5-4.5 3 3L16 12l3 3"/></svg></span>'
+    : '';
   return `<div class="entry" data-entry="${e.id}">
     <div class="ic">${CAT_ICON[e.category] || '🧾'}</div>
-    <div class="grow"><div class="desc">${esc(e.description)}</div>
+    <div class="grow"><div class="descrow"><div class="desc">${esc(e.description)}</div>${photoIcon}</div>
     <div class="muted">${esc(who)} ${e.type === 'income' ? 'received' : 'paid'} ${rs(e.amount_paise)}${e.type !== 'expense' ? ' · ' + e.type : ''}${e.pending ? ' · <span class="pendingbadge">⏳ Waiting to sync</span>' : ''}</div></div>
     <div class="amt">${right}</div>
   </div>`;
@@ -1612,7 +1662,7 @@ function viewInsights(d) {
   const mems = Object.entries(d.insights.by_member).sort((a, b) => b[1] - a[1]);
   return `<div class="card"><h2 style="margin-top:0">By category</h2>
     ${cats.length ? cats.map(([k, v]) => `
-      <div style="display:flex;justify-content:space-between"><span>${CAT_ICON[k]} ${CAT_LABEL[k]}</span>
+      <div style="display:flex;justify-content:space-between"><span>${CAT_ICON[k] || '🧾'} ${esc(CAT_LABEL[k] || k)}</span>
       <b>${rs(v)} · ${Math.round(v / total * 100)}%</b></div>
       <div class="bar"><i style="width:${Math.round(v / total * 100)}%"></i></div>`).join('')
       : '<p class="muted">No expenses yet.</p>'}</div>
@@ -1875,6 +1925,7 @@ function viewAccount() {
     <div class="datehead">App</div>
     <div class="card">
       ${installButtonHtml()}
+      ${installGuideHtml()}
       <div class="payrow"><div>🔔 Payment reminders</div><span class="muted">Coming soon</span></div>
       <div class="payrow"><div>Google login</div><span class="muted">${state.googleLogin ? 'On' : 'Coming soon'}</span></div>
       <div class="payrow"><div><b>SabkaSplit</b><div class="muted">Split bills, not friendships.</div></div><span class="muted">Free · No ads</span></div>
@@ -2231,7 +2282,7 @@ function openEntryDetail(entry) {
       if (action === 'edit') { openEntrySheet(entry); return; }
       if (action === 'duplicate') {
         openEntrySheet(entry, null, { duplicate: true });
-        toast('Duplicate ready — date is today, check and tap ✓ to save');
+        toast('Duplicate ready — date is today, check and tap Save');
         return;
       }
       if (action === 'delete') {
@@ -2907,6 +2958,8 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
     rows: members.map((m) => ({ member_id: m.id, included: true, shares: 1, exact: 0, percent: 0 })),
   };
   let categoryTouched = !!existing;
+  let categorySelected = !!existing; // auto-suggest bhi selected mana jata hai
+  let saveClientUuid = null; // ek sheet = ek id, retry/double-tap duplicate nahi
   const scan = { state: 'idle', progress: 0, message: '', cancel: null, candidates: [] };
   let receiptSplit = null; // itemised scan state (v1.10)
   let receiptEdit = false;
@@ -3096,10 +3149,10 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
     const { out, error } = computePreview();
     const payer = members.find((m) => m.id === draft.payer_id);
     sheet(`
-    <div class="sheethead">
+    <div class="sheethead entry-head">
       <button class="round" id="sheet-x" aria-label="Close">✕</button>
       <div class="title">${editing ? 'Edit entry' : 'New ' + draft.type}</div>
-      <button class="round save" id="sheet-save" aria-label="Save">✓</button>
+      <button class="save-pill" id="sheet-save" aria-label="Save entry">Save</button>
     </div>
     <div class="scanstatus ${scan.state !== 'idle' ? 'show' : ''} ${scan.state === 'error' ? 'error' : ''}" id="scan-status">
       ${scan.state === 'scanning'
@@ -3149,8 +3202,9 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       <input id="f-date" type="date" value="${draft.entry_date}">
     </div>
     <label>Category</label>
-    <select id="f-category">
-      ${Object.keys(CAT_LABEL).map((k) => `<option value="${k}" ${k === draft.category ? 'selected' : ''}>${CAT_ICON[k]} ${CAT_LABEL[k]}</option>`).join('')}
+    <select id="f-category" aria-label="Category">
+      <option value="" ${categorySelected ? '' : 'selected'}>Select category</option>
+      ${Object.keys(CAT_LABEL).map((k) => `<option value="${k}" ${categorySelected && k === draft.category ? 'selected' : ''}>${CAT_ICON[k]} ${CAT_LABEL[k]}</option>`).join('')}
     </select>
     <label id="split-label">Split (${includedCount()})</label>
     <div class="splithead">
@@ -3207,8 +3261,9 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       draft.description = desc.value;
       if (!categoryTouched) {
         draft.category = suggestCategory(desc.value);
+        categorySelected = draft.category !== 'other';
         document.getElementById('cat-icon').textContent = CAT_ICON[draft.category];
-        document.getElementById('f-category').value = draft.category;
+        document.getElementById('f-category').value = categorySelected ? draft.category : '';
       }
     };
     const scanBill = document.getElementById('f-scan-bill');
@@ -3224,7 +3279,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
     document.querySelectorAll('[data-cand]').forEach((b) => {
       b.onclick = () => {
         draft.amount = (Number(b.dataset.cand) / 100).toFixed(2);
-        scan.message = `Total ${rs(Number(b.dataset.cand))} selected — please check, then tap ✓ to save.`;
+        scan.message = `Total ${rs(Number(b.dataset.cand))} selected — please check, then tap Save.`;
         draw();
       };
     });
@@ -3239,7 +3294,8 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
     };
     document.getElementById('f-date').onchange = (e) => { draft.entry_date = e.target.value; };
     document.getElementById('f-category').onchange = (e) => {
-      draft.category = e.target.value; categoryTouched = true;
+      if (!e.target.value) { categorySelected = false; return; }
+      draft.category = e.target.value; categoryTouched = true; categorySelected = true;
       document.getElementById('cat-icon').textContent = CAT_ICON[draft.category];
     };
     document.getElementById('f-split-type').onchange = (e) => { draft.split_type = e.target.value; draw(); };
@@ -3475,7 +3531,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       <span class="amtbox receipt-amt"><span>₹</span><input id="receipt-total" data-calc inputmode="decimal" autocomplete="off"
         value="${(receiptSplit.total_paise/100).toFixed(2)}" aria-label="Receipt total"></span>
     </div>
-    <p class="muted">Photo stayed on your phone, not uploaded. Continue fills the entry with exact item shares — check, then tap ✓ to save.</p>
+    <p class="muted">Photo stayed on your phone, not uploaded. Continue fills the entry with exact item shares — check, then tap Save.</p>
     `);
     bindSplitReceipt();
   }
@@ -3563,7 +3619,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       draft.description = receiptSplit.merchant.trim() || 'Bill expense';
       draft.amount = (receiptSplit.total_paise / 100).toFixed(2);
       draft.category = receiptSplit.category || 'khana';
-      categoryTouched = true;
+      categoryTouched = true; categorySelected = true;
       draft.payer_id = receiptSplit.payer_id;
       draft.entry_date = receiptSplit.date || today();
       draft.split_type = 'exact';
@@ -3573,7 +3629,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       });
       scan.state = 'done';
       scan.candidates = receiptSplit.candidates || [];
-      scan.message = `Items split ready — total ${rs(receiptSplit.total_paise)}. Check exact shares, then tap ✓ to save.`;
+      scan.message = `Items split ready — total ${rs(receiptSplit.total_paise)}. Check exact shares, then tap Save.`;
       receiptSplit = null;
       draw();
     };
@@ -3621,7 +3677,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       if (parsed.date) draft.entry_date = parsed.date;
       if (parsed.category && parsed.category !== 'other') {
         draft.category = parsed.category;
-        categoryTouched = true;
+        categoryTouched = true; categorySelected = true;
       }
       scan.state = 'done';
       scan.candidates = parsed.candidates || [];
@@ -3640,18 +3696,59 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
   }
 
   let saving = false;
+  function setSavingUI(on) {
+    const b = document.getElementById('sheet-save');
+    if (!b) return;
+    b.disabled = on;
+    b.classList.toggle('saving', on);
+    b.textContent = on ? 'Saving…' : 'Save';
+    b.setAttribute('aria-label', on ? 'Saving entry' : 'Save entry');
+  }
+  // Category na chuni ho to Save par picker khulta hai; chun-te hi save.
+  function openCategoryPicker() {
+    document.getElementById('category-picker')?.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'category-picker';
+    wrap.className = 'category-picker';
+    wrap.innerHTML = `<div class="category-picker-panel" role="dialog" aria-modal="true" aria-label="Select category">
+      <div class="category-picker-head"><b>Select category</b>
+        <button type="button" class="round" id="category-picker-x" aria-label="Close category picker">✕</button></div>
+      <div class="category-grid">
+        ${Object.keys(CAT_LABEL).map((k) => `<button type="button" class="category-choice" data-category-choice="${k}">
+          <span>${CAT_ICON[k]}</span><span>${CAT_LABEL[k]}</span></button>`).join('')}
+      </div></div>`;
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+    wrap.querySelector('#category-picker-x').onclick = close;
+    wrap.querySelectorAll('[data-category-choice]').forEach((btn) => {
+      btn.onclick = () => {
+        draft.category = btn.dataset.categoryChoice;
+        categoryTouched = true; categorySelected = true;
+        const select = document.getElementById('f-category');
+        if (select) select.value = draft.category;
+        const icon = document.getElementById('cat-icon');
+        if (icon) icon.textContent = CAT_ICON[draft.category];
+        close();
+        save();
+      };
+    });
+  }
   async function save() {
     if (saving) return;
+    saving = true; setSavingUI(true); // pehle tap par hi band — double tap duplicate nahi
+    const stop = (msg) => { saving = false; setSavingUI(false); if (msg) toast(msg); };
     // Pending hisaab pehle pakka karo — expression kabhi save nahi hota,
     // offline queue me bhi sirf final amount jata hai.
     for (const input of document.querySelectorAll('[data-calc]')) {
-      if (!evaluateCalcField(input)) { input.focus(); return; }
+      if (!evaluateCalcField(input)) { stop(); input.focus(); return; }
     }
     const amountPaise = calcPaise(draft.amount);
-    if (!draft.description.trim()) return toast('Enter a description');
-    if (!amountPaise) return toast('Enter an amount');
+    if (!draft.description.trim()) return stop('Enter a description');
+    if (!amountPaise) return stop('Enter an amount');
     const { error } = computePreview();
-    if (error) return toast(error);
+    if (error) return stop(error);
+    if (!categorySelected) { stop(); openCategoryPicker(); return; }
     const parts = draft.rows.filter((r) => r.included).map((r) => ({
       member_id: r.member_id,
       shares: Number(r.shares) || 0,
@@ -3689,11 +3786,8 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
         created_at: Date.now(), retries: 0, status: 'waiting', last_error: '',
       });
       closeSheet(); render(); saveSnapshot();
-      toast('Saved on this phone ⏳ — will sync when internet returns');
+      toast(isOnline() ? 'Entry added ✓' : 'Saved on this phone ⏳ — will sync when internet returns');
     };
-    saving = true;
-    const saveBtn = document.getElementById('sheet-save');
-    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '…'; saveBtn.setAttribute('aria-label', 'Saving'); }
     if (payload.photo) toast('Saving photo…');
     try {
       if (editing && existing?.pending) {
@@ -3717,26 +3811,16 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
         toast('Entry updated ✓');
         return;
       }
-      const clientUuid = newClientUuid();
-      if (!isOnline()) { await queueIt(clientUuid); return; }
-      try {
-        await api(`/api/lists/${d.list.id}/entries`, {
-          method: 'POST', body: { ...payload, client_uuid: clientUuid },
-          timeoutMs: payload.photo ? 60000 : 20000, retries: payload.photo ? 1 : 0,
-        });
-      } catch (e) {
-        if (e.status) throw e; // server ne mana kiya — queue nahi, error dikhao
-        await queueIt(clientUuid); // net beech me gaya — phone me safe
-        return;
-      }
-      closeSheet();
-      await openList(d.list.id); render();
-      toast('Entry added ✓');
+      // Fast save: pehle phone queue me optimistic entry, sheet turant band,
+      // sync peeche. Wahi client_uuid server dedupe karta hai.
+      saveClientUuid = saveClientUuid || newClientUuid();
+      await queueIt(saveClientUuid);
+      if (isOnline()) syncPending();
+      return;
     } catch (e) { toast(e.message); }
     finally {
       saving = false;
-      const b = document.getElementById('sheet-save');
-      if (b) { b.disabled = false; b.textContent = '✓'; b.setAttribute('aria-label', 'Save'); }
+      setSavingUI(false);
     }
   }
 

@@ -18,6 +18,7 @@ if (fresh) {
   db.exec(readFileSync(new URL('../migrations/0006_password_reset_tokens.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0008_entry_photos.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0007_perf_indexes.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0009_last_active.sql', import.meta.url), 'utf8'));
 }
 // Purani local DB par naye column (live D1 migration jaisa hi).
 {
