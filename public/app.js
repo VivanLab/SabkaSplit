@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.6';
+const VERSION = 'tk-v1.12.7';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -31,6 +31,49 @@ function toast(msg) {
   t.textContent = msg; t.classList.add('show');
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200);
 }
+
+// Full photo viewer: mobile-fit contain, close + download hamesha visible.
+// Download iOS par share sheet (Save to Files/Photos), baaki jagah file save.
+function openPhotoViewer(src) {
+  closePhotoViewer();
+  const wrap = document.createElement('div');
+  wrap.className = 'photoview'; wrap.id = 'photoview'; wrap.setAttribute('role', 'dialog');
+  wrap.innerHTML = `<div class="photoview-bar"><b>Receipt photo</b>
+    <div class="photoview-btns">
+      <button type="button" id="photoview-download">⬇ Download</button>
+      <button type="button" id="photoview-close" aria-label="Close">✕ Close</button>
+    </div></div>
+    <div class="photoview-stage"><img alt="Receipt photo"></div>`;
+  wrap.querySelector('img').src = src;
+  document.body.appendChild(wrap);
+  wrap.querySelector('#photoview-close').onclick = closePhotoViewer;
+  wrap.querySelector('.photoview-stage').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closePhotoViewer();
+  });
+  const img = wrap.querySelector('img');
+  img.addEventListener('dblclick', () => img.classList.toggle('zoomed'));
+  wrap.querySelector('#photoview-download').onclick = async () => {
+    try {
+      const blob = src.startsWith('data:')
+        ? await (await fetch(src)).blob()
+        : await (await fetch(src, { credentials: 'same-origin' })).blob();
+      const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+      const file = new File([blob], `SabkaSplit-bill.${ext}`, { type: blob.type });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'SabkaSplit bill' });
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = file.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) {
+      if (e && e.name !== 'AbortError') toast('Download failed — try again');
+    }
+  };
+}
+function closePhotoViewer() { document.getElementById('photoview')?.remove(); }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhotoViewer(); });
 
 function themePref() { try { return localStorage.getItem('tk-theme') || 'system'; } catch { return 'system'; } }
 // Phone status bar app theme ke saath badle: light cream, dark charcoal.
@@ -2155,7 +2198,7 @@ function openEntryDetail(entry) {
       <div class="detail-amount">${rsExact(entry.amount_paise)}</div>
       <p class="detail-paid">${payerVerb} <b>${esc(payerName)}</b> on ${fmtDate(entry.entry_date)}</p>
       <div class="detail-viewer ${viewer.tone}">${viewer.label}${viewer.amount_paise ? ' ' + rsExact(viewer.amount_paise) : ''}</div>
-      ${entry.has_photo || entry.photo_data_url ? `<a class="detail-photo" href="${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}" target="_blank" rel="noopener"><img src="${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}" alt="Receipt photo" loading="lazy"><span>🧾 Receipt photo · tap to open</span></a>` : ''}
+      ${entry.has_photo || entry.photo_data_url ? `<button type="button" class="detail-photo" onclick="openPhotoViewer('${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}')"><img src="${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}" alt="Receipt photo" loading="lazy"><span>🧾 Receipt photo · tap to open</span></button>` : ''}
     </div>
     <div class="detail-split-head">
       <b>Participants (${people.length})</b>

@@ -12,7 +12,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'tk-v1.12.6';
+const APP_VERSION = 'tk-v1.12.7';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -72,16 +72,16 @@ const uid = () => crypto.randomUUID();
 const b64 = (bytes) => { const u = new Uint8Array(bytes); let out = ''; for (let i = 0; i < u.length; i += 8192) out += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(out); };
 const b64url = (bytes) => b64(bytes).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const PHOTO_MAX_BYTES = 30 * 1024;
+const PHOTO_MAX_BYTES = 20 * 1024; // new uploads; existing larger photos still served
 const PHOTO_MIMES = new Set(['image/avif', 'image/webp', 'image/jpeg']);
-// Receipt photo payload validation: compressed bytes only (<=30KB),
+// Receipt photo payload validation: compressed bytes only (<=20KB),
 // magic bytes must match the claimed mime so junk cannot pose as image.
 function parsePhoto(photo) {
   if (photo === undefined) return { present: false };
   if (photo === null) return { present: true, remove: true };
   if (!photo || !PHOTO_MIMES.has(photo.mime)) return { error: 'Photo format not supported' };
   const b64data = String(photo.data_base64 || '');
-  if (!b64data || b64data.length > 45000 || !/^[A-Za-z0-9+/=]+$/.test(b64data)) {
+  if (!b64data || b64data.length > 30000 || !/^[A-Za-z0-9+/=]+$/.test(b64data)) {
     return { error: 'Photo is too large after compression' };
   }
   let bytes;

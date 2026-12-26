@@ -7,7 +7,7 @@ signup. No ads, no Premium paywall, no payment gateway — UPI settlement via
 QR + `upi://` deep link, money moves bank-to-bank outside the app.
 
 **Status: LIVE at https://travel-khata.wingames.workers.dev
-(version `tk-v1.12.6`, verified 2026-12-26 — Upload Bill + Scan Bill, pull-to-refresh,
+(version `tk-v1.12.7`, verified 2026-12-26 — Upload Bill + Scan Bill, pull-to-refresh,
 migration `0008_entry_photos.sql` applied live). Google sign-in code is live
 but NOT configured yet (no OAuth client/secrets) — button shows "Google
 login coming soon" until `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` Worker
@@ -850,3 +850,16 @@ Lists home aur list ke andar pull-to-refresh bhi hai: scroll upar ho
 tab neeche kheenchne par indicator aata hai, threshold par chhodne se
 sirf data fresh hota hai (full reload nahi, wahi screen rehti hai),
 offline par toast aata hai.
+
+## Update 2026-12-26 (tk-v1.12.7 LOCAL ONLY — NOT deployed)
+- User: crop view chhota karo full photo dikhe, full photo open me close +
+  mobile fit + download, compression 30 -> 20KB max best quality. No deploy.
+- Crop stage smaller (max 480px, reserved height badha) + 28px padding,
+  chaaro corner handles poore dikhte hain, edge par cut nahi.
+- Entry detail photo tap = in-app viewer (object-fit contain, mobile fit),
+  ✕ Close + ⬇ Download hamesha visible; iOS par share sheet (Files/Photos),
+  baaki jagah file download; double-tap zoom, backdrop/Esc close.
+- Compression max 20KB (20480 bytes) binary-search best quality
+  AVIF -> WebP -> JPEG; server new-upload cap 20KB. Purani 30KB tak ki
+  photos ab bhi khulti/download hoti hain (GET par cap nahi).
+- Live remains tk-v1.12.6 until user says deploy.

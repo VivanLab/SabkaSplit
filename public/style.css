@@ -395,8 +395,8 @@ input,select,textarea{font-size:16px;min-width:0;max-width:100%}
 .crop-toggle button{border:0;background:transparent;color:#d7ded9;border-radius:999px;padding:7px 10px;font-size:15px;font-weight:700;cursor:pointer;min-height:38px}
 .crop-toggle button.on{background:#fff;color:#111}
 .crop-hint{flex:none;text-align:center;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:7px 12px;margin:0 auto;width:100%;max-width:520px;box-sizing:border-box;font-size:14px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.crop-stage-wrap{flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box;display:grid;place-items:center;padding:4px 22px;overflow:hidden}
-.crop-stage{position:relative;width:min(100%,520px,calc((100dvh - 190px)*var(--crop-ar,.75)));max-height:100%;aspect-ratio:var(--crop-ar,.75);margin:0 auto;touch-action:none;user-select:none;-webkit-user-select:none}
+.crop-stage-wrap{flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box;display:grid;place-items:center;padding:28px;overflow:hidden}
+.crop-stage{position:relative;width:min(100%,480px,calc((100dvh - 260px)*var(--crop-ar,.75)));max-height:calc(100% - 4px);aspect-ratio:var(--crop-ar,.75);margin:0 auto;touch-action:none;user-select:none;-webkit-user-select:none}
 .crop-stage img{display:block;width:100%;height:100%;object-fit:fill;border-radius:4px}
 .crop-stage svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .crop-stage polygon{fill:rgba(45,212,191,.10);stroke:#22c55e;stroke-width:.7;vector-effect:non-scaling-stroke}
@@ -411,7 +411,7 @@ input,select,textarea{font-size:16px;min-width:0;max-width:100%}
   .crop-panel{gap:6px;padding-top:calc(6px + env(safe-area-inset-top))}
   .crop-toggle button{min-height:34px;padding:5px 8px}
   .crop-hint{padding:5px 10px;font-size:13px}
-  .crop-stage{width:min(100%,520px,calc((100dvh - 158px)*var(--crop-ar,.75)))}
+  .crop-stage{width:min(100%,480px,calc((100dvh - 220px)*var(--crop-ar,.75)))}
   .crop-go,.crop-cancel{min-height:46px;font-size:16px}
 }
 .receipt-merchant{display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--line);
@@ -887,9 +887,17 @@ html[data-theme="light"] .sheet .panel{background:var(--bg)}
 .photorow .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:430px){.photorow{gap:6px}.photorow .btn{padding:9px 7px;font-size:14px}.photorow .grow{display:none}}
 .photothumb{width:52px;height:52px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
-.detail-photo{display:block;margin-top:12px;text-decoration:none;color:inherit}
+.detail-photo{display:block;width:100%;margin-top:12px;padding:0;border:0;background:none;text-decoration:none;color:inherit;cursor:pointer;font:inherit}
 .detail-photo img{width:100%;max-height:320px;object-fit:contain;border-radius:14px;border:1px solid var(--line);background:#fff}
 .detail-photo span{display:block;text-align:center;margin-top:6px;font-size:13px;color:var(--muted)}
+.photoview{position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.96);display:flex;flex-direction:column;height:100dvh;overscroll-behavior:none}
+.photoview-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;color:#fff}
+.photoview-bar b{font-size:16px}
+.photoview-btns{display:flex;gap:8px}
+.photoview-btns button{min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font-size:15px;font-weight:700;cursor:pointer}
+.photoview-stage{flex:1 1 auto;min-height:0;display:grid;place-items:center;padding:8px 12px calc(14px + env(safe-area-inset-bottom));overflow:auto;touch-action:pan-x pan-y pinch-zoom}
+.photoview-stage img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#fff;transition:transform .2s}
+.photoview-stage img.zoomed{transform:scale(2)}
 .danger-text{color:var(--red)}
 
 /* Pull to refresh (v1.12.5): sticky header ke upar, sheet ke neeche */

@@ -127,7 +127,7 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   assert.match(css, /\.bal-stat \.bal-amt\{[^}]*color:var\(--brand-dark\)/);
   assert.ok(app.includes("state.listTab === 'entries'"), 'scan FAB sirf entries par');
   assert.match(css, /\.bal-btns\{[^}]*grid-template-columns:repeat\(2/);
-  assert.ok(index.includes('/balances.js?v=tk-v1.12.6'));
-  assert.ok(sw.includes("'/balances.js?v=tk-v1.12.6'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.6'"));
+  assert.ok(index.includes('/balances.js?v=tk-v1.12.7'));
+  assert.ok(sw.includes("'/balances.js?v=tk-v1.12.7'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.7'"));
 });

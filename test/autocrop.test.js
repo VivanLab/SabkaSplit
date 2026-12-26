@@ -114,7 +114,7 @@ test('detect: fallback — poora safed frame / andhera / chhoti image = null', (
 test('UI wiring: auto-detect on load, Auto re-run, Full reset, version', async () => {
   const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("VERSION = 'tk-v1.12.6'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.7'"));
   assert.ok(app.includes('loadAutoCrop'));
   assert.ok(app.includes('detectReceiptCorners'));
   assert.ok(app.includes('Receipt detected — drag the corners to adjust'));
@@ -149,7 +149,7 @@ test('crop layout: one page, tall image contained, actions visible', async () =>
   assert.match(css, /\.cropwrap\{[^}]*height:100dvh[^}]*overflow:hidden/);
   assert.match(css, /\.crop-panel\{[^}]*height:100%[^}]*max-height:100dvh[^}]*display:flex[^}]*flex-direction:column/);
   assert.match(css, /\.crop-stage-wrap\{[^}]*flex:1 1 auto[^}]*min-height:0[^}]*overflow:hidden/);
-  assert.match(css, /\.crop-stage\{[^}]*max-height:100%[^}]*var\(--crop-ar/);
+  assert.match(css, /\.crop-stage\{[^}]*max-height:calc\(100% - 4px\)[^}]*var\(--crop-ar/);
   assert.match(css, /\.crop-actions\{[^}]*position:sticky[^}]*bottom:0[^}]*safe-area-inset-bottom/);
   assert.ok(!css.includes('.cropwrap{position:fixed;inset:0;z-index:90;background:#050807;color:#fff;overflow-y:auto'));
 });

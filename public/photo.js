@@ -1,5 +1,5 @@
 // SabkaSplit receipt photo compression (v1.12 local).
-// Any-size gallery/camera photo -> max 30KB, highest readable quality.
+// Any-size gallery/camera photo -> max 20KB, highest readable quality.
 // AVIF first; WebP, then JPEG fallback when the browser cannot encode AVIF.
 // Re-encoding through canvas strips EXIF (incl. GPS) by construction.
 (function (root, factory) {
@@ -7,10 +7,10 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.TKPhoto = api;
 })(typeof self !== 'undefined' ? self : globalThis, function () {
-  const MAX_BYTES = 30 * 1024; // 30720
+  const MAX_BYTES = 20 * 1024; // 20480
   const FORMATS = ['image/avif', 'image/webp', 'image/jpeg'];
   // Longest edge steps: receipt text stays readable at 1200-1600px;
-  // only shrink further when quality alone cannot fit 30KB.
+  // only shrink further when quality alone cannot fit 20KB.
   const EDGE_STEPS = [1600, 1400, 1200, 1000, 850, 700, 550, 420, 320, 240];
 
   // Magic-byte format detection. iPhone Safari may claim image/avif in
@@ -134,7 +134,7 @@
   }
 
   // Browser entry point. Returns {blob, data_url, mime, byte_size,
-  // width, height, quality} with byte_size <= 30720 guaranteed.
+  // width, height, quality} with byte_size <= 20480 guaranteed.
   async function compressReceiptPhoto(file) {
     // Crop screen canvas deti hai (scan + photo upload dono); gallery/
     // camera File/Blob deta hai. Dono compress hote hain, canvas ka
