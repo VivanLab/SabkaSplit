@@ -1,0 +1,3710 @@
+// SabkaSplit frontend — vanilla JS, no framework. Money in paise internally.
+// Zoom lock (user-ordered, native-app feel): block iOS pinch/gesture zoom.
+['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
+'use strict';
+const $app = document.getElementById('app');
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'tk-v1.12.6';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
+const rsSigned = (paise) => (paise < 0 ? '−' : '') + rs(paise);
+// Ek hi rang ka niyam har jagah: lena hai (positive) = hara, dena hai
+// (negative) = laal, settled (zero) = neutral grey. Shabd hamesha saath.
+const balClass = (net) => net > 0 ? 'pos' : net < 0 ? 'neg' : 'zero';
+const today = () => new Date().toISOString().slice(0, 10);
+// Amount field me hisaab bhi chalega: "150+155+160" -> 46500 paise.
+// Parser public/calc.js me hai (eval kabhi nahi); na mile to seedha number.
+const calcPaise = (v) => (window.TKCalc ? window.TKCalc.amountToPaise(v)
+  : Math.round((parseFloat(v) || 0) * 100));
+const fmtDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+// Naam ke titles (Dr/Mr/Shri) pehla naam nahi hote; greeting me poora naam.
+const greetingName = (name) => window.TKNames ? window.TKNames.greetingName(name) : String(name || '').trim();
+const greetingClass = (name) => window.TKNames ? window.TKNames.greetingClass(name) : 'hello-name';
+const displayFirstName = (name) => window.TKNames ? window.TKNames.displayFirstName(name)
+  : String(name || '').trim().split(/\s+/)[0] || '';
+const nameInitials = (name) => window.TKNames ? window.TKNames.initials(name)
+  : String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+function themePref() { try { return localStorage.getItem('tk-theme') || 'system'; } catch { return 'system'; } }
+// Phone status bar app theme ke saath badle: light cream, dark charcoal.
+// Manifest theme orange hi rehta hai (splash/icon identity).
+function syncThemeColor(pref) {
+  const dark = pref === 'dark'
+    || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#000000' : '#fff8f1');
+  const apple = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+  if (apple) apple.setAttribute('content', dark ? 'black-translucent' : 'default');
+}
+function applyTheme(pref) {
+  if (pref === 'dark' || pref === 'light') document.documentElement.dataset.theme = pref;
+  else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem('tk-theme', pref); } catch {}
+  syncThemeColor(pref);
+}
+applyTheme(themePref());
+try {
+  window.matchMedia('(prefers-color-scheme: dark)')
+    .addEventListener('change', () => { if (themePref() === 'system') syncThemeColor('system'); });
+} catch {}
+
+// Short-lived GET cache + in-flight dedupe (v1.11.8): tab badalne par har
+// baar wahi lists/friends/list-detail dobara network se nahi aata. Koi bhi
+// successful change (POST/PATCH/DELETE) cache turant saaf kar deta hai, isliye
+// apni entry/balance kabhi purana nahi dikhta. 15s baad fresh data aata hai;
+// Refresh hamesha poora reload hai.
+const GET_CACHE_TTL_MS = 15000;
+const getCache = new Map();
+const getInflight = new Map();
+let getCacheGeneration = 0;
+const cloneData = (data) => (window.structuredClone ? structuredClone(data) : JSON.parse(JSON.stringify(data)));
+const isCacheableGet = (path) => path === '/api/lists' || path === '/api/friends' || path === '/api/activity'
+  || /^\/api\/lists\/[A-Za-z0-9-]+$/.test(path);
+function isGetCacheFresh(path) {
+  const hit = getCache.get(path);
+  return !!hit && Date.now() - hit.at < GET_CACHE_TTL_MS;
+}
+function seedGetCache(path, data) {
+  if (isCacheableGet(path)) getCache.set(path, { at: Date.now(), data: cloneData(data) });
+}
+function invalidateGetCache() {
+  getCacheGeneration++;
+  getCache.clear();
+}
+async function api(path, opts = {}) {
+  const method = opts.method || 'GET';
+  const cacheable = method === 'GET' && isCacheableGet(path);
+  if (cacheable && !opts.fresh) {
+    const hit = getCache.get(path);
+    if (hit && Date.now() - hit.at < GET_CACHE_TTL_MS) return cloneData(hit.data);
+    if (getInflight.has(path)) return getInflight.get(path).then(cloneData);
+  }
+  const generation = getCacheGeneration;
+  const request = (async () => {
+    // Default 20s timeout; photo save ko 60s + ek retry milta hai
+    // (client_uuid/PATCH idempotent hai, duplicate nahi banega).
+    const timeoutMs = opts.timeoutMs || 20000;
+    const attempts = 1 + (opts.retries || 0);
+    let lastErr = null;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let res;
+    try {
+      res = await fetch(path, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+        signal: ctrl.signal,
+        priority: method === 'POST' && path.startsWith('/api/') ? 'high' : undefined,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      const e = new Error(err.name === 'AbortError'
+        ? 'Network is very slow — please try again' : 'No internet connection — please try again');
+      e.status = 0; lastErr = e;
+      if (attempt + 1 < attempts) { await new Promise((r) => setTimeout(r, 800)); continue; }
+      throw e;
+    }
+    clearTimeout(timer);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { const e = new Error(data.error || 'Something went wrong'); e.status = res.status; e.data = data; throw e; }
+    if (method !== 'GET') invalidateGetCache();
+    else if (cacheable && generation === getCacheGeneration) {
+      getCache.set(path, { at: Date.now(), data: cloneData(data) });
+    }
+    return data;
+    }
+    throw lastErr || new Error('Something went wrong');
+  })();
+  if (cacheable && !opts.fresh) {
+    getInflight.set(path, request);
+    request.then(() => getInflight.delete(path), () => getInflight.delete(path));
+    return request.then(cloneData);
+  }
+  return request;
+}
+
+// Lazy-load heavy libs only when needed (QR ~57KB, receipt parser) so
+// first paint is just HTML+CSS+app.js.
+const _libs = {};
+function loadLib(src, ready) {
+  if (ready()) return Promise.resolve();
+  if (!_libs[src]) _libs[src] = new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = src; el.onload = resolve;
+    el.onerror = () => { delete _libs[src]; reject(new Error('load')); };
+    document.head.appendChild(el);
+  });
+  return _libs[src];
+}
+const loadQr = () => loadLib('/qrcode.js?v=' + VERSION, () => typeof window.qrcode === 'function');
+const loadReceipt = () => loadLib('/receipt.js?v=' + VERSION, () => !!window.TKReceipt);
+const loadAutoCrop = () => loadLib('/autocrop.js?v=' + VERSION, () => !!window.TKAutoCrop);
+const loadPdf = () => loadLib('/pdf.js?v=' + VERSION, () => !!window.TKPDF);
+
+// List icon/colour (chosen in New list sheet; old lists get defaults).
+const LIST_ICONS = ['🧾', '✈️', '🏖️', '🏔️', '🏠', '🍽️', '🚗', '🎉', '💼', '❤️'];
+const LIST_COLORS = ['#ea580c', '#2563eb', '#7c3aed', '#db2777', '#17365d', '#16a34a', '#b45309', '#475569'];
+const listIcon = (l) => LIST_ICONS.includes(l?.icon) ? l.icon : '🧾';
+const listColor = (l) => (l?.color && l.color !== '#0f766e' && LIST_COLORS.includes(l.color)) ? l.color : '#ea580c'; // old teal default -> icon orange
+const listBadge = (l, cls = '') =>
+  `<span class="listbadge ${cls}" style="background:${listColor(l)}1f;border-color:${listColor(l)}55">${listIcon(l)}</span>`;
+
+// Instant repeat-open: last known state renders immediately from a local
+// snapshot, then fresh data replaces it in the background. Cleared on logout.
+let snapshotTimer = null;
+function writeSnapshotNow() {
+  snapshotTimer = null;
+  try {
+    if (!state.me) return;
+    if (state.list) state.listCache[state.list.list.id] = state.list;
+    localStorage.setItem('tk-snap', JSON.stringify({
+      me: state.me, lists: state.lists, list: state.list, listCache: state.listCache,
+      friends: state.friends, activity: state.activity || null, googleLogin: state.googleLogin, emailReset: state.emailReset,
+    }));
+  } catch {}
+}
+// Snapshot likhna (bada JSON stringify) har render/open par main thread rokta
+// tha; ab 250ms debounce, page chhupne/band hone par turant flush.
+function saveSnapshot() {
+  if (snapshotTimer) return;
+  snapshotTimer = setTimeout(writeSnapshotNow, 250);
+}
+function flushSnapshot() {
+  if (!snapshotTimer) return;
+  clearTimeout(snapshotTimer);
+  writeSnapshotNow();
+}
+function loadSnapshot() {
+  try { return JSON.parse(localStorage.getItem('tk-snap') || 'null'); } catch { return null; }
+}
+function clearSnapshot() { if (snapshotTimer) clearTimeout(snapshotTimer); snapshotTimer = null; try { localStorage.removeItem('tk-snap'); } catch {} }
+
+// ---------- ROUTE PERSISTENCE (v1.11.4) ----------
+// Refresh/reload/auto-update par user jahan tha wahin rahe. Pehle snapshot
+// me padi state.list dekh kar boot seedha wahi purani list khol deta tha —
+// user home/friends/account par ho tab bhi. Ab current screen (tab, list,
+// subview, scroll) har navigation par alag se save hoti hai aur reload par
+// sirf wahi restore hoti hai. Entry sheet restore nahi hoti (band rehti
+// hai), offline queue ko haath nahi lagta.
+const ROUTE_KEY = 'tk-route';
+let lastRouteKey = null;
+let routeRestoring = true; // boot ke beech route overwrite nahi hogi
+let pendingScrollRestore = null;
+let userScrolledSinceBoot = false;
+function loadRoute() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ROUTE_KEY) || 'null');
+    return window.TKRoute ? window.TKRoute.normalizeRoute(raw)
+      : { tab: 'lists', listId: null, listTab: 'entries', scrollY: 0 };
+  } catch { return { tab: 'lists', listId: null, listTab: 'entries', scrollY: 0 }; }
+}
+function saveRoute(scrollY) {
+  if (!state.me || !window.TKRoute) return;
+  try {
+    const route = window.TKRoute.routeFromState(state,
+      scrollY !== undefined ? scrollY : window.scrollY);
+    localStorage.setItem(ROUTE_KEY, JSON.stringify(route));
+    lastRouteKey = window.TKRoute.routeKey(route);
+  } catch {}
+}
+function clearRoute() { try { localStorage.removeItem(ROUTE_KEY); } catch {} lastRouteKey = null; }
+// render() har navigation ka common rasta hai — wahi route save karta hai.
+// Screen badli to scroll upar se, wahi screen dobara render ho to scroll
+// jaisa tha waisa (entry save ke baad list wahin rehti hai).
+function persistRouteOnRender() {
+  if (!state.me || !window.TKRoute || routeRestoring) return;
+  const key = window.TKRoute.routeKey(window.TKRoute.routeFromState(state, 0));
+  if (lastRouteKey !== null && key !== lastRouteKey) {
+    pendingScrollRestore = null;
+    saveRoute(0);
+    window.scrollTo(0, 0);
+  } else if (pendingScrollRestore !== null && !userScrolledSinceBoot) {
+    saveRoute(pendingScrollRestore);
+  } else {
+    saveRoute();
+  }
+}
+function restoreScrollIfPending() {
+  if (pendingScrollRestore === null || userScrolledSinceBoot) return;
+  const y = pendingScrollRestore;
+  requestAnimationFrame(() => { if (!userScrolledSinceBoot) window.scrollTo(0, y); });
+}
+
+
+// ---------- OFFLINE ENTRIES + AUTO-SYNC (v1.9) ----------
+// Net na ho to entry phone me hi save hoti hai (IndexedDB queue), list me
+// "Waiting to sync" badge ke saath dikhti hai, balance me judti hai. Net
+// aate hi apne aap server par jati hai. Har entry ka client_uuid hai —
+// dobara bhejne par server duplicate nahi banata. Kuch bhi chup-chaap
+// delete nahi hota: sync fail ho to entry queue me rehti hai, error dikhta hai.
+const isOnline = () => navigator.onLine !== false;
+
+// ---------- APP UPDATE / FULL REFRESH (v1.10.7) ----------
+// Purana PWA shell chipak jaye to user ke paas saaf Refresh button hai, aur
+// naya version milte hi safe moment par app khud refresh ho jati hai.
+// Offline queue (IndexedDB), login cookie aur snapshot kabhi clear nahi hote.
+let swRegistration = null;
+let lastUpdateCheckAt = 0;
+const isNewerVersion = (candidate) => window.TKUpdate
+  ? window.TKUpdate.isNewerVersion(candidate, VERSION)
+  : String(candidate || '') > VERSION;
+const sheetIsOpen = () => !!document.querySelector('#sheet, #confirmwrap, #scan-source');
+const canAutoRefreshNow = () => window.TKUpdate
+  ? window.TKUpdate.canAutoRefresh({ pendingCount: state.pending.length, sheetOpen: sheetIsOpen(), online: isOnline() })
+  : (isOnline() && !state.pending.length && !sheetIsOpen());
+
+function setRefreshingUi() {
+  document.querySelectorAll('.refresh-app-btn, #update-refresh-btn').forEach((btn) => {
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.textContent = '⟳ Refreshing…';
+  });
+}
+
+// Ek hi Refresh pill har jagah (home, list ke andar, Activity, Account) —
+// behaviour fullAppRefresh wala hi: SW update + shell cache clear +
+// reload, route preserve, offline par toast.
+function refreshButtonHtml(extraClass = '') {
+  return `<button type="button" class="refresh-app-btn${extraClass ? ' ' + extraClass : ''}" aria-label="Refresh app" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>${state.refreshing ? '⟳ Refreshing…' : '⟳ Refresh'}</button>`;
+}
+
+function waitForWorkerActivation(worker) {
+  if (!worker || worker.state === 'activated') return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => resolve();
+    const timer = setTimeout(done, 3000);
+    worker.addEventListener('statechange', () => {
+      if (worker.state === 'activated' || worker.state === 'redundant') {
+        clearTimeout(timer); done();
+      }
+    });
+  });
+}
+
+async function fullAppRefresh() {
+  if (state.refreshing) return;
+  if (!isOnline()) {
+    toast('No internet — refresh needs connection');
+    return;
+  }
+  state.refreshing = true;
+  saveRoute(); // reload ke baad yahi screen wapas aayegi, purani list nahi
+  setRefreshingUi();
+  toast('Refreshing app…');
+  try {
+    if ('serviceWorker' in navigator) {
+      swRegistration = swRegistration || await navigator.serviceWorker.getRegistration().catch(() => null);
+      if (swRegistration) {
+        await swRegistration.update().catch(() => {});
+        const nextWorker = swRegistration.waiting || swRegistration.installing;
+        if (nextWorker) {
+          nextWorker.postMessage({ type: 'SKIP_WAITING' });
+          await waitForWorkerActivation(nextWorker);
+        }
+      }
+    }
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      // Sirf app-shell caches; IndexedDB offline queue isse alag hai.
+      await Promise.all(keys.filter((k) => k.startsWith('tk-')).map((k) => caches.delete(k)));
+    }
+  } catch {
+    // Cache saaf na bhi ho to reload phir bhi network-first HTML layega.
+  }
+  location.reload();
+}
+
+// ---------- PULL TO REFRESH (v1.12.5) ----------
+// Lists home aur list ke andar, scroll bilkul upar ho tab neeche
+// kheenchne par sirf data fresh aata hai — full reload nahi, wahi
+// screen/subview rehta hai. Sheet khuli ho, scroll neeche ho ya
+// dusri tab ho to haath nahi lagta; entry tap/scroll nahi rukta.
+const PTR_THRESHOLD = 72;
+let ptrRefreshing = false;
+let ptrSuppressClickUntil = 0;
+function ptrEligible() {
+  return !!state.me && !ptrRefreshing && !state.refreshing && !sheetIsOpen()
+    && window.scrollY <= 0
+    && (state.tab === 'lists' || (state.tab === 'list' && !!state.list));
+}
+function ptrIndicator() {
+  let el = document.getElementById('ptr-indicator');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'ptr-indicator';
+    el.setAttribute('role', 'status');
+    el.innerHTML = '<span class="ptr-spin">⟳</span><span class="ptr-text">Pull to refresh</span>';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function ptrShow(pullPx, mode) {
+  const el = ptrIndicator();
+  const y = Math.min(pullPx, 92);
+  el.style.transform = `translate(-50%, ${y - 52}px)`;
+  el.style.opacity = pullPx > 6 ? '1' : '0';
+  el.classList.toggle('ptr-ready', mode === 'ready');
+  el.classList.toggle('ptr-busy', mode === 'busy');
+  el.querySelector('.ptr-text').textContent =
+    mode === 'busy' ? 'Refreshing…' : mode === 'ready' ? 'Release to refresh' : 'Pull to refresh';
+  el.querySelector('.ptr-spin').style.transform =
+    mode === 'busy' ? '' : `rotate(${Math.min(pullPx * 3, 270)}deg)`;
+}
+function ptrHide() {
+  const el = document.getElementById('ptr-indicator');
+  if (!el) return;
+  el.style.transform = 'translate(-50%, -60px)';
+  el.style.opacity = '0';
+  el.classList.remove('ptr-ready', 'ptr-busy');
+}
+async function pullRefreshData() {
+  if (ptrRefreshing) return;
+  if (!isOnline()) { toast('No internet — pull refresh needs connection'); return; }
+  ptrRefreshing = true;
+  ptrShow(76, 'busy');
+  const tab = state.tab;
+  const listId = state.list?.list.id;
+  const listTab = state.listTab;
+  try {
+    if (tab === 'lists') await loadLists(true);
+    else if (tab === 'list' && listId) await openList(listId, { listTab, fresh: true });
+    // User beech me dusri screen par gaya ho to use wapas nahi kheenchna.
+    if (state.tab === tab && (tab === 'lists' || state.list?.list.id === listId)) {
+      render();
+      saveRoute(0);
+    }
+  } catch (e) {
+    toast(e.message || 'Refresh failed — please try again');
+  } finally {
+    ptrRefreshing = false;
+    ptrHide();
+  }
+}
+function bindPullToRefresh() {
+  if (bindPullToRefresh._done) return;
+  bindPullToRefresh._done = true;
+  let startX = 0, startY = 0, tracking = false, pulling = false;
+  document.addEventListener('touchstart', (e) => {
+    tracking = false; pulling = false;
+    if (e.touches.length !== 1 || !ptrEligible()) return;
+    if (e.target.closest('input, select, textarea, .bottombar, .addbar')) return;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    tracking = true;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!tracking || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+    if (!pulling) {
+      if (dy < 8) { if (dy < -8 || Math.abs(dx) > 24) tracking = false; return; }
+      if (Math.abs(dx) > dy || window.scrollY > 0 || !ptrEligible()) { tracking = false; return; }
+      pulling = true;
+    }
+    if (dy <= 0) { ptrHide(); return; }
+    e.preventDefault(); // native bounce/roka, page scroll nahi hoga
+    const visual = Math.min(dy * 0.55, 96);
+    ptrShow(visual, dy >= PTR_THRESHOLD ? 'ready' : 'pull');
+  }, { passive: false });
+  const end = (e) => {
+    if (!tracking) return;
+    const wasPulling = pulling;
+    tracking = false; pulling = false;
+    if (!wasPulling) return;
+    ptrSuppressClickUntil = Date.now() + 350; // kheenchna tap na ban jaye
+    const dy = (e.changedTouches?.[0]?.clientY ?? startY) - startY;
+    if (dy >= PTR_THRESHOLD && ptrEligible()) pullRefreshData();
+    else ptrHide();
+  };
+  document.addEventListener('touchend', end, { passive: true });
+  document.addEventListener('touchcancel', () => { tracking = false; pulling = false; ptrHide(); }, { passive: true });
+  document.addEventListener('click', (e) => {
+    if (Date.now() < ptrSuppressClickUntil) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
+
+function noteServerVersion(serverVersion, { auto = true } = {}) {
+  if (!isNewerVersion(serverVersion)) return false;
+  state.updateVersion = serverVersion;
+  const attemptKey = 'tk-update-attempt:' + serverVersion;
+  let attemptedRecently = false;
+  try {
+    attemptedRecently = Date.now() - Number(sessionStorage.getItem(attemptKey) || 0) < 2 * 60 * 1000;
+  } catch {}
+  if (auto && !attemptedRecently && canAutoRefreshNow()) {
+    try { sessionStorage.setItem(attemptKey, String(Date.now())); } catch {}
+    toast('New version available — refreshing…');
+    setTimeout(() => fullAppRefresh(), 350);
+    return true;
+  }
+  if (state.me) render();
+  return true;
+}
+
+async function checkForAppUpdate({ force = false } = {}) {
+  if (!isOnline() || state.refreshing) return;
+  const nowMs = Date.now();
+  if (!force && nowMs - lastUpdateCheckAt < 60 * 1000) return;
+  lastUpdateCheckAt = nowMs;
+  try {
+    if (swRegistration) swRegistration.update().catch(() => {});
+    const res = await fetch('/api/config?check=' + nowMs, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    noteServerVersion(data.version);
+  } catch {}
+}
+
+async function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    swRegistration = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
+    swRegistration.update().catch(() => {});
+  } catch {}
+}
+const newClientUuid = () => (crypto.randomUUID ? crypto.randomUUID()
+  : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+    }));
+
+function queueDb() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('no-idb'));
+    const req = indexedDB.open('tk-offline', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('queue', { keyPath: 'client_uuid' });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function queueStore(mode, fn) {
+  const db = await queueDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('queue', mode);
+    const req = fn(tx.objectStore('queue'));
+    tx.oncomplete = () => resolve(req?.result);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+const lsQueue = () => { try { return JSON.parse(localStorage.getItem('tk-queue') || '[]'); } catch { return []; } };
+const lsQueueSave = (items) => { try { localStorage.setItem('tk-queue', JSON.stringify(items)); } catch {} };
+
+async function loadPendingQueue() {
+  let items = [];
+  try { items = await queueStore('readonly', (st) => st.getAll()) || []; }
+  catch { items = lsQueue(); }
+  state.pending = (items || []).sort((a, b) => a.created_at - b.created_at);
+  return state.pending;
+}
+async function queuePut(item) {
+  const i = state.pending.findIndex((x) => x.client_uuid === item.client_uuid);
+  if (i >= 0) state.pending[i] = item; else state.pending.push(item);
+  state.pending.sort((a, b) => a.created_at - b.created_at);
+  try { await queueStore('readwrite', (st) => st.put(item)); }
+  catch { lsQueueSave(state.pending); }
+}
+async function queueDelete(clientUuid) {
+  state.pending = state.pending.filter((x) => x.client_uuid !== clientUuid);
+  try { await queueStore('readwrite', (st) => st.delete(clientUuid)); }
+  catch { lsQueueSave(state.pending); }
+}
+const pendingForList = (listId) => state.pending.filter((x) => x.list_id === listId);
+
+// Ek entry ka mere balance par asar (server money.js wala hi niyam).
+function entryEffectFor(entry, memberId) {
+  const share = entry.splits.find((x) => x.member_id === memberId)?.amount_paise || 0;
+  if (entry.type === 'income') return (entry.payer_id === memberId ? -entry.amount_paise : 0) + share;
+  return (entry.payer_id === memberId ? entry.amount_paise : 0) - share;
+}
+function computeLocalBalances(memberIds, entries, settlements) {
+  const net = new Map(memberIds.map((id) => [id, 0]));
+  for (const e of entries) for (const id of memberIds) net.set(id, net.get(id) + entryEffectFor(e, id));
+  for (const s of settlements || []) {
+    if (s.status !== 'confirmed') continue;
+    net.set(s.from_id, (net.get(s.from_id) || 0) + s.amount_paise);
+    net.set(s.to_id, (net.get(s.to_id) || 0) - s.amount_paise);
+  }
+  return memberIds.map((id) => ({ member_id: id, net_paise: net.get(id) || 0 }));
+}
+function minimizeLocal(balances) {
+  const debtors = balances.filter((b) => b.net_paise < 0)
+    .map((b) => ({ id: b.member_id, amt: -b.net_paise })).sort((a, b) => b.amt - a.amt);
+  const creditors = balances.filter((b) => b.net_paise > 0)
+    .map((b) => ({ id: b.member_id, amt: b.net_paise })).sort((a, b) => b.amt - a.amt);
+  const payments = []; let i = 0, j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    const pay = Math.min(debtors[i].amt, creditors[j].amt);
+    if (pay > 0) payments.push({ from_id: debtors[i].id, to_id: creditors[j].id, amount_paise: pay });
+    debtors[i].amt -= pay; creditors[j].amt -= pay;
+    if (!debtors[i].amt) i++;
+    if (!creditors[j].amt) j++;
+  }
+  return payments;
+}
+// Server data + pending offline entries mila kar dikhaya jata hai.
+function mergedListDetail(d) {
+  if (!d) return d;
+  const serverUuids = new Set(d.entries.map((e) => e.client_uuid).filter(Boolean));
+  const pending = pendingForList(d.list.id).filter((x) => !serverUuids.has(x.client_uuid));
+  if (!pending.length) return d;
+  const entries = [...pending.map((x) => x.entry), ...d.entries];
+  const balances = computeLocalBalances(d.members.map((m) => m.id), entries, d.settlements);
+  return {
+    ...d, entries, balances, payments: minimizeLocal(balances),
+    summary: {
+      total_spent_paise: entries.filter((e) => e.type === 'expense').reduce((s, e) => s + e.amount_paise, 0),
+      spent_by_me_paise: entries.filter((e) => e.type === 'expense' && e.payer_id === state.me.id)
+        .reduce((s, e) => s + e.amount_paise, 0),
+      my_net_paise: balances.find((b) => b.member_id === state.me.id)?.net_paise || 0,
+      entry_count: entries.length,
+    },
+  };
+}
+function mergedLists() {
+  return state.lists.map((l) => {
+    const pending = pendingForList(l.id);
+    if (!pending.length) return l;
+    const out = { ...l, pending_count: pending.length };
+    for (const x of pending) {
+      out.my_net_paise += entryEffectFor(x.entry, state.me.id);
+      if (x.entry.type === 'expense') {
+        out.total_spent_paise += x.entry.amount_paise;
+        if (x.entry.payer_id === state.me.id) out.spent_by_me_paise = (out.spent_by_me_paise || 0) + x.entry.amount_paise;
+      }
+      out.entry_count = (out.entry_count || 0) + 1;
+    }
+    return out;
+  });
+}
+
+async function syncPending(manual = false) {
+  if (state.syncing || !state.me || !state.pending.length) return;
+  if (!isOnline()) { if (manual) toast('Still offline — entries are safe on this phone'); return; }
+  state.syncing = true;
+  let synced = 0, stopped = false;
+  try {
+    for (const item of [...state.pending]) {
+      try {
+        await api(`/api/lists/${item.list_id}/entries`, {
+          method: 'POST', body: { ...item.payload, client_uuid: item.client_uuid },
+          timeoutMs: item.payload?.photo ? 60000 : 20000, retries: item.payload?.photo ? 1 : 0,
+        });
+        await queueDelete(item.client_uuid);
+        synced++;
+      } catch (e) {
+        item.retries = (item.retries || 0) + 1;
+        item.last_error = e.status === 401
+          ? 'Login expired — log in again, then sync. Your entries are safe.'
+          : (e.message || 'Sync failed');
+        item.status = e.status ? 'error' : 'waiting';
+        await queuePut(item);
+        if (!e.status || e.status === 401) { stopped = true; break; } // net gaya / login gaya
+        // List delete/member removed jaisi permanent galti: entry queue me
+        // rehti hai, error dikhta hai, baaki sync hote rehte hain.
+      }
+    }
+  } finally { state.syncing = false; }
+  if (synced) {
+    const openId = state.list?.list.id;
+    await loadLists().catch(() => {});
+    if (openId && state.lists.some((l) => l.id === openId)) {
+      const tab = state.listTab;
+      await openList(openId).catch(() => {});
+      state.listTab = tab;
+    }
+    toast(`Synced ✓ ${synced} ${synced === 1 ? 'entry' : 'entries'} saved online`);
+  } else if (manual && state.pending.length) {
+    toast(state.pending[0].last_error || 'Could not sync yet — entries are safe on this phone');
+  }
+  if (state.me) render();
+  return { synced, stopped };
+}
+
+function openPendingSheet() {
+  const items = state.pending;
+  sheet(`
+    <div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Waiting to sync (${items.length})</div><span></span></div>
+    <p class="sub">These entries are saved on this phone and will sync automatically
+    when internet returns. Nothing is lost if you close the app.</p>
+    ${items.map((x) => `
+      <div class="card" style="margin:8px 0">
+        <b>${esc(x.entry.description)}</b> · ${rs(x.entry.amount_paise)}
+        <div class="muted">${esc(x.list_name || 'List')} · ${fmtDate(x.entry.entry_date)} · ${esc(x.entry.type)}</div>
+        ${x.last_error ? `<div class="err" style="margin-top:6px">${esc(x.last_error)}</div>` : ''}
+        <div class="btnrow" style="margin-top:8px">
+          <button class="btn secondary" data-pending-copy="${x.client_uuid}">Copy details</button>
+          <button class="btn danger" data-pending-discard="${x.client_uuid}">Discard</button>
+        </div>
+      </div>`).join('') || '<p class="muted">All synced ✓</p>'}
+    <button class="btn" id="pending-sync" style="width:100%">Sync now</button>`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('pending-sync').onclick = async () => { await syncPending(true); openPendingSheet(); };
+  document.querySelectorAll('[data-pending-discard]').forEach((b) => b.onclick = async () => {
+    if (!await confirmDialog({ title: 'Discard this offline entry?',
+      body: 'It has not reached the server yet. Discarding removes it from this phone.',
+      confirmLabel: 'Discard', danger: true })) return;
+    await queueDelete(b.dataset.pendingDiscard);
+    toast('Offline entry discarded');
+    if (state.pending.length) openPendingSheet(); else { closeSheet(); render(); }
+  });
+  document.querySelectorAll('[data-pending-copy]').forEach((b) => b.onclick = async () => {
+    const x = state.pending.find((i) => i.client_uuid === b.dataset.pendingCopy);
+    const text = x ? `${x.entry.description} — ${rs(x.entry.amount_paise)} (${x.list_name || 'list'}, ${x.entry.entry_date})` : '';
+    try { await navigator.clipboard.writeText(text); toast('Details copied'); }
+    catch { toast(text); }
+  });
+}
+const requireOnline = (what) => {
+  if (isOnline()) return true;
+  toast(`${what} needs internet. Entries can still be added offline.`);
+  return false;
+};
+
+// Category suggestion — same keyword rules as server (money.js)
+const CAT_WORDS = [
+  ['khana', '🍽️', ['khana','dinner','lunch','breakfast','chai','coffee','restaurant','dhaba','pizza','burger','snack','mithai','food','nashta']],
+  ['travel', '⛽', ['petrol','diesel','cab','taxi','auto','bus','train','flight','toll','parking','ola','uber','rickshaw','yatra','ticket']],
+  ['stay', '🏨', ['hotel','stay','room','resort','homestay','dharamshala','lodge','airbnb']],
+  ['shopping', '🛍️', ['shopping','kapde','blanket','kambal','shoes','gift','bazaar','market','saman','samaan']],
+  ['ghar', '🏠', ['ghar','rent','kiraya','bijli','pani','gas','rashan','sabzi','doodh','grocery','kirana']],
+  ['health', '💊', ['dawai','medicine','doctor','hospital','test','lab','clinic']],
+  ['fun', '🎉', ['movie','film','party','fireworks', 'fire work','patakhe','game','masti','ghumna','picnic']],
+];
+const CAT_LABEL = { khana: 'Food & Drink', travel: 'Travel', stay: 'Stay', shopping: 'Shopping', ghar: 'Home', health: 'Health', fun: 'Fun', other: 'Other' };
+const CAT_ICON = Object.fromEntries([...CAT_WORDS.map(([k, i]) => [k, i]), ['other', '🧾']]);
+function suggestCategory(desc) {
+  const t = String(desc || '').toLowerCase();
+  for (const [key, , words] of CAT_WORDS) if (words.some((w) => t.includes(w))) return key;
+  return 'other';
+}
+
+// ---------- install app (PWA) ----------
+let deferredInstall = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; });
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+function installButtonHtml() {
+  if (isStandalone()) return '<p class="muted" style="text-align:center">✓ App installed on this phone</p>';
+  if (deferredInstall) return '<button class="btn" id="install-app" style="width:100%">📲 Install app</button>';
+  if (isIos()) return `<button class="btn" id="install-app" style="width:100%">📲 Install app</button>
+    <p class="muted" style="text-align:center">On iPhone: tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</p>`;
+  return '<p class="muted" style="text-align:center">To install: open this site in Chrome/Safari and choose <b>Install app</b> / <b>Add to Home Screen</b> from the browser menu.</p>';
+}
+async function doInstall() {
+  if (deferredInstall) {
+    deferredInstall.prompt();
+    const choice = await deferredInstall.userChoice.catch(() => null);
+    if (choice?.outcome === 'accepted') { deferredInstall = null; toast('Installing… check your home screen'); render(); }
+    return;
+  }
+  toast(isIos() ? 'Tap Share in Safari, then Add to Home Screen' : 'Use the browser menu: Install app / Add to Home Screen');
+}
+
+// ---------- boot ----------
+const AUTH_ERRORS = {
+  google_jald: 'Google login is coming soon — please log in with email for now.',
+  google_ruka: 'Google login was cancelled. Try again or log in with email.',
+  google_galat: 'Google login failed. Try again or log in with email.',
+  google_email: 'That Google email is not verified, so login was blocked. Create an account with email instead.',
+  google_dusra: 'This email is already linked to a different Google account. Choose that account or log in with email.',
+  bahut_koshish: 'Too many attempts. Please try again after a while.',
+};
+
+// Saved route ko state par lagao. List route par cached detail mile to
+// turant wahi dikhegi; na mile to home paint hoga aur bootstrap ke baad
+// list khulegi. Scroll restore boot ke renders ke baad hota hai.
+function applyRoute(route, { fromSnapshot = false } = {}) {
+  const r = window.TKRoute ? window.TKRoute.normalizeRoute(route) : route;
+  state.listTab = r.listTab;
+  pendingScrollRestore = r.scrollY > 0 ? r.scrollY : null;
+  if (r.tab === 'list') {
+    const cached = state.listCache[r.listId]
+      || (state.list?.list.id === r.listId ? state.list : null);
+    if (cached) {
+      state.list = cached;
+      state.tab = 'list';
+    } else if (fromSnapshot) {
+      state.tab = 'lists'; // fresh data aate hi asal list khulegi
+      pendingScrollRestore = null;
+    } else {
+      state.tab = 'list';
+    }
+  } else {
+    state.tab = r.tab;
+    // state.list cache ke liye rehta hai, screen nahi banta.
+  }
+  if (window.TKRoute) lastRouteKey = window.TKRoute.routeKey(r);
+}
+
+async function boot() {
+  bindPullToRefresh();
+  const join = location.pathname.match(/^\/join\/([A-Za-z0-9_-]+)$/);
+  if (join) state.joinToken = join[1];
+  const authError = new URLSearchParams(location.search).get('auth_error');
+  const resetTok = new URLSearchParams(location.search).get('reset');
+  if (resetTok) state.resetToken = resetTok;
+  if (authError) history.replaceState({}, '', location.pathname);
+  // SW register/update pehle paint ke baad: boot ko slow nahi karega.
+  setTimeout(() => registerServiceWorker(), 1200);
+  const pendingReady = loadPendingQueue().catch(() => {});
+  window.addEventListener('online', () => { state.online = true; toast('Back online — syncing…'); render(); syncPending(); checkForAppUpdate({ force: true }); });
+  window.addEventListener('offline', () => { state.online = false; render(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { syncPending(); checkForAppUpdate(); }
+    else { saveRoute(); flushSnapshot(); }
+  });
+  window.addEventListener('pagehide', () => { saveRoute(); flushSnapshot(); });
+  let scrollSaveTimer = null;
+  window.addEventListener('scroll', () => {
+    if (pendingScrollRestore !== null && Math.abs(window.scrollY - pendingScrollRestore) > 4) {
+      userScrolledSinceBoot = true;
+    }
+    clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = setTimeout(() => saveRoute(), 200);
+  }, { passive: true });
+  // Saved route hi tay karegi kaunsi screen khulegi. Snapshot ki list sirf
+  // cache hai — wo apne aap screen nahi banegi (yahi refresh bug tha).
+  const savedRoute = state.joinToken
+    ? { tab: 'lists', listId: null, listTab: 'entries', scrollY: 0 }
+    : loadRoute();
+  // Instant paint from snapshot (repeat open), fresh data follows.
+  const snap = loadSnapshot();
+  if (snap?.me && !authError) {
+    state.me = snap.me; state.lists = snap.lists || [];
+    state.listCache = snap.listCache || (snap.list ? { [snap.list.list.id]: snap.list } : {});
+    state.friends = snap.friends || null; state.activity = snap.activity || null;
+    state.allDetails = Object.values(state.listCache);
+    state.googleLogin = !!snap.googleLogin; state.emailReset = !!snap.emailReset;
+    applyRoute(savedRoute, { fromSnapshot: true });
+    render();
+    restoreScrollIfPending();
+  }
+  // Login screen bootstrap ka wait nahi karegi: turant paint, session
+  // check peeche. Session valid nikla to home aa jayega; 401 par typed
+  // email/password nahi udega (neeche dobara render nahi hota).
+  let optimisticAuth = false;
+  if (!state.me) {
+    optimisticAuth = true;
+    if (state.resetToken) renderAuth('reset');
+    else renderAuth('login', AUTH_ERRORS[authError] || '');
+  }
+  try {
+    const [data] = await Promise.all([api('/api/bootstrap'), pendingReady]); // config + user + lists, queue ke saath parallel
+    state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true;
+    state.me = data.user;
+    state.lists = data.lists;
+    seedGetCache('/api/lists', { lists: data.lists });
+    if (state.joinToken) { await doJoin(); await loadLists(); }
+    else {
+      const { route, staleList } = window.TKRoute
+        ? window.TKRoute.resolveRoute(savedRoute, state.lists)
+        : { route: savedRoute, staleList: false };
+      if (staleList) {
+        state.list = null; state.tab = 'lists'; state.listTab = 'entries';
+        pendingScrollRestore = null;
+        toast('That list is no longer available');
+      } else if (route.tab === 'list') {
+        // Wahi list, wahi subview — background me fresh data.
+        applyRoute(route);
+        openList(route.listId, { listTab: route.listTab })
+          .then(() => { render(); saveSnapshot(); restoreScrollIfPending(); })
+          .catch(() => {
+            state.list = null; state.tab = 'lists'; state.listTab = 'entries';
+            pendingScrollRestore = null;
+            render();
+            toast('That list is no longer available');
+          });
+      } else {
+        applyRoute(route);
+        if (route.tab === 'friends') loadFriends().then(() => { if (state.tab === 'friends') render(); }).catch(() => {});
+        if (route.tab === 'activity') loadActivity().then(() => { if (state.tab === 'activity') render(); }).catch(() => {});
+        if (route.tab === 'payments') refreshAllLists().then(() => { if (state.tab === 'payments') render(); }).catch(() => {});
+      }
+    }
+    routeRestoring = false;
+    render(); saveSnapshot();
+    restoreScrollIfPending();
+    syncPending();
+    lastUpdateCheckAt = Date.now(); // bootstrap ne version de diya; dobara /api/config nahi
+    noteServerVersion(data.version);
+  } catch (e) {
+    await pendingReady;
+    if (state.me && e.status !== 401) {
+      // Offline khula hai: snapshot se app chalta rahega, entry queue sync hogi.
+      state.online = false;
+      routeRestoring = false;
+      render();
+      restoreScrollIfPending();
+      toast('Offline — entries will sync when internet returns');
+      return;
+    }
+    routeRestoring = false;
+    clearSnapshot(); clearRoute(); state.me = null; state.list = null;
+    // Config bootstrap ke jawab (401) me hi aa gaya — alag call nahi.
+    if (e.data && ('google_login' in e.data || 'email_reset' in e.data)) {
+      state.googleLogin = e.data.google_login === true;
+      state.emailReset = e.data.email_reset === true;
+    } else {
+      try { const cfg = await api('/api/config'); state.emailReset = cfg.email_reset === true; state.googleLogin = cfg.google_login === true; } catch {}
+    }
+    const formTouched = optimisticAuth && [...document.querySelectorAll('#authform input')]
+      .some((el) => el.value);
+    if (!optimisticAuth || !formTouched) {
+      if (state.resetToken) renderAuth('reset');
+      else renderAuth('login', AUTH_ERRORS[authError] || '');
+    }
+  }
+}
+
+async function doJoin() {
+  try {
+    const { list } = await api(`/api/join/${state.joinToken}`, { method: 'POST', body: {} });
+    toast(`Joined "${list.name}"`);
+    history.replaceState({}, '', '/');
+    state.joinToken = null;
+    state.openListId = list.id;
+  } catch (e) { toast(e.message); }
+}
+
+async function loadLists(fresh = false) {
+  const { lists } = await api('/api/lists', { fresh });
+  state.lists = lists; saveSnapshot();
+  if (state.openListId) { await openList(state.openListId); state.openListId = null; }
+}
+
+async function openList(id, { listTab = 'entries', fresh = false } = {}) {
+  try {
+    state.list = await api(`/api/lists/${id}`, { fresh });
+    state.listCache[id] = state.list;
+  } catch (e) {
+    const cached = state.listCache[id] || (state.list?.list.id === id ? state.list : null);
+    if (!cached || e.status === 401 || e.status === 403 || e.status === 404) throw e;
+    state.list = cached; state.online = false;
+  }
+  saveSnapshot();
+  state.tab = 'list';
+  state.listTab = listTab; state.menuOpen = false;
+}
+
+// ---------- auth screens ----------
+// Google ka official multicolor "G" (branding guidelines: safed button).
+const GOOGLE_G = `<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.6 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>`;
+
+function googleButton(isSignup) {
+  const label = isSignup ? 'Sign up with Google' : 'Continue with Google';
+  if (!state.googleLogin) {
+    // OAuth client abhi set nahi — toota button nahi, saaf "jald" wala.
+    return `<button type="button" class="googlebtn google-soon" disabled aria-disabled="true">${GOOGLE_G}<span>Google login coming soon</span></button>
+      <div class="divider"><span>email for now</span></div>`;
+  }
+  const join = state.joinToken ? `?join=${encodeURIComponent(state.joinToken)}` : '';
+  return `<a class="googlebtn" href="/api/auth/google/start${join}">${GOOGLE_G}<span>${label}</span></a>
+    <div class="divider"><span>or with email</span></div>`;
+}
+
+// Password field + 👁 show/hide toggle (login/signup/change/delete/reset).
+const EYE_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 3.9M6.6 6.9A16.9 16.9 0 0 0 2 12s3.5 7 10 7c1.5 0 2.9-.4 4.1-1"/></svg>';
+function pwField(name, label, autocomplete, placeholder = '') {
+  return `<label>${label}</label><div class="pwwrap"><input name="${name}" type="password" autocomplete="${autocomplete}" required minlength="8" placeholder="${placeholder}"><button type="button" class="eyebtn" data-eye aria-label="Show password" aria-pressed="false">${EYE_SVG}</button></div>`;
+}
+function bindEyeToggles(root = document) {
+  root.querySelectorAll('[data-eye]').forEach((btn) => {
+    btn.onclick = () => {
+      const input = btn.parentElement.querySelector('input');
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.innerHTML = show ? EYE_OFF_SVG : EYE_SVG;
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      btn.setAttribute('aria-pressed', String(show));
+      input.focus();
+    };
+  });
+}
+
+function setAuthMode(on) {
+  document.body.classList.toggle('auth-mode', !!on);
+  if (on) syncAuthViewport();
+}
+function syncAuthViewport() {
+  const h = window.visualViewport?.height || window.innerHeight;
+  document.documentElement.style.setProperty('--auth-vh', `${Math.round(h)}px`);
+  document.body.classList.toggle('auth-keyboard', h < window.innerHeight * 0.82);
+}
+try {
+  window.visualViewport?.addEventListener('resize', () => { if (document.body.classList.contains('auth-mode')) syncAuthViewport(); });
+  window.addEventListener('orientationchange', () => setTimeout(syncAuthViewport, 80));
+} catch {}
+
+function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0) {
+  // Auth DOM main-shell DOM ko replace karta hai; purana render-cache
+  // login ke baad wahi HTML samajh kar screen badalna rok sakta tha.
+  lastRenderedHtml = '';
+  setAuthMode(true);
+  const isSignup = mode === 'signup';
+  const isRecover = mode === 'recover';
+  const isForgot = mode === 'forgot';
+  const isReset = mode === 'reset';
+  const modeTitle = isSignup ? 'Create your account' : isForgot ? 'Reset your password'
+    : isRecover ? 'Use your recovery code' : isReset ? 'Set a new password' : 'Welcome back';
+  $app.innerHTML = `<div class="wrap auth-wrap auth-${mode}">
+    <header class="auth-hero">
+      <img src="/icon-192.png" alt="" class="auth-logo">
+      <h1 class="auth-name">SabkaSplit</h1>
+      <p class="auth-tagline">Split bills, not friendships.</p>
+      <p class="auth-sub">Split expenses with friends, settle by UPI.<br>Free, no ads, no premium.</p>
+    </header>
+    ${state.joinToken ? '<div class="note auth-note">You were invited to a list. Log in or sign up and you will join it automatically.</div>' : ''}
+    <main class="card auth-card">
+      <h2 class="auth-title">${modeTitle}</h2>
+      <div id="auth-err" class="err auth-err" role="alert" ${errMsg ? '' : 'hidden'}>${esc(errMsg)}</div>
+      ${okMsg ? `<div class="note auth-ok">${esc(okMsg)}</div>` : ''}
+      ${(isRecover || isForgot || isReset) ? '' : googleButton(isSignup)}
+      <form id="authform" class="auth-form" novalidate>
+
+      ${isSignup ? `<label>Name</label><input name="name" autocomplete="name" required placeholder="Your name" value="${esc(values.name || '')}">` : ''}
+      ${isReset ? '<p class="muted">Set a new password for your account. This link works once.</p>'
+        : `<label>Email</label><input name="email" type="email" autocomplete="email" required placeholder="you@email.com" value="${esc(values.email || '')}">`}
+      ${isForgot
+        ? (state.emailReset
+          ? '<p class="muted">We will email you a password reset link. It works once and expires in 1 hour.</p>'
+          : '<p class="muted"><b>Email reset is not active yet.</b> Use your recovery code below to change your password.</p>')
+        : isRecover
+          ? `<label>Recovery code</label><input name="recovery_code" required placeholder="TK-XXXX-XXXX-XXXX">${pwField('new_password', 'New password', 'new-password', 'At least 8 characters')}`
+          : isReset
+            ? pwField('new_password', 'New password', 'new-password', 'At least 8 characters')
+            : pwField('password', 'Password', isSignup ? 'new-password' : 'current-password', 'At least 8 characters')}
+      
+      <button type="submit" id="auth-submit" class="btn auth-submit" style="width:100%">${isSignup ? 'Create account' : isForgot ? 'Email me a reset link' : (isRecover || isReset) ? 'Change password' : 'Log in'}</button>
+          </form>
+    </main>
+    <nav class="auth-links">
+      ${isSignup
+        ? '<div>Already have an account? <a href="#" id="to-login">Log in</a></div>'
+        : (isRecover || isForgot || isReset)
+          ? '<div><a href="#" id="to-login">Back to log in</a></div>' + (isForgot ? '<div><a href="#" id="to-recover">Use recovery code instead</a></div>' : '')
+          : '<div>New here? <a href="#" id="to-signup">Create account</a></div><div>Forgot password? <a href="#" id="to-forgot">Email reset link</a> <span class="auth-dot">·</span> <a href="#" id="to-recover">Recovery code</a></div>'}
+    </nav>
+    <p class="auth-foot">Keep the recovery code you get at sign-up safe — it always works.</p>
+  </div>`;
+  const go = (id, m) => { const el = document.getElementById(id); if (el) el.onclick = (e) => { e.preventDefault(); renderAuth(m); }; };
+  go('to-login', 'login'); go('to-signup', 'signup'); go('to-recover', 'recover'); go('to-forgot', 'forgot');
+  bindEyeToggles();
+  const form = document.getElementById('authform');
+  if (lockSeconds > 0) {
+    // Lock countdown: button band, bacha samay saaf dikhta hai.
+    const btn = document.getElementById('auth-submit');
+    const errBox = document.getElementById('auth-err');
+    let left = lockSeconds;
+    const tick = () => {
+      const mm = String(Math.floor(left / 60)).padStart(2, '0');
+      const ss = String(left % 60).padStart(2, '0');
+      if (left > 0) {
+        errBox.textContent = `Too many wrong attempts. For your safety, login is locked — try again in ${mm}:${ss}.`;
+        btn.disabled = true; btn.textContent = `Try again in ${mm}:${ss}`;
+        left--; setTimeout(tick, 1000);
+      } else {
+        errBox.hidden = true; btn.disabled = false; btn.textContent = 'Log in';
+      }
+    };
+    tick();
+  }
+  let authBusy = false; // double-tap par dusri login request kabhi nahi
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (authBusy) return;
+    const fd = Object.fromEntries(new FormData(form));
+    const errBox = document.getElementById('auth-err');
+    const showError = (msg) => {
+      errBox.textContent = msg; errBox.hidden = false;
+      // Zero-scroll auth: error yahin dikhta hai, page hilta nahi.
+    };
+    // Native bubble iPhone par kabhi dikhta hi nahi tha — galti yahin saaf dikhao,
+    // typed email/name bhi nahi udta.
+    if (!isReset && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(fd.email || '').trim())) {
+      showError('Enter a valid email'); form.elements.email?.focus(); return;
+    }
+    if (isSignup && String(fd.name || '').trim().length < 2) {
+      showError('Enter your name'); form.elements.name?.focus(); return;
+    }
+    if (!isForgot && String(fd.password || fd.new_password || '').length < 8) {
+      showError('Password must be at least 8 characters');
+      (form.elements.password || form.elements.new_password)?.focus(); return;
+    }
+    if (isRecover && !String(fd.recovery_code || '').trim()) {
+      showError('Enter your recovery code'); form.elements.recovery_code?.focus(); return;
+    }
+    // Tap hote hi turant feedback: spinner + disabled, taaki button
+    // "kaam nahi kar raha" na lage jab server password check kar raha ho.
+    authBusy = true;
+    errBox.hidden = true;
+    const btn = document.getElementById('auth-submit');
+    const btnLabel = btn.textContent;
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true');
+    btn.innerHTML = `<span class="spinner" aria-hidden="true"></span>${isSignup ? 'Creating account…' : isForgot ? 'Sending…' : (isRecover || isReset) ? 'Changing password…' : 'Logging in…'}`;
+    form.setAttribute('aria-busy', 'true');
+    form.querySelectorAll('input, .eyebtn').forEach((el) => { el.disabled = true; });
+    try {
+      if (isForgot) {
+        const data = await api('/api/forgot-password', { method: 'POST', body: fd });
+        renderAuth('forgot', '', data.message, fd);
+        return;
+      }
+      if (isReset) {
+        const data = await api('/api/reset-password', { method: 'POST', body: { token: state.resetToken, new_password: fd.new_password } });
+        state.resetToken = null;
+        history.replaceState({}, '', '/');
+        renderAuth('login', '', data.message);
+        return;
+      }
+      const path = isSignup ? '/api/signup' : isRecover ? '/api/recover' : '/api/login';
+      const data = await api(path, { method: 'POST', body: fd });
+      state.me = data.user;
+      state.tab = 'lists'; state.listTab = 'entries'; state.list = null; state.menuOpen = false; state.profileEdit = false;
+      lastRenderedHtml = '';
+      if (data.google_login !== undefined) state.googleLogin = data.google_login === true;
+      if (data.email_reset !== undefined) state.emailReset = data.email_reset === true;
+      if (Array.isArray(data.lists)) { state.lists = data.lists; seedGetCache('/api/lists', { lists: data.lists }); }
+      if (data.recovery_code) { renderRecovery(data.recovery_code); return; }
+      if (state.joinToken) { await doJoin(); await loadLists(); }
+      else if (!Array.isArray(data.lists)) await loadLists();
+      render(); saveSnapshot();
+    } catch (err) {
+      renderAuth(mode, err.message, '', fd, err.data?.retry_after_seconds || 0);
+    }
+  };
+}
+
+function renderRecovery(code) {
+  lastRenderedHtml = '';
+  setAuthMode(true);
+  $app.innerHTML = `<div class="wrap auth-wrap auth-recovery-code">
+    <h1>Save your recovery code 🔑</h1>
+    <p class="sub">If you forget your password, this code is the only way back in. No email/SMS is sent (that keeps the app free).
+    It is shown <b>only now</b> — take a screenshot or write it down.</p>
+    <div class="recovery">${esc(code)}</div>
+    <div style="height:14px"></div>
+    <button class="btn" style="width:100%" id="copy-code">Copy code</button>
+    <div style="height:10px"></div>
+    <button class="btn secondary" style="width:100%" id="code-done">Saved it, continue</button>
+  </div>`;
+  document.getElementById('copy-code').onclick = async () => {
+    try { await navigator.clipboard.writeText(code); toast('Code copied'); } catch { toast('Copy failed — please write it down'); }
+  };
+  document.getElementById('code-done').onclick = async () => {
+    state.tab = 'lists'; state.listTab = 'entries'; state.list = null; lastRenderedHtml = '';
+    if (state.joinToken) { await doJoin(); await loadLists(); }
+    render(); saveSnapshot();
+  };
+}
+
+// ---------- main shell ----------
+let lastRenderedHtml = '';
+function render() {
+  if (!state.me) return renderAuth('login');
+  setAuthMode(false);
+  let body = '';
+  if (state.tab === 'lists') body = viewLists();
+  else if (state.tab === 'list' && state.list) body = viewList();
+  else if (state.tab === 'friends') body = viewFriends();
+  else if (state.tab === 'payments') body = viewPayments();
+  else if (state.tab === 'activity') body = viewActivity();
+  else if (state.tab === 'account') body = viewAccount();
+  const on = (t) => (state.tab === t || (t === 'lists' && state.tab === 'list') ? 'on' : '');
+  // ONE Add button only: the centre + is context-aware (see nav-plus below).
+  // Inside a list, only the small scan button floats — no duplicate Add.
+  const navIcon = (paths) => `<svg class="navsvg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
+  const NAV_ICONS = {
+    lists: navIcon('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none"/>'),
+    friends: navIcon('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.7-3 2.8-4.5 5.5-4.5S13.8 16 14.5 19"/><path d="M15.5 5.4a3.2 3.2 0 0 1 0 5.9M17.8 14.8c1.5.7 2.4 2 2.8 4.2"/>'),
+    activity: navIcon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+    account: navIcon('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.4-5.4 7-5.4s6.2 1.8 7 5.4"/>'),
+    plus: navIcon('<path d="M12 5v14M5 12h14"/>'),
+    camera: navIcon('<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h1.2l1.5-2h7.6l1.5 2h1.2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/>'),
+  };
+  const navItem = (tab, label, badge = 0) => `
+      <button class="navitem ${on(tab)}" data-nav="${tab}"${on(tab) ? ' aria-current="page"' : ''} aria-label="${label}${badge ? `, ${badge} pending request${badge === 1 ? '' : 's'}` : ''}">
+        <span class="navicon">${NAV_ICONS[tab]}${badge ? `<span class="navbadge">${badge > 9 ? '9+' : badge}</span>` : ''}</span>
+        <span class="navlabel">${label}</span>
+      </button>`;
+  const addBar = (state.tab === 'list' && state.list && state.listTab === 'entries') ? `
+    <div class="addbar">
+      <button class="scanbtn" id="scan-btn" aria-label="Scan bill" title="Scan bill">${NAV_ICONS.camera}</button>
+    </div>` : '';
+  const plusContext = (state.tab === 'list' && state.list)
+    ? { label: 'Expense', title: 'Add expense to this list' }
+    : state.tab === 'friends'
+      ? { label: 'Friend', title: 'Add a friend by username' }
+      : { label: 'List', title: 'Create a new list' };
+  const offlineBar = !isOnline()
+    ? '<div class="offlinebar">📴 Offline — entries will sync when internet returns</div>' : '';
+  const pendingBar = state.pending.length
+    ? `<button class="pendingbar" id="pending-bar">⏳ ${state.pending.length} ${state.pending.length === 1 ? 'entry' : 'entries'} waiting to sync${state.pending.some((x) => x.status === 'error') ? ' · tap to see' : ' · Sync now'}</button>` : '';
+  const updateBar = state.updateVersion
+    ? `<div class="updatebar"><span>✨ New version available</span><button type="button" id="update-refresh-btn" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>${state.refreshing ? '⟳ Refreshing…' : '⟳ Refresh'}</button></div>` : '';
+  const html = `<div class="wrap">${offlineBar}${updateBar}${pendingBar}${body}</div>${addBar}
+    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists')}${navItem('friends', 'Friends', state.friends?.incoming?.length || 0)}
+      <button class="plus" id="nav-plus" aria-label="${plusContext.title}" title="${plusContext.title}">
+        <span class="pluscircle">${NAV_ICONS.plus}</span><span class="pluslabel">${plusContext.label}</span>
+      </button>${navItem('activity', 'Activity')}${navItem('account', 'Account')}
+    </nav>`;
+  // Wahi screen dobara render ho to poora DOM todna/focus khona band.
+  if (html === lastRenderedHtml && $app.firstElementChild && !$app.querySelector('.auth-wrap')) { persistRouteOnRender(); return; }
+  lastRenderedHtml = html;
+  $app.innerHTML = html;
+  $app.querySelectorAll('[data-nav]').forEach((b) => b.onclick = () => {
+    state.tab = b.dataset.nav;
+    render(); // instant from cache, refresh behind it
+    const refresh = state.tab === 'lists' ? (isGetCacheFresh('/api/lists') ? null : loadLists())
+      : state.tab === 'friends' ? (isGetCacheFresh('/api/friends') ? null : loadFriends())
+      : state.tab === 'activity' ? (isGetCacheFresh('/api/activity') ? null : loadActivity())
+      : state.tab === 'payments' ? refreshAllLists() : null;
+    if (refresh) refresh.then(() => { if (state.tab === b.dataset.nav) render(); }).catch(() => {});
+  });
+  document.getElementById('nav-plus').onclick = () => {
+    // Context-aware single + : in a list = add expense, Friends = add
+    // friend (focus username search), everywhere else = new list.
+    if (state.tab === 'list' && state.list) openEntrySheet();
+    else if (state.tab === 'friends') {
+      const q = document.getElementById('friend-q');
+      if (q) { q.focus(); q.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      toast('Type your friend\'s exact username');
+    } else createList();
+  };
+  const pb = document.getElementById('pending-bar');
+  if (pb) pb.onclick = () => { if (isOnline() && !state.pending.some((x) => x.status === 'error')) syncPending(true); else openPendingSheet(); };
+  $app.querySelectorAll('.refresh-app-btn, #update-refresh-btn').forEach((btn) => {
+    btn.onclick = () => fullAppRefresh();
+  });
+  persistRouteOnRender();
+  bindView();
+}
+
+async function createList() {
+  if (!requireOnline('Creating a list')) return;
+  // Proper in-app bottom sheet (browser wala bekar popup gaya).
+  if (!state.friends) loadFriends().then(() => { if (document.getElementById('nl-name')) drawFriends(); }).catch(() => {});
+  let icon = '🧾', color = '#ea580c';
+  const chosen = new Set();
+  sheet(`
+    <div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">New list</div><span></span></div>
+    <div class="nl-preview"><span class="listbadge big" id="nl-badge">${icon}</span>
+      <input id="nl-name" placeholder="List name — e.g. Manali Trip" maxlength="80"
+        autocomplete="off" enterkeyhint="done"></div>
+    <label>Icon</label>
+    <div class="pickrow" id="nl-icons">
+      ${LIST_ICONS.map((i) => `<button type="button" class="pick ${i === icon ? 'on' : ''}" data-icon="${i}" aria-label="Icon ${i}">${i}</button>`).join('')}
+    </div>
+    <label>Colour</label>
+    <div class="pickrow" id="nl-colors">
+      ${LIST_COLORS.map((c) => `<button type="button" class="pick swatch ${c === color ? 'on' : ''}" data-color="${c}"
+        style="background:${c}" aria-label="Colour ${c}"></button>`).join('')}
+    </div>
+    <label>Add friends (optional)</label>
+    <div id="nl-friends"></div>
+    <div style="height:12px"></div>
+    <button class="btn" id="nl-create" style="width:100%" disabled>Create list</button>
+    <div style="height:8px"></div>
+    <button class="btn ghost" id="nl-cancel" style="width:100%">Cancel</button>`);
+  const nameInput = document.getElementById('nl-name');
+  const createBtn = document.getElementById('nl-create');
+  const badge = document.getElementById('nl-badge');
+  const syncBadge = () => {
+    badge.textContent = icon;
+    badge.style.background = color + '1f';
+    badge.style.borderColor = color + '55';
+  };
+  syncBadge();
+  function drawFriends() {
+    const box = document.getElementById('nl-friends');
+    if (!box) return;
+    const friends = state.friends?.friends || [];
+    box.innerHTML = friends.length
+      ? `<div class="friendchips">${friends.map((u) => `
+          <button type="button" class="friendchip ${chosen.has(u.id) ? 'on' : ''}" data-friend="${u.id}">
+            ${avatar(u.name)}<span>${esc(u.name)}</span>${chosen.has(u.id) ? '<b>✓</b>' : ''}</button>`).join('')}
+        </div><p class="muted">Chosen friends join at once and see the list in their Lists. You can also invite by link later.</p>`
+      : '<p class="muted">No friends yet — create the list and invite people with the link, or add friends from the Friends tab.</p>';
+    box.querySelectorAll('[data-friend]').forEach((b) => b.onclick = () => {
+      if (chosen.has(b.dataset.friend)) chosen.delete(b.dataset.friend);
+      else chosen.add(b.dataset.friend);
+      drawFriends();
+    });
+  }
+  drawFriends();
+  nameInput.oninput = () => { createBtn.disabled = nameInput.value.trim().length < 2; };
+  nameInput.onkeydown = (e) => { if (e.key === 'Enter' && !createBtn.disabled) createBtn.click(); };
+  document.querySelectorAll('#nl-icons [data-icon]').forEach((b) => b.onclick = () => {
+    icon = b.dataset.icon;
+    document.querySelectorAll('#nl-icons .pick').forEach((x) => x.classList.toggle('on', x === b));
+    syncBadge();
+  });
+  document.querySelectorAll('#nl-colors [data-color]').forEach((b) => b.onclick = () => {
+    color = b.dataset.color;
+    document.querySelectorAll('#nl-colors .pick').forEach((x) => x.classList.toggle('on', x === b));
+    syncBadge();
+  });
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('nl-cancel').onclick = closeSheet;
+  createBtn.onclick = async () => {
+    createBtn.disabled = true;
+    createBtn.textContent = 'Creating…';
+    try {
+      const { list } = await api('/api/lists', {
+        method: 'POST',
+        body: { name: nameInput.value.trim(), icon, color, friend_ids: [...chosen] },
+      });
+      closeSheet();
+      await loadLists().catch(() => {});
+      await openList(list.id); render();
+      toast(chosen.size ? `List created with ${chosen.size} friend${chosen.size > 1 ? 's' : ''} ✓`
+        : 'List created. Invite people with the link.');
+    } catch (e) {
+      toast(e.message);
+      createBtn.disabled = nameInput.value.trim().length < 2;
+      createBtn.textContent = 'Create list';
+    }
+  };
+  setTimeout(() => nameInput.focus(), 80);
+}
+
+async function refreshAllLists() {
+  await loadLists();
+  state.allDetails = await Promise.all(state.lists.map((l) => api(`/api/lists/${l.id}`)));
+  for (const d of state.allDetails) state.listCache[d.list.id] = d;
+  saveSnapshot();
+}
+
+function viewLists() {
+  const lists = mergedLists();
+  const totalNet = lists.reduce((sum, l) => sum + l.my_net_paise, 0);
+  return `
+    <div class="stickyhead home-sticky"><div class="topline home-topline">
+      <img src="/icon-192.png" alt="" class="minilogo"><span class="hello ${greetingClass(state.me.name)}">Hello, ${esc(greetingName(state.me.name))}</span>
+      <span class="home-balance">
+        <span class="net ${balClass(totalNet)}">${totalNet === 0 ? 'All settled ✓' : (totalNet > 0 ? 'You are owed ' : 'You owe ') + rs(totalNet)}</span>
+        ${refreshButtonHtml()}
+      </span>
+    </div></div>
+    ${lists.length ? lists.map((l) => `
+      <div class="card listdetail" data-open-list="${l.id}">
+        <div class="listdetail-head">
+          <span class="name">${listBadge(l)} ${esc(l.name)}</span>
+          <span class="${balClass(l.my_net_paise)}">${l.my_net_paise === 0 ? 'Settled ✓'
+            : (l.my_net_paise > 0 ? 'You are owed ' + rs(l.my_net_paise) : 'You owe ' + rs(l.my_net_paise))}</span>
+        </div>
+        <div class="detailgrid">
+          <span>👥 ${l.member_count} ${l.member_count === 1 ? 'person' : 'people'}${l.member_names?.length ? ': ' + esc(l.member_names.slice(0, 4).join(', ')) + (l.member_names.length > 4 ? ' +' + (l.member_names.length - 4) : '') : ''}</span>
+          <span>Total spent <b>${rs(l.total_spent_paise)}</b></span>
+          <span>Spent by you <b>${rs(l.spent_by_me_paise || 0)}</b></span>
+          <span>${l.entry_count || 0} entries${l.pending_count ? ` · ⏳ ${l.pending_count} waiting to sync` : ''}</span>
+        </div>
+      </div>`).join('')
+      : '<div class="card"><b>No lists yet.</b><p class="muted">Tap the <b>+</b> below to create your first list for a trip, home or friends, then invite people with a link.</p></div>'}`;
+}
+
+function memberName(id) {
+  return state.list?.members.find((m) => m.id === id)?.name || '?';
+}
+
+function avatar(name) {
+  const initials = nameInitials(name);
+  return `<span class="avatar" title="${esc(name)}">${esc(initials)}</span>`;
+}
+
+function viewList() {
+  const d = mergedListDetail(state.list);
+  const myNet = d.balances.find((b) => b.member_id === state.me.id)?.net_paise || 0;
+  const total = d.entries.filter((e) => e.type === 'expense').reduce((s, e) => s + e.amount_paise, 0);
+  const pendingMine = d.settlements.filter((s) => s.status === 'paid' && s.to_id === state.me.id);
+  const sub = { balance: 'Balances', insights: 'Insights', history: 'History', search: 'Search' }[state.listTab];
+  let inner = '';
+  if (state.listTab === 'entries') inner = viewEntries(d, false);
+  else if (state.listTab === 'search') inner = viewEntries(d, true);
+  else if (state.listTab === 'balance') inner = viewBalance(d);
+  else if (state.listTab === 'insights') inner = viewInsights(d);
+  else if (state.listTab === 'history') inner = viewHistory(d);
+  const menu = state.menuOpen ? `
+    <div class="menu" id="overflow-menu">
+      <button data-menu="invite">🔗 Invite link / QR</button>
+      <button data-menu="insights">📊 Insights</button>
+      <button data-menu="history">🕘 History</button>
+      <button data-menu="search">🔍 Search expenses</button>
+      <button data-menu="pdf">📄 PDF report</button>
+      <button data-menu="members">👥 Members · add friend (${d.members.length})</button>
+      ${d.list.owner_id === state.me.id
+        ? '<button data-menu="delete" class="danger-item">🗑️ Delete list</button>'
+        : '<button data-menu="leave" class="danger-item">🚪 Leave list</button>'}
+    </div>` : '';
+  return `
+    <div class="stickyhead list-sticky"><div class="topline listtop">
+      <button class="iconcircle" id="back-lists" aria-label="Back to lists">←</button>
+      ${listBadge(d.list)}<span class="hello grow">${esc(d.list.name)}</span>
+      <span class="avatars">${d.members.slice(0, 4).map((m) => avatar(m.name)).join('')}${d.members.length > 4 ? `<span class="avatar more">+${d.members.length - 4}</span>` : ''}</span>
+      <button class="iconcircle" id="menu-btn" aria-label="More options">⋯</button>
+    </div>
+    ${menu}
+    ${sub ? `<div class="subhead"><button class="chipbtn ghost" id="back-entries">← Expenses</button><b>${sub}</b>${refreshButtonHtml('refresh-right')}</div>` : `
+    <div class="balanceline">
+      <span class="balanceline-text"><span class="${balClass(myNet)}">${myNet === 0 ? 'Settled up ✓' : (myNet > 0 ? 'You are owed ' + rs(myNet) : 'You owe ' + rs(myNet))}</span><span class="muted"> · total spent ${rs(total)}</span></span>
+      ${refreshButtonHtml('refresh-right')}
+    </div>
+    ${pendingMine.length ? `<div class="note compact-note">💸 ${pendingMine.length} payment(s) waiting for your confirmation — tap <b>Balances</b>.</div>` : ''}
+    <div class="mainbtns">
+      <button class="btn" id="settle-btn">Settle up</button>
+      <button class="btn secondary" id="balances-btn">Balances</button>
+    </div>
+`}</div>
+    ${inner}`;
+}
+
+function dateGroupLabel(dateStr) {
+  const todayStr = today();
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  const yStr = y.toISOString().slice(0, 10);
+  if (dateStr === todayStr) return 'Today';
+  if (dateStr === yStr) return 'Yesterday';
+  return fmtDate(dateStr);
+}
+
+function entryRow(e) {
+  const myShare = e.splits.find((s) => s.member_id === state.me.id)?.amount_paise || 0;
+  const mine = e.payer_id === state.me.id
+    ? (e.type === 'income' ? -(e.amount_paise - myShare) : e.amount_paise - myShare)
+    : (e.type === 'income' ? myShare : -myShare);
+  const who = e.payer_id === state.me.id ? 'You' : memberName(e.payer_id);
+  const right = mine > 0 ? `<div class="mine pos">you lent</div><div class="pos">${rs(mine)}</div>`
+    : mine < 0 ? `<div class="mine neg">you borrowed</div><div class="neg">${rs(mine)}</div>`
+    : '<div class="zero">settled</div>';
+  return `<div class="entry" data-entry="${e.id}">
+    <div class="ic">${CAT_ICON[e.category] || '🧾'}</div>
+    <div class="grow"><div class="desc">${esc(e.description)}</div>
+    <div class="muted">${esc(who)} ${e.type === 'income' ? 'received' : 'paid'} ${rs(e.amount_paise)}${e.type !== 'expense' ? ' · ' + e.type : ''}${e.pending ? ' · <span class="pendingbadge">⏳ Waiting to sync</span>' : ''}</div></div>
+    <div class="amt">${right}</div>
+  </div>`;
+}
+
+function viewEntries(d, showSearch) {
+  const q = showSearch ? (state.searchQ || '').toLowerCase() : '';
+  const cat = showSearch ? (state.searchCat || '') : '';
+  const entries = [...d.entries]
+    .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.id.localeCompare(a.id))
+    .filter((e) => (!q || e.description.toLowerCase().includes(q)) && (!cat || e.category === cat));
+  const groups = [];
+  for (const e of entries) {
+    const label = dateGroupLabel(e.entry_date);
+    if (!groups.length || groups[groups.length - 1].label !== label) groups.push({ label, items: [] });
+    groups[groups.length - 1].items.push(e);
+  }
+  return `
+    ${showSearch ? `<div class="searchrow">
+      <input id="search" placeholder="🔍 Search expenses…" value="${esc(state.searchQ || '')}">
+      <select id="search-cat">
+        <option value="">All categories</option>
+        ${Object.keys(CAT_LABEL).map((k) => `<option value="${k}" ${cat === k ? 'selected' : ''}>${CAT_ICON[k]} ${CAT_LABEL[k]}</option>`).join('')}
+      </select>
+    </div>` : ''}
+    ${entries.length ? groups.map((g) => `
+      <div class="datehead">${g.label}</div>
+      <div class="card entriescard">${g.items.map(entryRow).join('')}</div>`).join('')
+      : `<div class="card"><p class="muted">${showSearch ? 'No expenses match. Try another search.' : 'No expenses yet. Tap the <b>+</b> below to add an expense, or 📷 to scan a bill.'}</p></div>`}`;
+}
+
+// ---------- Balances / Settle (v1.10.3) ----------
+// Hero summary, avatar settlement cards, sahi UPI button context, member
+// balance bars. Amount hamesha nowrap + tabular — beech se kabhi nahi
+// tutta. Settle/UPI QR/part-payment/confirm logic bilkul purani hi hai,
+// sirf presentation aur button conditions nayi hain. Helpers
+// public/balances.js me hain (tests wahi chalate hain).
+function balPerson(d, id) {
+  const m = d.members.find((x) => x.id === id);
+  const name = m?.name || '?';
+  const isYou = id === state.me.id;
+  return `<span class="bal-person">${avatar(name)}<span class="bal-person-text">
+    <b>${isYou ? 'You' : esc(name)}</b>
+    ${isYou ? `<span class="bal-person-sub">${esc(name)}</span>` : ''}
+  </span></span>`;
+}
+function balAmount(paise, cls = '') {
+  const size = window.TKBalances.amountSizeClass(paise);
+  return `<span class="bal-amt ${cls} ${size}">${rs(paise)}</span>`;
+}
+function viewBalance(d) {
+  const B = window.TKBalances;
+  const myNet = d.balances.find((b) => b.member_id === state.me.id)?.net_paise || 0;
+  const hero = B.heroState(myNet);
+  const totalSpent = d.summary?.total_spent_paise
+    ?? d.entries.filter((e) => e.type === 'expense').reduce((sum, e) => sum + e.amount_paise, 0);
+  const pending = d.settlements.filter((s) => s.status === 'paid')
+    .sort((a, b) => (b.to_id === state.me.id) - (a.to_id === state.me.id)
+      || (b.from_id === state.me.id) - (a.from_id === state.me.id)
+      || (b.created_at || 0) - (a.created_at || 0));
+  const pendingFor = (p) => pending
+    .filter((s) => s.from_id === p.from_id && s.to_id === p.to_id)
+    .reduce((sum, s) => sum + s.amount_paise, 0);
+  const payments = B.sortPayments(d.payments, state.me.id);
+  const memberRows = B.sortMemberBalances(d.balances);
+  const maxAbs = Math.max(0, ...d.balances.map((b) => Math.abs(b.net_paise)));
+  const allSettled = !payments.length && !pending.length;
+
+  const spentByMe = d.summary?.spent_by_me_paise
+    ?? d.entries.filter((e) => e.type === 'expense' && e.payer_id === state.me.id)
+      .reduce((sum, e) => sum + e.amount_paise, 0);
+  const entryCount = d.summary?.entry_count ?? d.entries.length;
+  // List page wala summary card yahi shift hua hai — ek hi jagah, duplicate
+  // nahi: Your balance = hero amount, member chips = Member balances section.
+  const heroHtml = `<div class="card bal-hero ${hero.tone}">
+      <div class="bal-hero-label">${hero.kind === 'settled' ? '🎉 ' : ''}${hero.label}</div>
+      ${hero.amountPaise ? `<div class="bal-hero-amt ${B.amountSizeClass(hero.amountPaise)}">${rs(hero.amountPaise)}</div>` : ''}
+      ${pending.length ? `<div class="bal-hero-sub">⏳ ${pending.length} payment${pending.length === 1 ? '' : 's'} pending confirmation</div>` : ''}
+      <div class="bal-stats">
+        <span class="bal-stat"><span class="bal-stat-label">Total spent</span>
+          <b class="bal-amt ${B.amountSizeClass(totalSpent)}">${rs(totalSpent)}</b></span>
+        <span class="bal-stat"><span class="bal-stat-label">Spent by you</span>
+          <b class="bal-amt ${B.amountSizeClass(spentByMe)}">${rs(spentByMe)}</b></span>
+        <span class="bal-stat"><span class="bal-stat-label">Entries</span>
+          <b class="bal-amt">${entryCount}</b></span>
+        <span class="bal-stat"><span class="bal-stat-label">People</span>
+          <b class="bal-amt">${d.members.length}</b></span>
+      </div>
+    </div>`;
+
+  const pendingHtml = pending.length ? `
+    <div class="datehead">⏳ Waiting for confirmation</div>
+    ${pending.map((s) => {
+      const mine = s.to_id === state.me.id ? 'pos' : s.from_id === state.me.id ? 'neg' : '';
+      const word = s.to_id === state.me.id ? 'you receive' : s.from_id === state.me.id ? 'you paid' : 'between them';
+      return `<div class="card bal-card pending">
+        <div class="bal-flow"><div class="bal-people">${balPerson(d, s.from_id)}<span class="bal-arrow">→</span>${balPerson(d, s.to_id)}</div>
+          <div class="bal-amt-line">${balAmount(s.amount_paise, mine)}<span class="bal-word">${word}</span></div></div>
+        <div class="bal-actions">
+          <span class="bal-pill wait">⏳ Pending confirmation</span>
+          ${s.to_id === state.me.id ? `<span class="bal-btns">
+            <button class="btn bal-btn" data-confirm="${s.id}">Received ✓</button>
+            <button class="btn danger bal-btn" data-reject="${s.id}">Not received</button></span>`
+            : `<span class="muted bal-note">${s.from_id === state.me.id
+              ? `Waiting for ${esc(displayFirstName(memberName(s.to_id)))} to confirm receipt.`
+              : 'Waiting for the receiver to confirm.'}</span>`}
+        </div>
+      </div>`;
+    }).join('')}` : '';
+
+  const paymentHtml = payments.length ? payments.map((p) => {
+    const toM = d.members.find((m) => m.id === p.to_id);
+    const pendingPaise = pendingFor(p);
+    const action = B.settlementAction({
+      payment: p, meId: state.me.id,
+      receiverUpiId: toM?.upi_id, viewerUpiId: state.me.upi_id, pendingPaise,
+    });
+    const mineCls = p.from_id === state.me.id ? 'neg' : p.to_id === state.me.id ? 'pos' : 'zero';
+    const word = p.from_id === state.me.id ? 'you pay' : p.to_id === state.me.id ? 'you receive' : 'between them';
+    const firstName = esc(displayFirstName(toM?.name || 'They'));
+    let actionHtml = '';
+    if (action.kind === 'pay-upi') {
+      actionHtml = `<span class="bal-note muted">Scan QR or open your UPI app — amount stays exact.</span>
+        <span class="bal-btns"><button class="btn bal-btn" data-pay="${p.from_id}|${p.to_id}|${p.amount_paise}">Pay by UPI</button></span>`;
+    } else if (action.kind === 'ask-upi') {
+      actionHtml = `<span class="bal-note muted"><b>${firstName}</b> ${action.message}, so no QR can be made yet.</span>
+        <span class="bal-btns">
+          <button class="btn secondary bal-btn" data-remind-upi="${p.from_id}|${p.to_id}|${p.amount_paise}">Remind / Ask UPI</button>
+          <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button>
+          <button class="btn ghost bal-btn" data-pay="${p.from_id}|${p.to_id}|${p.amount_paise}">Mark paid another way</button>
+        </span>`;
+    } else if (action.kind === 'show-qr') {
+      actionHtml = `<span class="bal-note muted">Show your QR — they scan and pay the exact amount.</span>
+        <span class="bal-btns"><button class="btn bal-btn" data-show-qr="${p.from_id}|${p.to_id}|${p.amount_paise}">Show QR</button></span>`;
+    } else if (action.kind === 'add-upi') {
+      actionHtml = `<span class="bal-note muted">${action.message}</span>
+        <span class="bal-btns"><button class="btn bal-btn" data-add-upi="1">Add your UPI ID</button></span>`;
+    } else if (action.kind === 'waiting') {
+      actionHtml = `<span class="bal-note muted">${action.message}</span>
+        <span class="bal-btns"><button class="btn secondary bal-btn" disabled>${action.label}</button></span>`;
+    }
+    return `<div class="card bal-card${action.thirdParty ? ' third' : ''}">
+      <div class="bal-flow"><div class="bal-people">${balPerson(d, p.from_id)}<span class="bal-arrow">→</span>${balPerson(d, p.to_id)}</div>
+        <div class="bal-amt-line">${balAmount(p.amount_paise, mineCls)}<span class="bal-word">${word}</span></div></div>
+      ${pendingPaise ? `<div class="bal-status"><span class="bal-pill wait">⏳ ${rs(pendingPaise)} pending confirmation</span></div>` : ''}
+      ${actionHtml ? `<div class="bal-actions">${actionHtml}</div>` : ''}
+    </div>`;
+  }).join('')
+    : `<div class="card bal-settled"><div class="bal-settled-ic">🎉</div>
+        <b>All settled ✓</b><p class="muted">Nobody owes anything in this list.</p></div>`;
+
+  const memberHtml = memberRows.map((b) => {
+    const pct = B.balanceBarPercent(b.net_paise, maxAbs);
+    const tone = balClass(b.net_paise);
+    const label = b.net_paise === 0 ? 'Settled ✓'
+      : b.net_paise > 0 ? 'gets ' + rs(b.net_paise) : 'owes ' + rs(b.net_paise);
+    return `<div class="bal-member">
+      <div class="bal-member-row">${balPerson(d, b.member_id)}
+        <span class="bal-amt ${tone} ${B.amountSizeClass(b.net_paise)}">${label}</span></div>
+      <div class="bal-bar" aria-hidden="true"><span class="bal-bar-zero"></span>
+        ${pct ? `<i class="${tone}" style="width:${pct / 2}%;${b.net_paise > 0 ? 'left:50%' : 'right:50%'}"></i>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+
+  return `${heroHtml}
+    ${pendingHtml}
+    <div class="datehead">Who pays whom${payments.length ? ` · ${payments.length} ${payments.length === 1 ? 'payment' : 'payments'}` : ''}</div>
+    ${paymentHtml}
+    <div class="datehead">Member balances</div>
+    <div class="card bal-members">${memberHtml}</div>
+    ${allSettled ? '' : '<p class="muted bal-foot">Payments are minimised — fewest transfers to settle everyone. Money moves bank-to-bank by UPI; the app only keeps the accounts.</p>'}`;
+}
+
+function viewInsights(d) {
+  const cats = Object.entries(d.insights.by_category).sort((a, b) => b[1] - a[1]);
+  const total = cats.reduce((s, [, v]) => s + v, 0) || 1;
+  const mems = Object.entries(d.insights.by_member).sort((a, b) => b[1] - a[1]);
+  return `<div class="card"><h2 style="margin-top:0">By category</h2>
+    ${cats.length ? cats.map(([k, v]) => `
+      <div style="display:flex;justify-content:space-between"><span>${CAT_ICON[k]} ${CAT_LABEL[k]}</span>
+      <b>${rs(v)} · ${Math.round(v / total * 100)}%</b></div>
+      <div class="bar"><i style="width:${Math.round(v / total * 100)}%"></i></div>`).join('')
+      : '<p class="muted">No expenses yet.</p>'}</div>
+    <div class="card"><h2 style="margin-top:0">Who spent how much</h2>
+    ${mems.length ? mems.map(([id, v]) => `<div class="payrow"><div>${esc(memberName(id))}</div><b>${rs(v)}</b></div>`).join('')
+      : '<p class="muted">No expenses yet.</p>'}</div>`;
+}
+
+// ---------- Activity timeline (v1.10.2) ----------
+// Din-wise groups, rang wala icon, actor avatar, chhota title, amount
+// hamesha ek line me (kabhi "24 / De / c" nahi tutta). Parsing
+// public/activity.js me hai — purani Hinglish rows bhi sundar dikhti hain.
+function activityRowHtml(h, d, showList) {
+  const A = window.TKActivity;
+  const r = A.activityRow(h, { members: d.members, meId: state.me.id, meName: state.me.name, entries: d.entries });
+  const chips = [
+    showList ? `<span class="act-chip list">${listIcon(d.list)} ${esc(d.list.name)}</span>` : '',
+    r.category ? `<span class="act-chip">${CAT_ICON[r.category] || '🧾'} ${esc(CAT_LABEL[r.category] || '')}</span>` : '',
+    r.status ? `<span class="act-pill ${r.status === 'confirmed' ? 'ok' : r.status === 'pending' ? 'wait' : 'bad'}">${r.status}</span>` : '',
+  ].join('');
+  const sub = [chips, r.sub ? `<span class="act-subtext">${esc(r.sub)}</span>` : ''].filter(Boolean).join('');
+  return `<button type="button" class="actrow" data-activity-list="${d.list.id}" data-activity-entry="${r.entryId || ''}">
+    <span class="act-ic ${r.tone}">${r.icon}<span class="act-avatar">${esc(r.avatarInitials)}</span></span>
+    <span class="act-main">
+      <span class="act-title">${esc(r.title)}</span>
+      ${sub ? `<span class="act-sub">${sub}</span>` : ''}
+    </span>
+    <span class="act-right">
+      ${r.amountPaise != null ? `<span class="act-amt${r.deleted ? ' deleted' : ''}">${rs(r.amountPaise)}</span>` : ''}
+      <span class="act-time">${esc(A.relativeTime(h.created_at))}</span>
+    </span>
+  </button>`;
+}
+
+function activityTimeline(rows, showList) {
+  if (!rows.length) return `<div class="card act-empty">
+    <div class="act-empty-ic">🕘</div>
+    <b>Nothing here yet</b>
+    <p class="muted">Add an expense or settle up — every change will show here, newest first.</p></div>`;
+  return window.TKActivity.groupByDay(rows).map((g) => `
+    <div class="act-dayhead">${esc(g.label)}</div>
+    <div class="card act-card">${g.items.map((h) => activityRowHtml(h, h._detail, showList)).join('')}</div>`).join('');
+}
+
+function viewHistory(d) {
+  const rows = [...d.history].sort((a, b) => b.created_at - a.created_at)
+    .map((h) => ({ ...h, _detail: d }));
+  return activityTimeline(rows, false);
+}
+
+async function loadFriends() {
+  state.friends = await api('/api/friends');
+  saveSnapshot();
+  return state.friends;
+}
+
+function viewFriends() {
+  const f = state.friends || { friends: [], incoming: [], outgoing: [] };
+  const r = state.friendSearch;
+  const balText = (net) => net === 0 ? '<span class="zero">settled</span>'
+    : net > 0 ? `<span class="pos">owes you ${rs(net)}</span>` : `<span class="neg">you owe ${rs(net)}</span>`;
+  return `
+    <div class="stickyhead friends-sticky">
+    <div class="friendshead">
+      <div class="friendshead-row"><span class="hello">Friends</span>
+        <button class="chipbtn ghost" id="goto-payments">💸 Payments</button></div>
+      <div class="usernamebar"><span class="muted">Your username</span>
+        <b class="username" title="@${esc(state.me.username || '')}">@${esc(state.me.username || '')}</b>
+        <button class="chipbtn ghost" id="copy-username">Copy</button></div>
+    </div>
+      <div class="searchrow friend-searchrow" style="grid-template-columns:1fr 92px">
+        <input id="friend-q" placeholder="Search exact username…" autocapitalize="none" value="${esc(state.friendQ || '')}">
+        <button class="btn" id="friend-search-btn">Search</button>
+      </div>
+    </div>
+    <div class="card friend-search-note">
+      ${r ? (r.error ? `<p class="muted">${esc(r.error)}</p>` : `
+        <div class="payrow personrow"><div class="personinfo">${avatar(r.user.name)}<span class="persontext"><b class="truncate">${esc(r.user.name)}</b>
+          <span class="muted truncate">@${esc(r.user.username)}</span></span></div>
+          ${r.relation === 'none' ? `<button class="btn" data-friend-req="${esc(r.user.username)}">Add friend</button>`
+            : r.relation === 'friend' ? '<span class="pos">Friends ✓</span>'
+            : r.relation === 'pending_out' ? '<span class="muted">Request sent</span>'
+            : r.relation === 'pending_in' ? `<button class="btn" data-friend-accept="${r.user.id}">Accept</button>`
+            : '<span class="muted">This is you</span>'}
+        </div>`) : '<p class="muted">Ask your friend for their SabkaSplit username and search it exactly.</p>'}
+    </div>
+    ${f.incoming.length ? `<div class="datehead">Friend requests</div><div class="card">
+      ${f.incoming.map((u) => `<div class="payrow personrow"><div class="personinfo">${avatar(u.name)}<span class="persontext"><b class="truncate">${esc(u.name)}</b>
+        <span class="muted truncate">@${esc(u.username)}</span></span></div>
+        <div class="personactions"><button class="btn" data-friend-accept="${u.id}">Accept</button>
+        <button class="btn danger" data-friend-reject="${u.id}">Reject</button></div></div>`).join('')}
+    </div>` : ''}
+    <div class="datehead">Your friends (${f.friends.length})</div>
+    <div class="card">
+      ${f.friends.length ? f.friends.map((u) => `
+        <div class="payrow friendrow"><div class="personinfo">${avatar(u.name)}<span class="persontext"><b class="truncate">${esc(u.name)}</b>
+          <span class="muted truncate">@${esc(u.username)}</span>${balText(u.net_paise)}</span></div>
+          <div class="friendactions">
+            <button class="btn secondary" data-friend-addlist="${u.id}" data-friend-name="${esc(u.name)}">Add to list</button>
+            <button class="btn danger" data-friend-remove="${u.id}">Remove</button>
+          </div></div>`).join('')
+        : '<p class="muted">No friends yet. Search a username above, or share a list invite link — people who join become your friends automatically.</p>'}
+    </div>
+    ${f.outgoing.length ? `<div class="datehead">Requests sent</div><div class="card">
+      ${f.outgoing.map((u) => `<div class="payrow personrow"><div class="personinfo">${avatar(u.name)}<span class="persontext"><b class="truncate">${esc(u.name)}</b>
+        <span class="muted truncate">@${esc(u.username)}</span></span></div><span class="muted nowrap">waiting…</span></div>`).join('')}
+    </div>` : ''}`;
+}
+
+function openAddFriendToListSheet(friendId, friendName) {
+  const lists = state.lists || [];
+  sheet(`
+    <div class="sheethead"><button class="round" id="sheet-x">✕</button>
+      <div class="title">Add ${esc(friendName)} to a list</div><span></span></div>
+    ${lists.length ? lists.map((l) => `<button class="btn secondary" style="width:100%;margin:4px 0"
+      data-add-to-list="${l.id}">${esc(l.name)}</button>`).join('')
+      : '<p class="muted">Create a list first from the Lists tab.</p>'}`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.querySelectorAll('[data-add-to-list]').forEach((b) => b.onclick = async () => {
+    try {
+      await api(`/api/lists/${b.dataset.addToList}/members`, { method: 'POST', body: { user_id: friendId } });
+      closeSheet(); toast(`${friendName} added — the list now shows in their Lists`);
+      await loadLists(); render();
+    } catch (e) { toast(e.message); }
+  });
+}
+
+function openListMembersSheet() {
+  const d = state.list;
+  const memberIds = new Set(d.members.map((m) => m.id));
+  const addable = (state.friends?.friends || []).filter((u) => !memberIds.has(u.id));
+  sheet(`
+    <div class="sheethead"><button class="round" id="sheet-x">✕</button>
+      <div class="title">Members</div><span></span></div>
+    <div class="card">${d.members.map((m) => `<div class="payrow personrow"><div class="personinfo">${avatar(m.name)}<span class="persontext"><b class="truncate">${esc(m.name)}</b>
+      <span class="muted truncate">@${esc(m.username || '')}${m.id === state.me.id ? ' (you)' : ''}</span></span></div>
+      <span class="muted nowrap">${m.role}</span></div>`).join('')}</div>
+    <div class="datehead">Add a friend</div>
+    ${addable.length ? addable.map((u) => `<div class="payrow personrow"><div class="personinfo">${avatar(u.name)}<span class="persontext"><b class="truncate">${esc(u.name)}</b>
+      <span class="muted truncate">@${esc(u.username)}</span></span></div>
+      <button class="btn nowrap" data-add-member="${u.id}">Add</button></div>`).join('')
+      : '<p class="muted">All your friends are already in this list.</p>'}
+    <div class="datehead">Or add by username</div>
+    <div class="searchrow" style="grid-template-columns:1fr 92px">
+      <input id="add-member-q" placeholder="Exact username…" autocapitalize="none">
+      <button class="btn" id="add-member-btn">Add</button>
+    </div>
+    <p class="muted">Added people see this list immediately in their Lists — no link needed.</p>`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  const add = async (body) => {
+    try {
+      const { member } = await api(`/api/lists/${d.list.id}/members`, { method: 'POST', body });
+      closeSheet(); toast(`${member.name} added to ${d.list.name}`);
+      await openList(d.list.id); render();
+    } catch (e) { toast(e.message); }
+  };
+  document.querySelectorAll('[data-add-member]').forEach((b) => b.onclick = () => add({ user_id: b.dataset.addMember }));
+  document.getElementById('add-member-btn').onclick = () => {
+    const q = document.getElementById('add-member-q').value.trim();
+    if (q) add({ username: q });
+  };
+}
+
+function viewPayments() {
+  const details = state.allDetails || [];
+  const rows = [];
+  for (const d of details) {
+    const nameOf = (id) => d.members.find((m) => m.id === id)?.name || '?';
+    for (const s of d.settlements.filter((x) => x.status === 'paid')) {
+      rows.push({ d, cls: s.to_id === state.me.id ? 'pos' : s.from_id === state.me.id ? 'neg' : '', text: `${nameOf(s.from_id)} → ${nameOf(s.to_id)} · ${rs(s.amount_paise)} (${d.list.name})`, s });
+    }
+    for (const p of d.payments.filter((x) => x.from_id === state.me.id)) {
+      rows.push({ d, cls: 'neg', text: `You owe ${nameOf(p.to_id)} ${rs(p.amount_paise)} (${d.list.name})`, p });
+    }
+  }
+  return `<div class="topline"><span class="hello">Payments</span><span class="muted">owed + pending</span></div>
+    <div class="card">${rows.length ? rows.map((r) => `<div class="payrow"><div class="${r.cls || ''}">${esc(r.text)}</div>
+      <button class="btn secondary" data-open-list="${r.d.list.id}">Open</button></div>`).join('')
+      : '<p class="muted">Nothing to pay, nothing to confirm ✓</p>'}</div>`;
+}
+
+async function loadActivity() {
+  state.activity = await api('/api/activity');
+  saveSnapshot();
+  return state.activity;
+}
+
+function viewActivity() {
+  // Ek /api/activity call ka data; purane snapshot par allDetails fallback.
+  let rows;
+  if (state.activity?.rows) {
+    const membersByList = new Map(), entriesByList = new Map();
+    for (const m of state.activity.members || []) {
+      if (!membersByList.has(m.list_id)) membersByList.set(m.list_id, []);
+      membersByList.get(m.list_id).push(m);
+    }
+    for (const e of state.activity.entries || []) {
+      if (!entriesByList.has(e.list_id)) entriesByList.set(e.list_id, []);
+      entriesByList.get(e.list_id).push(e);
+    }
+    rows = state.activity.rows.map((h) => ({ ...h, _detail: {
+      list: { id: h.list_id, name: h.list_name, icon: h.list_icon, color: h.list_color },
+      members: membersByList.get(h.list_id) || [],
+      entries: entriesByList.get(h.list_id) || [],
+    } }));
+  } else {
+    rows = (state.allDetails || []).flatMap((d) => d.history.map((h) => ({ ...h, _detail: d })))
+      .sort((a, b) => b.created_at - a.created_at).slice(0, 80);
+  }
+  return `<div class="stickyhead activity-sticky"><div class="topline activity-topline"><span class="hello">Activity</span><span class="muted">recent changes</span>${refreshButtonHtml('refresh-right')}</div></div>
+    ${activityTimeline(rows, true)}`;
+}
+
+function viewAccount() {
+  const pref = themePref();
+  const themeBtn = (v, label) => `<button type="button" class="chipbtn ${pref === v ? 'primary' : ''}" data-theme-pref="${v}">${label}</button>`;
+  return `<div class="stickyhead account-sticky"><div class="topline"><img src="/icon-192.png" alt="" class="minilogo">
+      <span class="hello">Account &amp; settings</span></div></div>
+
+    <div class="datehead profile-head"><span>Profile</span>
+      ${state.profileEdit ? '' : '<button type="button" class="chipbtn primary profile-edit-btn" id="profile-edit">✎ Edit</button>'}</div>
+    <form id="account-form" class="card${state.profileEdit ? ' editing' : ' viewing'}">
+      <label>Name</label>
+      <input name="name" value="${esc(state.me.name)}" required ${state.profileEdit ? '' : 'readonly'}>
+      <label>Username (friends find you by this)</label>
+      <div class="searchrow" style="grid-template-columns:1fr 92px">
+        <input name="username" value="${esc(state.me.username || '')}" pattern="[a-z0-9_]{3,20}" autocapitalize="none" required ${state.profileEdit ? '' : 'readonly'}>
+        <button type="button" class="btn secondary" id="copy-username">Copy</button>
+      </div>
+      <label>Email 🔒 (your login ID)</label>
+      <input value="${esc(state.me.email)}" readonly>
+      <p class="muted profile-locknote">Email is your login ID, so it stays locked here.</p>
+      <label>UPI ID (settlement QR is made for this)</label>
+      <input name="upi_id" value="${esc(state.me.upi_id || '')}" placeholder="name@okaxis" ${state.profileEdit ? '' : 'readonly'}>
+      ${state.profileEdit ? `<div class="profile-actions">
+        <button type="button" class="btn secondary" id="profile-cancel">Cancel</button>
+        <button class="btn" id="profile-save">Save profile</button>
+      </div>` : ''}
+    </form>
+
+    <div class="datehead">Security</div>
+    <div class="card">
+      ${state.me.google
+        ? '<p class="muted">This account signs in with Google, so there is no SabkaSplit password to change.</p>'
+        : `<form id="password-form">
+            ${pwField('current_password', 'Current password', 'current-password')}
+            ${pwField('new_password', 'New password (at least 8 characters)', 'new-password')}
+            <div style="height:12px"></div>
+            <button class="btn secondary" style="width:100%">Change password</button>
+            <p class="muted">Changing it signs you out on other devices.</p>
+          </form>`}
+    </div>
+
+    <div class="datehead">Appearance</div>
+    <div class="card">
+      <div class="chiprow" style="margin:0">${themeBtn('system', 'System')}${themeBtn('light', '☀️ Light')}${themeBtn('dark', '🌙 Dark')}</div>
+      <p class="muted">System follows your phone's dark/light setting.</p>
+    </div>
+
+    <div class="datehead">App</div>
+    <div class="card">
+      ${installButtonHtml()}
+      <div class="payrow"><div>🔔 Payment reminders</div><span class="muted">Coming soon</span></div>
+      <div class="payrow"><div>Google login</div><span class="muted">${state.googleLogin ? 'On' : 'Coming soon'}</span></div>
+      <div class="payrow"><div><b>SabkaSplit</b><div class="muted">Split bills, not friendships.</div></div><span class="muted">Free · No ads</span></div>
+      <div class="payrow"><div>Version</div><span class="version-refresh"><span class="muted">${VERSION}</span>${refreshButtonHtml()}</span></div>
+    </div>
+
+    <div class="datehead">Your data</div>
+    <div class="card">
+      <a class="btn secondary" style="width:100%;text-decoration:none" href="/api/me/export.json">⬇ Export my data (JSON)</a>
+      <p class="muted">All your lists, entries, settlements and history in one file.
+      A single list can also be opened as a PDF report from its ⋯ menu.</p>
+      <div class="payrow"><div><a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></div>
+        <div><a href="/terms.html" target="_blank" rel="noopener">Terms of use</a></div></div>
+    </div>
+
+    <div class="card">
+      <button class="btn danger" id="logout" style="width:100%">Log out</button>
+      <p class="muted" style="text-align:center">Free, no ads, no premium. Money moves bank-to-bank
+      by UPI outside the app; the app only keeps the accounts.</p>
+    </div>
+
+    <div class="datehead">Danger zone</div>
+    <div class="card">
+      <button class="btn danger" id="delete-account" style="width:100%">Delete my account</button>
+      <p class="muted">Your name, email, username and UPI ID are erased. Shared lists keep a
+      "Deleted user" placeholder so friends' balances do not change; lists only you are in are deleted.</p>
+    </div>`;
+}
+
+// ---------- view bindings ----------
+function bindView() {
+  bindEyeToggles();
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  $app.querySelectorAll('[data-open-list]').forEach((el) => el.onclick = async () => {
+    const id = el.dataset.openList;
+    const cached = state.listCache[id] || (state.list?.list.id === id ? state.list : null);
+    if (cached) {
+      // Turant kholo cache se, fresh data peeche se aayega.
+      state.list = cached; state.tab = 'list'; state.listTab = 'entries'; state.menuOpen = false;
+      render();
+      if (!isGetCacheFresh(`/api/lists/${id}`)) {
+        openList(id).then(() => { if (state.tab === 'list' && state.list?.list.id === id) render(); }).catch(() => {});
+      }
+      return;
+    }
+    state.tab = 'list'; state.listTab = 'entries';
+    $app.innerHTML = '<div class="wrap"><p class="boot">Loading list…</p></div>';
+    lastRenderedHtml = '';
+    try { await openList(id); render(); }
+    catch { state.tab = 'lists'; render(); toast('Offline — this list was not loaded on this phone yet'); }
+  });
+  on('back-lists', () => { state.tab = 'lists'; state.list = null; render(); loadLists().then(render).catch(() => {}); });
+  on('scan-btn', () => chooseScanSource((file) => openEntrySheet(null, file)));
+  on('settle-btn', () => { state.listTab = 'balance'; render(); });
+  on('balances-btn', () => { state.listTab = 'balance'; render(); });
+  on('back-entries', () => { state.listTab = 'entries'; state.menuOpen = false; render(); });
+  on('menu-btn', () => { state.menuOpen = !state.menuOpen; render(); });
+  $app.querySelectorAll('[data-menu]').forEach((b) => b.onclick = () => {
+    const k = b.dataset.menu; state.menuOpen = false;
+    if (k === 'invite') { render(); openInviteSheet(); }
+    else if (k === 'pdf') { render(); openPdfReport(); }
+    else if (k === 'members') { render(); loadFriends().catch(() => {}).finally(() => openListMembersSheet()); }
+    else if (k === 'delete') { render(); openDeleteListWarnings(); }
+    else if (k === 'leave') { render(); openLeaveListConfirm(); }
+    else { state.listTab = k; render(); if (k === 'search') document.getElementById('search')?.focus(); }
+  });
+  const search = document.getElementById('search');
+  if (search) search.oninput = () => {
+    state.searchQ = search.value;
+    const pos = search.selectionStart;
+    render();
+    const again = document.getElementById('search');
+    again.focus(); again.setSelectionRange(pos, pos);
+  };
+  const searchCat = document.getElementById('search-cat');
+  if (searchCat) searchCat.onchange = () => { state.searchCat = searchCat.value; render(); };
+  $app.querySelectorAll('[data-entry]').forEach((el) => el.onclick = () => {
+    const entry = mergedListDetail(state.list).entries.find((e) => e.id === el.dataset.entry);
+    if (entry) openEntryDetail(entry);
+  });
+  $app.querySelectorAll('[data-pay]').forEach((b) => b.onclick = () => {
+    const [from, to, amt] = b.dataset.pay.split('|');
+    openPaySheet(from, to, Number(amt));
+  });
+  $app.querySelectorAll('[data-copy-amount]').forEach((b) => b.onclick = async () => {
+    const paise = Number(b.dataset.copyAmount);
+    try { await navigator.clipboard.writeText((paise / 100).toFixed(2)); toast('Amount copied: ' + rs(paise)); }
+    catch { toast('Amount: ' + rs(paise)); }
+  });
+  $app.querySelectorAll('[data-remind-upi]').forEach((b) => b.onclick = async () => {
+    const [, to, amt] = b.dataset.remindUpi.split('|');
+    const toName = memberName(to);
+    const text = `Hi ${displayFirstName(toName)}, please add your UPI ID in SabkaSplit (Account tab) so I can pay you ${rs(Number(amt))} for ${state.list.list.name}.`;
+    try { await navigator.clipboard.writeText(text); toast('Reminder copied — paste it to ' + displayFirstName(toName)); }
+    catch { toast(text); }
+  });
+  $app.querySelectorAll('[data-show-qr]').forEach((b) => b.onclick = () => {
+    const [from, to, amt] = b.dataset.showQr.split('|');
+    openReceiveQrSheet(from, to, Number(amt));
+  });
+  $app.querySelectorAll('[data-add-upi]').forEach((b) => b.onclick = () => {
+    state.tab = 'account'; state.profileEdit = true; render();
+    const input = document.querySelector('#account-form input[name="upi_id"]');
+    input?.focus(); input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    toast('Add your UPI ID, then Save profile');
+  });
+  $app.querySelectorAll('[data-confirm]').forEach((b) => b.onclick = () => settleAction(b.dataset.confirm, 'confirm'));
+  $app.querySelectorAll('[data-reject]').forEach((b) => b.onclick = () => settleAction(b.dataset.reject, 'reject'));
+  on('install-app', doInstall);
+  on('copy-username', async () => {
+    try { await navigator.clipboard.writeText('@' + (state.me.username || '')); toast('Username copied: @' + state.me.username); }
+    catch { toast('Your username: @' + state.me.username); }
+  });
+  on('goto-payments', () => { state.tab = 'payments'; render(); refreshAllLists().then(render).catch(() => {}); });
+  const friendSearch = async () => {
+    const q = document.getElementById('friend-q')?.value.trim();
+    if (!q) return;
+    state.friendQ = q;
+    try { state.friendSearch = await api('/api/friends/search?username=' + encodeURIComponent(q)); }
+    catch (e) { state.friendSearch = { error: e.message }; }
+    render();
+  };
+  on('friend-search-btn', friendSearch);
+  const fq = document.getElementById('friend-q');
+  if (fq) fq.onkeydown = (e) => { if (e.key === 'Enter') friendSearch(); };
+  const friendAction = async (fn, msg) => {
+    try { await fn(); await loadFriends(); render(); if (msg) toast(msg); }
+    catch (e) { toast(e.message); }
+  };
+  $app.querySelectorAll('[data-friend-req]').forEach((b) => b.onclick = () =>
+    friendAction(async () => {
+      const r = await api('/api/friends/request', { method: 'POST', body: { username: b.dataset.friendReq } });
+      state.friendSearch = { user: r.user, relation: r.status === 'accepted' ? 'friend' : 'pending_out' };
+    }, 'Friend request sent'));
+  $app.querySelectorAll('[data-friend-accept]').forEach((b) => b.onclick = () =>
+    friendAction(async () => {
+      await api(`/api/friends/${b.dataset.friendAccept}/accept`, { method: 'POST', body: {} });
+      state.friendSearch = null;
+    }, 'Friend added ✓'));
+  $app.querySelectorAll('[data-friend-reject]').forEach((b) => b.onclick = () =>
+    friendAction(() => api(`/api/friends/${b.dataset.friendReject}/reject`, { method: 'POST', body: {} }), 'Request rejected'));
+  $app.querySelectorAll('[data-friend-remove]').forEach((b) => b.onclick = async () => {
+    if (!await confirmDialog({ title: 'Remove this friend?',
+      body: 'List memberships and history will stay.', confirmLabel: 'Remove', danger: true })) return;
+    friendAction(() => api(`/api/friends/${b.dataset.friendRemove}`, { method: 'DELETE' }), 'Friend removed');
+  });
+  $app.querySelectorAll('[data-friend-addlist]').forEach((b) => b.onclick = async () => {
+    await loadLists().catch(() => {});
+    openAddFriendToListSheet(b.dataset.friendAddlist, b.dataset.friendName);
+  });
+  $app.querySelectorAll('[data-activity-list]').forEach((el) => el.onclick = async () => {
+    const listId = el.dataset.activityList, entryId = el.dataset.activityEntry;
+    try { await openList(listId); } catch { toast('Offline — this list was not loaded on this phone yet'); return; }
+    state.tab = 'list'; state.listTab = 'entries'; render();
+    if (entryId) {
+      const entry = mergedListDetail(state.list).entries.find((e) => e.id === entryId);
+      if (entry) openEntryDetail(entry);
+    }
+  });
+  on('profile-edit', () => {
+    state.profileEdit = true; render();
+    document.querySelector('#account-form input[name="name"]')?.focus();
+  });
+  on('profile-cancel', () => { state.profileEdit = false; render(); });
+  const acct = document.getElementById('account-form');
+  if (acct) acct.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!state.profileEdit) return;
+    const body = Object.fromEntries(new FormData(acct));
+    body.name = String(body.name || '').trim();
+    body.username = String(body.username || '').trim().toLowerCase().replace(/^@/, '');
+    body.upi_id = String(body.upi_id || '').trim();
+    if (body.name.length < 2) return toast('Enter your name');
+    if (!/^[a-z0-9_]{3,20}$/.test(body.username)) return toast('Username must be 3-20 characters: small letters, numbers or _');
+    if (body.upi_id && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z][a-zA-Z0-9.-]{1,}$/.test(body.upi_id)) return toast('That UPI ID does not look right (e.g. name@okaxis)');
+    const saveBtn = document.getElementById('profile-save');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+    try {
+      const { user } = await api('/api/me', { method: 'PATCH', body });
+      state.me = user; state.profileEdit = false; saveSnapshot();
+      toast('Profile saved ✓'); render();
+    } catch (err) {
+      toast(err.message);
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save profile'; }
+    }
+  };
+  on('logout', async () => {
+    await api('/api/logout', { method: 'POST', body: {} }).catch(() => {});
+    state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+    renderAuth('login');
+  });
+  $app.querySelectorAll('[data-theme-pref]').forEach((b) => b.onclick = () => {
+    applyTheme(b.dataset.themePref); render();
+  });
+  const pwForm = document.getElementById('password-form');
+  if (pwForm) pwForm.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/me/password', { method: 'POST', body: Object.fromEntries(new FormData(pwForm)) });
+      toast('Password changed ✓'); render();
+    } catch (err) { toast(err.message); }
+  };
+  on('delete-account', () => {
+    sheet(`
+      <div class="sheethead"><button class="round" id="sheet-x">✕</button>
+        <div class="title">Delete account</div><span></span></div>
+      <p class="sub">This cannot be undone. Your profile is erased; shared lists keep a
+      "Deleted user" placeholder so friends' balances stay correct.</p>
+      <form id="delete-form">
+        ${state.me.google
+          ? '<label>Type your account email to confirm</label><input name="confirm_email" type="email" required placeholder="you@email.com">'
+          : pwField('password', 'Your password', 'current-password')}
+        <label>Type DELETE to confirm</label>
+        <input name="confirm" required autocapitalize="characters" placeholder="DELETE">
+        <div style="height:12px"></div>
+        <button class="btn danger" style="width:100%">Delete my account permanently</button>
+      </form>`);
+    bindEyeToggles();
+    document.getElementById('sheet-x').onclick = closeSheet;
+    document.getElementById('delete-form').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api('/api/me', { method: 'DELETE', body: Object.fromEntries(new FormData(e.target)) });
+        closeSheet();
+        state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+        renderAuth('login', 'Your account has been deleted.');
+      } catch (err) { toast(err.message); }
+    };
+  });
+}
+
+async function settleAction(id, action) {
+  if (!requireOnline('Settling up')) return;
+  try {
+    await api(`/api/lists/${state.list.list.id}/settlements/${id}/${action}`, { method: 'POST', body: {} });
+    await openList(state.list.list.id);
+    state.listTab = 'balance';
+    render();
+    toast(action === 'confirm' ? 'Confirmed ✓' : 'Marked as not received');
+  } catch (e) { toast(e.message); }
+}
+
+function sheet(html) {
+  closeSheet();
+  const div = document.createElement('div');
+  div.className = 'sheet'; div.id = 'sheet';
+  div.innerHTML = `<div class="panel">${html}</div>`;
+  div.onclick = (e) => { if (e.target === div) closeSheet(); };
+  document.body.appendChild(div);
+  return div;
+}
+function closeSheet() { document.getElementById('sheet')?.remove(); }
+
+// In-app confirm dialog — browser popup kabhi nahi.
+function confirmDialog({ title, body = '', confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false }) {
+  return new Promise((resolve) => {
+    document.getElementById('confirmwrap')?.remove();
+    const div = document.createElement('div');
+    div.className = 'sheet confirmwrap'; div.id = 'confirmwrap';
+    div.innerHTML = `<div class="panel confirm-panel" role="alertdialog" aria-label="${esc(title)}">
+      <div class="confirm-title">${esc(title)}</div>
+      ${body ? `<p class="sub">${esc(body)}</p>` : ''}
+      <div class="confirm-btns">
+        <button class="btn secondary" id="confirm-no">${esc(cancelLabel)}</button>
+        <button class="btn ${danger ? 'danger-solid' : ''}" id="confirm-yes">${esc(confirmLabel)}</button>
+      </div></div>`;
+    const done = (v) => { div.remove(); resolve(v); };
+    div.onclick = (e) => { if (e.target === div) done(false); };
+    div.querySelector('#confirm-no').onclick = () => done(false);
+    div.querySelector('#confirm-yes').onclick = () => done(true);
+    document.body.appendChild(div);
+    div.querySelector('#confirm-yes').focus();
+  });
+}
+
+
+// ---------- ENTRY DETAIL (v1.10.10, LOCAL ONLY) ----------
+// Purani entry par click = saved sab kuch read-only, reference jaisa:
+// category, title, bada amount, Paid by + date, participants avatar +
+// naam + YOU badge + share + ₹. ⋯ menu me Edit / Duplicate / Delete.
+const rsExact = (paise) => '₹' + (Math.abs(paise) / 100)
+  .toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtDateTime = (ts) => new Date(ts).toLocaleString('en-IN',
+  { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function openEntryDetail(entry) {
+  const d = state.list;
+  if (!d || !entry) return;
+  const ED = window.TKEntryDetail;
+  const payerName = entry.payer_id === state.me.id ? 'You' : memberName(entry.payer_id);
+  const payerVerb = entry.type === 'income' ? 'Received by' : 'Paid by';
+  const viewer = ED.viewerLabel(entry, state.me.id);
+  const people = ED.participants(entry, d.members, state.me.id);
+  const audit = ED.auditLines(entry).map((line) => {
+    const who = line.actor_id
+      ? (line.actor_id === state.me.id ? 'You' : memberName(line.actor_id)) : null;
+    return line.kind === 'created'
+      ? `Added${who ? ' by ' + esc(who) : ''} · ${fmtDateTime(line.at)}`
+      : `Last edited · ${fmtDateTime(line.at)}`;
+  });
+  sheet(`
+    <div class="sheethead">
+      <button class="round" id="detail-x" aria-label="Close">✕</button>
+      <div class="title">${ED.typeLabel(entry.type)} details</div>
+      <button class="round" id="detail-menu-btn" aria-label="Entry options" aria-haspopup="menu">⋯</button>
+    </div>
+    <div class="detail-menu-wrap">
+      <div class="detail-menu" id="detail-menu" role="menu" hidden>
+        <button data-detail-action="edit" role="menuitem">✎ Edit</button>
+        <button data-detail-action="duplicate" role="menuitem">⧉ Duplicate</button>
+        <button data-detail-action="delete" class="danger-item" role="menuitem">🗑 Delete</button>
+      </div>
+    </div>
+    <div class="detail-card">
+      <div class="detail-cat"><span class="detail-cat-icon">${CAT_ICON[entry.category] || '🧾'}</span>
+        <span>${esc(CAT_LABEL[entry.category] || 'Other')}</span>
+        <span class="muted">· ${ED.typeLabel(entry.type)} · ${esc(d.list.name)}</span>
+        ${entry.pending ? '<span class="pendingbadge">⏳ Waiting to sync</span>' : ''}
+      </div>
+      <h2 class="detail-title">${esc(entry.description)}</h2>
+      <div class="detail-amount">${rsExact(entry.amount_paise)}</div>
+      <p class="detail-paid">${payerVerb} <b>${esc(payerName)}</b> on ${fmtDate(entry.entry_date)}</p>
+      <div class="detail-viewer ${viewer.tone}">${viewer.label}${viewer.amount_paise ? ' ' + rsExact(viewer.amount_paise) : ''}</div>
+      ${entry.has_photo || entry.photo_data_url ? `<a class="detail-photo" href="${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}" target="_blank" rel="noopener"><img src="${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}" alt="Receipt photo" loading="lazy"><span>🧾 Receipt photo · tap to open</span></a>` : ''}
+    </div>
+    <div class="detail-split-head">
+      <b>Participants (${people.length})</b>
+      <span class="muted">${ED.splitTypeLabel(entry.split_type)}</span>
+    </div>
+    <div class="detail-people">
+      ${people.map((p) => `
+      <div class="detail-person">
+        ${avatar(p.name)}
+        <div class="grow">
+          <div class="detail-person-name">${esc(p.name)}
+            ${p.is_you ? '<span class="you-badge">YOU</span>' : ''}
+            ${p.is_payer ? `<span class="payer-badge">${entry.type === 'income' ? 'RECEIVED' : 'PAID'}</span>` : ''}
+          </div>
+          <div class="muted">${esc(p.share_label)}</div>
+        </div>
+        <b class="detail-person-amt">${rsExact(p.amount_paise)}</b>
+      </div>`).join('')}
+    </div>
+    ${audit.length ? `<p class="muted detail-audit">${audit.join('<br>')}</p>` : ''}
+    ${entry.pending ? '<p class="muted detail-audit">Saved on this phone — it will sync when internet returns.</p>' : ''}
+  `);
+  document.getElementById('detail-x').onclick = closeSheet;
+  const menu = document.getElementById('detail-menu');
+  document.getElementById('detail-menu-btn').onclick = () => { menu.hidden = !menu.hidden; };
+  menu.querySelectorAll('[data-detail-action]').forEach((btn) => {
+    btn.onclick = async () => {
+      const action = btn.dataset.detailAction;
+      menu.hidden = true;
+      if (action === 'edit') { openEntrySheet(entry); return; }
+      if (action === 'duplicate') {
+        openEntrySheet(entry, null, { duplicate: true });
+        toast('Duplicate ready — date is today, check and tap ✓ to save');
+        return;
+      }
+      if (action === 'delete') {
+        if (!await confirmDialog({ title: 'Delete this entry?',
+          body: 'It will stay in History.', confirmLabel: 'Delete', danger: true })) return;
+        if (entry.pending) {
+          await queueDelete(entry.client_uuid);
+          closeSheet(); render();
+          toast('Offline entry removed');
+          return;
+        }
+        if (!requireOnline('Deleting a synced entry')) return;
+        try {
+          await api(`/api/lists/${d.list.id}/entries/${entry.id}`, { method: 'DELETE' });
+          closeSheet();
+          await openList(d.list.id); render();
+          toast('Entry deleted');
+        } catch (e) { toast(e.message); }
+      }
+    };
+  });
+}
+
+// Delete list — DO warning. Pehli me poora nuksan saaf, dusri me exact
+// list name type karna padega tabhi laal button chalega. Browser popup nahi.
+function openDeleteListWarnings() {
+  const d = state.list;
+  if (!d) return;
+  const entryCount = d.summary?.entry_count ?? d.entries.length;
+  const unsettled = (d.payments || []).reduce((sum, x) => sum + x.amount_paise, 0);
+  sheet(`
+    <div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Delete this list?</div><span></span></div>
+    <p class="sub">You are about to delete <b>${esc(d.list.name)}</b>.</p>
+    <div class="warnstats">
+      <div><span>Entries</span><b>${entryCount}</b></div>
+      <div><span>Members</span><b>${d.members.length}</b></div>
+      <div><span>Still unsettled</span><b class="${unsettled ? 'neg' : 'zero'}">${unsettled ? rs(unsettled) : 'Nothing — all settled ✓'}</b></div>
+    </div>
+    <p class="sub">${unsettled ? `<b class="neg">${rs(unsettled)} is still unsettled in this list.</b> ` : ''}All entries, settlements and history will be deleted for everyone. All ${d.members.length} member(s) will lose access to this list. <b>This cannot be undone.</b></p>
+    <div class="confirm-btns">
+      <button class="btn secondary" id="delete-cancel">Cancel</button>
+      <button class="btn danger-solid" id="delete-continue">Continue</button>
+    </div>`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('delete-cancel').onclick = closeSheet;
+  document.getElementById('delete-continue').onclick = () => openDeleteListFinal(d);
+}
+
+function openDeleteListFinal(d) {
+  sheet(`
+    <div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Last warning</div><span></span></div>
+    <p class="sub">This will permanently delete <b>${esc(d.list.name)}</b> for everyone. There is no undo and no backup in the app.</p>
+    <label>Type the list name to confirm: <b>${esc(d.list.name)}</b></label>
+    <input id="delete-confirm-name" autocomplete="off" autocapitalize="off" spellcheck="false"
+      placeholder="${esc(d.list.name)}">
+    <div class="confirm-btns">
+      <button class="btn secondary" id="delete-cancel">Cancel</button>
+      <button class="btn danger-solid" id="delete-forever" disabled>Delete forever</button>
+    </div>`);
+  const input = document.getElementById('delete-confirm-name');
+  const btn = document.getElementById('delete-forever');
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('delete-cancel').onclick = closeSheet;
+  input.oninput = () => { btn.disabled = input.value.trim() !== d.list.name; };
+  input.onkeydown = (e) => { if (e.key === 'Enter' && !btn.disabled) btn.click(); };
+  btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = 'Deleting…';
+    try {
+      await api(`/api/lists/${d.list.id}`, { method: 'DELETE', body: { confirm_name: input.value.trim() } });
+      closeSheet();
+      state.lists = state.lists.filter((l) => l.id !== d.list.id);
+      if (state.allDetails) state.allDetails = state.allDetails.filter((x) => x.list.id !== d.list.id);
+      state.list = null; state.tab = 'lists'; state.menuOpen = false;
+      saveSnapshot(); render();
+      toast('List deleted');
+      loadLists().then(render).catch(() => {});
+    } catch (e) {
+      toast(e.message);
+      btn.disabled = input.value.trim() !== d.list.name;
+      btn.textContent = 'Delete forever';
+    }
+  };
+  setTimeout(() => input.focus(), 80);
+}
+
+// Leave list (non-owner): ek saaf confirm. Hisaab baki ho to server rokega.
+async function openLeaveListConfirm() {
+  const d = state.list;
+  if (!d) return;
+  const myNet = d.balances.find((b) => b.member_id === state.me.id)?.net_paise || 0;
+  const balanceLine = myNet === 0
+    ? 'Your balance in this list is settled.'
+    : `Your balance is ${rs(myNet)} ${myNet > 0 ? 'to receive' : 'to pay'} — settle up first, then leave.`;
+  if (!await confirmDialog({ title: `Leave "${d.list.name}"?`,
+    body: `${balanceLine} You will lose access to this list and its entries. The list and other members stay as they are.`,
+    confirmLabel: 'Leave list', danger: true })) return;
+  try {
+    await api(`/api/lists/${d.list.id}/leave`, { method: 'POST', body: {} });
+    state.lists = state.lists.filter((l) => l.id !== d.list.id);
+    if (state.allDetails) state.allDetails = state.allDetails.filter((x) => x.list.id !== d.list.id);
+    state.list = null; state.tab = 'lists'; state.menuOpen = false;
+    saveSnapshot(); render();
+    toast(`You left "${d.list.name}"`);
+    loadLists().then(render).catch(() => {});
+  } catch (e) { toast(e.message); }
+}
+
+function qrSvg(text) {
+  if (typeof window.qrcode !== 'function') {
+    loadQr().then(() => {
+      document.querySelectorAll('.qrbox[data-qr]').forEach((box) => { box.innerHTML = qrSvg(box.dataset.qr); });
+    }).catch(() => {});
+    return '<p class="muted">Making QR…</p>';
+  }
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(text); qr.make();
+    return qr.createSvgTag({ cellSize: 6, margin: 8, scalable: true });
+  } catch { return '<p class="muted">QR could not be made — copy and send the link instead.</p>'; }
+}
+
+async function openPdfReport() {
+  const d = mergedListDetail(state.list);
+  if (!d) return;
+  // PDF seedha naye tab/viewer me khulega — share sheet nahi.
+  // Popup blocker se bachne ke liye khaali tab tap ke saath hi (async kaam se
+  // pehle) khol lo, PDF bante hi use usi tab me bhej do.
+  const win = window.open('', '_blank');
+  if (win) {
+    try {
+      win.document.write('<!doctype html><title>SabkaSplit PDF report</title>' +
+        '<p style="font-family:system-ui;padding:24px">Making PDF report…</p>');
+      win.document.close();
+    } catch { /* kuch browser blob tab me likhne nahi dete — koi baat nahi */ }
+  }
+  toast('Making PDF report…');
+  try {
+    await loadPdf();
+    const bytes = window.TKPDF.buildListPdfBytes({
+      list: d.list, me: state.me, members: d.members, balances: d.balances,
+      payments: d.payments, entries: d.entries, summary: d.summary,
+      categoryLabels: CAT_LABEL, generatedAt: new Date(),
+    });
+    const filename = window.TKPDF.pdfFilename(d.list.name, new Date());
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    if (win && !win.closed) {
+      win.location.href = url;
+    } else {
+      // Tab block ho gaya to link-click se naye tab me kholo; wo bhi na ho to
+      // usi tab me kholo taaki PDF kam se kam dikhe to sahi.
+      const a = document.createElement('a');
+      a.href = url; a.target = '_blank'; a.rel = 'noopener';
+      a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+    // Viewer ko PDF padhne ka waqt do, phir blob URL saaf karo.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast('PDF report opened ✓');
+  } catch (e) {
+    if (win && !win.closed) win.close();
+    toast('PDF could not be made — check your internet and try again');
+  }
+}
+
+function openInviteSheet() {
+  const d = state.list;
+  const link = `${location.origin}/join/${d.list.invite_token}`;
+  sheet(`
+    <div class="sheethead"><button class="round" id="sheet-x">✕</button>
+      <div class="title">Invite people</div><span></span></div>
+    <p class="sub">Anyone with this link or QR can create an account and join "${esc(d.list.name)}".
+    Share it only with your people.</p>
+    <div class="qrbox" data-qr="${esc(link)}">${qrSvg(link)}</div>
+    <input readonly value="${esc(link)}" id="invite-link">
+    <div style="height:12px"></div>
+    <button class="btn" id="copy-invite" style="width:100%">Copy link</button>
+    <div style="height:10px"></div>
+    <a class="btn secondary" style="width:100%;text-decoration:none" target="_blank" rel="noopener"
+       href="https://wa.me/?text=${encodeURIComponent('Join "' + d.list.name + '" on SabkaSplit: ' + link)}">Send on WhatsApp</a>
+    ${d.list.owner_id === state.me.id ? '<div style="height:10px"></div><button class="btn danger" id="rotate-invite" style="width:100%">Disable old link, make a new one</button>' : ''}
+  `);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('copy-invite').onclick = async () => {
+    try { await navigator.clipboard.writeText(link); toast('Link copied'); }
+    catch { document.getElementById('invite-link').select(); toast('Link selected — copy it'); }
+  };
+  const rot = document.getElementById('rotate-invite');
+  if (rot) rot.onclick = async () => {
+    if (!await confirmDialog({ title: 'Make a new invite link?',
+      body: 'The old invite link will stop working.', confirmLabel: 'New link', danger: true })) return;
+    try {
+      const { invite_token } = await api(`/api/lists/${d.list.id}/invite/rotate`, { method: 'POST', body: {} });
+      state.list.list.invite_token = invite_token;
+      openInviteSheet(); toast('New link created');
+    } catch (e) { toast(e.message); }
+  };
+}
+
+// UPI link with exact remaining amount prefilled (mirrors src/money.js).
+function upiPayLink(upiId, name, amountPaise, note) {
+  if (!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z][a-zA-Z0-9.-]{1,}$/.test(String(upiId || '').trim())) return null;
+  if (!Number.isInteger(amountPaise) || amountPaise <= 0) return null;
+  const params = new URLSearchParams({
+    pa: String(upiId).trim(), pn: String(name || '').trim() || 'SabkaSplit',
+    am: (amountPaise / 100).toFixed(2), cu: 'INR',
+    tn: String(note || 'SabkaSplit settlement').slice(0, 80),
+  });
+  return `upi://pay?${params.toString()}`;
+}
+
+function openPaySheet(fromId, toId, remainingPaise) {
+  const d = state.list;
+  const to = d.members.find((m) => m.id === toId);
+  let payPaise = remainingPaise;
+  const renderSheet = () => {
+    const upiLink = upiPayLink(to?.upi_id, to?.name, payPaise, `SabkaSplit: ${d.list.name} settlement`);
+    sheet(`
+    <div class="sheethead"><button class="round" id="sheet-x">✕</button>
+      <div class="title">Settle up</div><span></span></div>
+    <p class="sub" style="text-align:center">Remaining to pay <b>${esc(to?.name || '')}</b>:
+      <b class="neg" style="font-size:20px">${rs(remainingPaise)}</b><br>
+      Money goes by UPI straight to their bank — the app never holds money.</p>
+    ${upiLink ? `
+      <p class="neg" style="text-align:center;font-size:18px;margin:6px 0 0">Scan to pay ${rs(payPaise)} to ${esc(to.name)}</p>
+      <div class="qrbox" data-qr="${esc(upiLink)}">${qrSvg(upiLink)}</div>
+      <p class="muted" style="text-align:center">Amount is prefilled in the QR — check it in your UPI app before entering PIN.<br>UPI ID: ${esc(to.upi_id)}</p>
+      <a class="btn" style="width:100%;text-decoration:none" href="${upiLink}">📱 Pay ${rs(payPaise)} with UPI app</a>`
+      : `<div class="note"><b>${esc(to?.name || 'They')} has not added a UPI ID yet</b>, so no QR can be made.
+         Ask them to add it in the Account tab. You can still pay another way:
+         <button class="btn secondary" id="copy-amount" style="margin-top:8px">Copy amount ${rs(payPaise)}</button></div>`}
+    <label>Paying a different (part) amount? Change it — QR updates.</label>
+    <input id="pay-amount" type="number" inputmode="decimal" min="1" step="0.01"
+      max="${(remainingPaise / 100).toFixed(2)}" value="${(payPaise / 100).toFixed(2)}">
+    <div style="height:12px"></div>
+    <button class="btn secondary" id="mark-paid" style="width:100%">✓ I have paid ${rs(payPaise)} — mark it</button>
+    <p class="muted" style="text-align:center">After marking, ${esc(to?.name || 'the receiver')} confirms receipt.
+      Any remaining amount stays here with a fresh QR.</p>`);
+    document.getElementById('sheet-x').onclick = closeSheet;
+    const amt = document.getElementById('pay-amount');
+    amt.onchange = () => {
+      const v = Math.round(Number(amt.value) * 100);
+      if (!Number.isInteger(v) || v <= 0) { toast('Enter a valid amount'); return; }
+      if (v > remainingPaise) { toast(`Remaining is only ${rs(remainingPaise)}`); return; }
+      payPaise = v; renderSheet();
+    };
+    const copyBtn = document.getElementById('copy-amount');
+    if (copyBtn) copyBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText((payPaise / 100).toFixed(2)); toast('Amount copied'); }
+      catch { toast('Amount: ' + rs(payPaise)); }
+    };
+    document.getElementById('mark-paid').onclick = async () => {
+      if (!requireOnline('Marking a payment')) return;
+      try {
+        await api(`/api/lists/${d.list.id}/settlements`, {
+          method: 'POST', body: { from_id: fromId, to_id: toId, amount_paise: payPaise },
+        });
+        closeSheet();
+        await openList(d.list.id); state.listTab = 'balance'; render();
+        toast('Marked as paid. Waiting for their confirmation.');
+      } catch (e) { toast(e.message); }
+    };
+  };
+  renderSheet();
+}
+
+// Receiver side: apna QR dikhao, payer scan karke exact amount deta hai.
+// Mark-paid payer hi karega, phir receiver yahi Balances par confirm karega.
+function openReceiveQrSheet(fromId, toId, amountPaise) {
+  const d = state.list;
+  const from = d.members.find((m) => m.id === fromId);
+  const link = upiPayLink(state.me.upi_id, state.me.name, amountPaise,
+    `SabkaSplit: ${d.list.name} settlement`);
+  sheet(`
+    <div class="sheethead"><button class="round" id="sheet-x">✕</button>
+      <div class="title">Receive by UPI</div><span></span></div>
+    <p class="sub" style="text-align:center"><b>${esc(from?.name || 'They')}</b> pays you
+      <b class="pos" style="font-size:20px">${rs(amountPaise)}</b><br>
+      Ask them to scan this QR — amount is prefilled exactly.</p>
+    ${link ? `<div class="qrbox" data-qr="${esc(link)}">${qrSvg(link)}</div>
+      <p class="muted" style="text-align:center">UPI ID: ${esc(state.me.upi_id)}<br>
+      After they pay and mark it, confirm receipt on the Balances screen.</p>
+      <div class="btnrow">
+        <button class="btn secondary" id="copy-upi-id">Copy UPI ID</button>
+        <button class="btn secondary" id="copy-recv-amount">Copy amount</button>
+      </div>`
+      : `<div class="note"><b>Your UPI ID is missing or invalid</b>, so no QR can be made.
+         Add it in the Account tab.</div>
+         <button class="btn" id="recv-add-upi" style="width:100%">Add your UPI ID</button>`}`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  const copy = async (text, msg) => {
+    try { await navigator.clipboard.writeText(text); toast(msg); }
+    catch { toast(text); }
+  };
+  document.getElementById('copy-upi-id')?.addEventListener('click', () =>
+    copy(state.me.upi_id, 'UPI ID copied'));
+  document.getElementById('copy-recv-amount')?.addEventListener('click', () =>
+    copy((amountPaise / 100).toFixed(2), 'Amount copied: ' + rs(amountPaise)));
+  document.getElementById('recv-add-upi')?.addEventListener('click', () => {
+    closeSheet();
+    state.tab = 'account'; state.profileEdit = true; render();
+    document.querySelector('#account-form input[name="upi_id"]')?.focus();
+  });
+}
+
+// Scan source choice — Android Chrome/TWA shows only gallery for a plain
+// file input, so offer camera explicitly: capture=environment opens the
+// camera; the gallery input has NO capture attribute. Same on iPhone.
+function chooseScanSource(onFile, title = 'Scan bill') {
+  document.getElementById('scan-source')?.remove();
+  const div = document.createElement('div');
+  div.className = 'sheet scansource'; div.id = 'scan-source';
+  div.innerHTML = `<div class="panel" role="dialog" aria-label="${title}">
+    <div class="sheethead"><span></span><div class="title">${title}</div>
+      <button class="round" id="scan-src-x" aria-label="Close">✕</button></div>
+    <button class="btn" id="scan-src-camera" style="width:100%;margin-bottom:8px">📷 Take photo</button>
+    <button class="btn secondary" id="scan-src-gallery" style="width:100%">🖼 Choose from gallery</button>
+    <input type="file" id="scan-src-camera-file" accept="image/*" capture="environment" hidden>
+    <input type="file" id="scan-src-gallery-file" accept="image/*" hidden>
+    <p class="muted" style="text-align:center">Photo is compressed on your phone and saved with the entry.</p>
+  </div>`;
+  const close = () => div.remove();
+  div.onclick = (e) => { if (e.target === div) close(); };
+  div.querySelector('#scan-src-x').onclick = close;
+  const wire = (btnId, inputId) => {
+    const input = div.querySelector(inputId);
+    div.querySelector(btnId).onclick = () => input.click();
+    input.onchange = () => { const f = input.files?.[0]; close(); if (f) onFile(f); };
+  };
+  wire('#scan-src-camera', '#scan-src-camera-file');
+  wire('#scan-src-gallery', '#scan-src-gallery-file');
+  document.body.appendChild(div);
+}
+
+
+// ---------- RECEIPT CROP (auto-detect corners, drag adjust, perspective warp) ----------
+async function warpReceiptCrop(file, corners) {
+  // Sirf crop quad wala canvas banta hai; yahi preview/compress/upload hota
+  // hai. Quad ke bahar ki table is canvas me aa hi nahi sakti, aur warp
+  // fail ho to poori photo fallback nahi bhejti.
+  await loadAutoCrop();
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = url;
+    });
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = img.naturalWidth; srcCanvas.height = img.naturalHeight;
+    const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+    sctx.drawImage(img, 0, 0);
+    const srcData = sctx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+    const warped = window.TKAutoCrop.warpQuadPixels(
+      srcData.data, srcCanvas.width, srcCanvas.height, corners);
+    if (!warped) throw new Error('crop failed');
+    const out = document.createElement('canvas');
+    out.width = warped.width; out.height = warped.height;
+    out.getContext('2d').putImageData(
+      new ImageData(warped.data, warped.width, warped.height), 0, 0);
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+function openReceiptCrop(file, onDone, onCancel, opts = {}) {
+  // safeUpload (photo attach): Auto me detected quad hi crop hota hai;
+  // poori photo sirf user ke Full photo tap par. Margin bahut halka hai
+  // taaki table sides upload me na aayen.
+  const safeUpload = !!opts.safeUpload;
+  document.getElementById('receipt-crop')?.remove();
+  const url = URL.createObjectURL(file);
+  let mode = 'auto';
+  const INSET = [{x:.05,y:.03},{x:.95,y:.03},{x:.95,y:.97},{x:.05,y:.97}];
+  let corners = INSET.map((c) => ({ ...c }));
+  let detected = null;      // auto-detect ka result (cache)
+  let userTouched = false;  // user ne drag/Full kiya to detection override na kare
+  const div = document.createElement('div');
+  div.className = 'cropwrap'; div.id = 'receipt-crop';
+  div.innerHTML = `<div class="crop-panel" role="dialog" aria-label="Crop receipt">
+    <div class="crop-head">
+      <button class="round" id="crop-x" aria-label="Cancel crop">✕</button>
+      <div class="crop-toggle" role="group" aria-label="Crop mode">
+        <button id="crop-auto" class="on">Auto</button><button id="crop-full">Full photo</button>
+      </div><span style="width:38px"></span>
+    </div>
+    <p class="crop-hint" id="crop-hint">Finding the receipt…</p>
+    <div class="crop-stage-wrap">
+      <div class="crop-stage" id="crop-stage">
+        <img id="crop-img" alt="Receipt photo">
+        <svg id="crop-svg" preserveAspectRatio="none"><polygon id="crop-poly"></polygon></svg>
+        ${corners.map((_, i) => `<button class="crop-handle" data-corner="${i}" aria-label="Receipt corner ${i+1}"></button>`).join('')}
+      </div>
+    </div>
+    <div class="crop-actions">
+      <button class="btn crop-go" id="crop-go">Crop receipt</button>
+      <button class="btn secondary crop-cancel" id="crop-cancel">Cancel</button>
+    </div>
+  </div>`;
+  document.body.appendChild(div);
+  const img = div.querySelector('#crop-img');
+  const stage = div.querySelector('#crop-stage');
+  const close = () => { URL.revokeObjectURL(url); div.remove(); };
+  const paint = () => {
+    div.querySelector('#crop-poly').setAttribute('points', corners.map((c) => `${c.x*100},${c.y*100}`).join(' '));
+    div.querySelector('#crop-svg').setAttribute('viewBox', '0 0 100 100');
+    div.querySelectorAll('.crop-handle').forEach((h, i) => {
+      h.style.left = (corners[i].x * 100) + '%'; h.style.top = (corners[i].y * 100) + '%';
+    });
+    div.querySelector('#crop-auto').classList.toggle('on', mode === 'auto');
+    div.querySelector('#crop-full').classList.toggle('on', mode === 'full');
+  };
+  const hint = div.querySelector('#crop-hint');
+  // Auto-detect: photo ko ~400px par downscale karke kinare dhundho
+  // (public/autocrop.js). Mile to kone bill par chipak jate hain; na mile
+  // to purana inset hi rehta hai — kabhi worse nahi. User drag kar chuka
+  // ho to der se aaya result uske kone nahi badalta.
+  // Detected kono ko kendra se halka bahar dhakelo (margin) taaki
+  // bill ka kinara/text crop me na kate.
+  const withMargin = (pts) => {
+    if (!safeUpload) return pts.map((c) => ({ ...c }));
+    const cx = pts.reduce((s, c) => s + c.x, 0) / 4;
+    const cy = pts.reduce((s, c) => s + c.y, 0) / 4;
+    return pts.map((c) => ({
+      x: Math.max(0, Math.min(1, cx + (c.x - cx) * 1.005)),
+      y: Math.max(0, Math.min(1, cy + (c.y - cy) * 1.005)),
+    }));
+  };
+  const runAuto = async () => {
+    if (detected) {
+      corners = withMargin(detected);
+      hint.textContent = 'Receipt detected — drag the corners to adjust';
+      paint(); return;
+    }
+    try {
+      await loadAutoCrop();
+      const scale = Math.min(1, 400 / Math.max(img.naturalWidth, img.naturalHeight));
+      const cw = Math.max(40, Math.round(img.naturalWidth * scale));
+      const ch = Math.max(40, Math.round(img.naturalHeight * scale));
+      const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+      const cx2 = cv.getContext('2d', { willReadFrequently: true });
+      cx2.drawImage(img, 0, 0, cw, ch);
+      const found = window.TKAutoCrop.detectReceiptCorners(
+        cx2.getImageData(0, 0, cw, ch).data, cw, ch);
+      // Detector ka apna threshold paar karne wala moderate-confidence
+      // quad bhi Auto me lagega; Full sirf user khud chune to.
+      if (found) detected = found.corners;
+    } catch { /* detector na chale to inset/full fallback */ }
+    if (userTouched || mode !== 'auto' || !div.isConnected) return;
+    if (detected) {
+      corners = withMargin(detected);
+      hint.textContent = 'Receipt detected — drag the corners to adjust';
+      paint();
+    } else {
+      corners = INSET.map((c) => ({ ...c }));
+      hint.textContent = 'Drag the corners to fit the receipt';
+      paint();
+    }
+  };
+  img.onload = () => {
+    stage.style.setProperty('--crop-ar', String(img.naturalWidth / img.naturalHeight));
+    paint();
+    runAuto();
+  };
+  img.src = url;
+  div.querySelector('#crop-auto').onclick = () => { mode = 'auto'; userTouched = false; paint(); runAuto(); };
+  div.querySelector('#crop-full').onclick = () => { mode = 'full'; userTouched = true; corners = [{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}]; hint.textContent = 'Full photo — no crop'; paint(); };
+  const cancel = () => { close(); if (onCancel) onCancel(); };
+  div.querySelector('#crop-x').onclick = cancel;
+  div.querySelector('#crop-cancel').onclick = cancel;
+  div.querySelectorAll('.crop-handle').forEach((handle) => {
+    handle.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); handle.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const r = stage.getBoundingClientRect();
+        const i = Number(handle.dataset.corner);
+        corners[i] = {
+          x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)),
+          y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)),
+        };
+        mode = 'auto'; userTouched = true; paint();
+      };
+      const up = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+    });
+  });
+  div.querySelector('#crop-go').onclick = async () => {
+    const btn = div.querySelector('#crop-go');
+    btn.disabled = true; btn.textContent = 'Cropping…';
+    try {
+      const cropped = mode === 'full'
+        ? await warpReceiptCrop(file, [{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}])
+        : await warpReceiptCrop(file, corners);
+      close(); onDone(cropped);
+    } catch { btn.disabled = false; btn.textContent = 'Crop receipt'; toast('Could not crop this photo — try Full photo'); }
+  };
+  paint();
+}
+
+// ---------- SCAN RECEIPT (on-device OCR, photo never uploaded) ----------
+// Tesseract.js is lazy-loaded from CDN only when the user taps Scan, so the
+// app shell stays light. OCR runs in the browser; only the parsed text
+// fields fill the entry form. The user always reviews and taps ✓ to save.
+const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+let tesseractPromise = null;
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!tesseractPromise) {
+    tesseractPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = TESSERACT_CDN;
+      script.onload = () => (window.Tesseract ? resolve(window.Tesseract) : reject(new Error('load')));
+      script.onerror = () => { tesseractPromise = null; reject(new Error('load')); };
+      document.head.appendChild(script);
+    });
+  }
+  return tesseractPromise;
+}
+
+// Prepare a bill photo for OCR. Two things matter on real bills:
+// 1) Size: upscale small photos / downscale huge ones to ~2200px wide —
+//    at 1600px the total line of a long thermal bill turns to mush.
+// 2) Flat-field shadow removal: divide by a heavily blurred copy of the
+//    image. A hand/phone shadow across the bill bottom (which garbled
+//    "Sub Total / Gross Amount" into noise) mostly disappears.
+// cropBottom=true prepares only the lower half (totals zone) for pass 2.
+async function prepareBillImage(file, { variant = 'flat', cropBottom = false } = {}) {
+  const isCanvas = typeof HTMLCanvasElement !== 'undefined' && file instanceof HTMLCanvasElement;
+  const url = isCanvas ? null : URL.createObjectURL(file);
+  try {
+    const img = isCanvas ? file : await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = url;
+    });
+    const srcW = isCanvas ? img.width : img.naturalWidth;
+    const srcFullH = isCanvas ? img.height : img.naturalHeight;
+    const srcY = cropBottom ? Math.floor(srcFullH * 0.48) : 0;
+    const srcH = srcFullH - srcY;
+    // Gray at near-original width reads thermal totals best in testing;
+    // flat/threshold variants go a little larger. Huge phone photos are
+    // downscaled, small ones gently upscaled.
+    const targetW = variant === 'gray' ? 1400 : 1800;
+    const scale = Math.max(0.5, Math.min(1.2, targetW / srcW));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(srcW * scale);
+    canvas.height = Math.round(srcH * scale);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.filter = 'grayscale(1)';
+    ctx.drawImage(img, 0, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
+    ctx.filter = 'none';
+    if (variant === 'gray') return canvas;
+    // Blurred background via tiny downscale + smooth upscale.
+    const small = document.createElement('canvas');
+    small.width = Math.max(8, canvas.width >> 5);
+    small.height = Math.max(8, canvas.height >> 5);
+    small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = canvas.width; bgCanvas.height = canvas.height;
+    const bgCtx = bgCanvas.getContext('2d', { willReadFrequently: true });
+    bgCtx.imageSmoothingEnabled = true;
+    bgCtx.drawImage(small, 0, 0, canvas.width, canvas.height);
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const bg = bgCtx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const px = data.data;
+    for (let i = 0; i < px.length; i += 4) {
+      let v = Math.max(0, Math.min(255, (px[i] / Math.max(bg[i], 1)) * 225));
+      if (variant === 'thresh') v = v > 175 ? 255 : 0;
+      px[i] = px[i + 1] = px[i + 2] = v;
+    }
+    ctx.putImageData(data, 0, 0);
+    return canvas;
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
+}
+
+// Runs OCR; onProgress(percent, statusText). Returns parsed receipt fields.
+// Pass 1: whole bill. If the total does not reconcile with subtotal+tax
+// (shadow-garbled totals), pass 2 reads the bottom totals zone enlarged
+// and the better-reconciled parse wins.
+// Throws {code:'cancelled'|'timeout'|'load'|'ocr'} — caller shows the message.
+async function scanReceiptFile(file, onProgress, registerCancel) {
+  let worker = null;
+  let cancelled = false;
+  registerCancel(() => { cancelled = true; if (worker) worker.terminate().catch(() => {}); });
+  onProgress(2, 'Loading scanner…');
+  const [Tesseract] = await Promise.all([
+    loadTesseract().catch(() => { throw { code: 'load' }; }),
+    loadReceipt().catch(() => { throw { code: 'load' }; }),
+  ]);
+  if (cancelled) throw { code: 'cancelled' };
+  onProgress(8, 'Reading bill…');
+  worker = await Tesseract.createWorker('eng', 1, {
+    logger: (m) => {
+      if (m.status === 'recognizing text') onProgress(Math.min(92, 15 + Math.round(m.progress * 25)), 'Reading bill…');
+      else if (m.status && m.status.includes('loading')) onProgress(10, 'Loading scanner…');
+    },
+  }).catch(() => { throw { code: 'load' }; });
+  const recognize = async (image) => {
+    const result = await Promise.race([
+      worker.recognize(image),
+      new Promise((_, reject) => setTimeout(() => reject({ code: 'timeout' }), 90000)),
+    ]);
+    if (cancelled) throw { code: 'cancelled' };
+    return result?.data?.text || '';
+  };
+  try {
+    // PSM 6 keeps receipt lines intact (default PSM 3 splits columns and
+    // loses the totals column on long thermal bills).
+    try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); } catch {}
+    // Multi-variant voting: same bill read 2-3 ways; arithmetic +
+    // consensus decide. Stop early only on a reconciled, named parse.
+    const variants = [
+      { variant: 'gray', label: 'Reading bill…' },
+      { variant: 'flat', label: 'Checking total…' },
+      { variant: 'thresh', cropBottom: true, label: 'Checking total…' },
+    ];
+    const parses = [];
+    for (let i = 0; i < variants.length; i++) {
+      if (cancelled) throw { code: 'cancelled' };
+      onProgress(15 + i * 28, variants[i].label);
+      const image = await prepareBillImage(file, variants[i]).catch(() => (i === 0 ? file : null));
+      if (!image) continue;
+      const parsed = window.TKReceipt.parseReceiptText(await recognize(image));
+      parses.push(parsed);
+      if (parsed.reconciled && parsed.confidence === 'high' && parsed.description
+        && parsed.items && parsed.items.length >= 2
+        && Math.abs((parsed.computed_total_paise || 0) - parsed.amount_paise) <= 200) break;
+      if (i === 1) {
+        const combined = window.TKReceipt.combineReceiptParses(parses);
+        if (combined.reconciled && combined.consensus >= 2 && combined.items && combined.items.length >= 2) break;
+      }
+    }
+    if (!parses.length) throw { code: 'ocr' };
+    return window.TKReceipt.combineReceiptParses(parses);
+  } catch (err) {
+    if (cancelled) throw { code: 'cancelled' };
+    throw err && err.code ? err : { code: 'ocr' };
+  } finally {
+    if (worker) worker.terminate().catch(() => {});
+  }
+}
+
+const SCAN_ERRORS = {
+  load: 'Scanner could not load — check your internet and try again, or enter it manually.',
+  timeout: 'Scanning took too long. Try a clearer, closer photo, or enter it manually.',
+  ocr: 'Could not read this photo. Try a clearer photo in good light, or enter it manually.',
+  cancelled: 'Scan cancelled.',
+};
+
+// ---------- ENTRY SHEET (locked Splitser one-screen layout) ----------
+// X · New expense · big ✓ | Expense|Income|Transfer | Description+cat icon+camera
+// ₹ amount + INR | Paid by + date | Split: Shares dropdown + people + Split equally
+// member rows: name, shares box, ₹ box — sab ek screen par, kuch chhupa nahi.
+function openEntrySheet(existing = null, scanFile = null, opts = {}) {
+  // Duplicate: purani entry ka data, par nayi unsaved entry (date aaj ki).
+  const editing = !!existing && !opts.duplicate;
+  const d = state.list;
+  const members = d.members;
+  const draft = existing ? {
+    type: existing.type, description: existing.description,
+    amount: existing.amount_paise / 100, category: existing.category,
+    payer_id: existing.payer_id, entry_date: opts.duplicate ? today() : existing.entry_date,
+    split_type: existing.split_type,
+    rows: members.map((m) => {
+      const s = existing.splits.find((x) => x.member_id === m.id);
+      return { member_id: m.id, included: !!s, shares: s?.shares ?? 1, exact: s ? s.amount_paise / 100 : 0, percent: s?.shares ?? 0 };
+    }),
+  } : {
+    type: 'expense', description: '', amount: '', category: 'other',
+    payer_id: state.me.id, entry_date: today(), split_type: 'shares',
+    rows: members.map((m) => ({ member_id: m.id, included: true, shares: 1, exact: 0, percent: 0 })),
+  };
+  let categoryTouched = !!existing;
+  const scan = { state: 'idle', progress: 0, message: '', cancel: null, candidates: [] };
+  let receiptSplit = null; // itemised scan state (v1.10)
+  let receiptEdit = false;
+  let receiptExpanded = -1;
+  let calcTarget = null; // jis amount field par calculator toolbar khula hai
+  // Receipt photo (v1.12): compressed small on phone, preview + remove.
+  // state: null | {data_url,mime,byte_size,width,height} | 'existing' | 'removed'
+  let entryPhoto = existing?.photo_data_url
+    ? { data_url: existing.photo_data_url, mime: existing.photo_mime || 'image/jpeg', byte_size: existing.photo_bytes || 0 }
+    : (editing && existing?.has_photo ? 'existing' : null);
+  let photoBusy = false;
+  async function attachPhoto(file, opts = {}) {
+    if (!file || photoBusy) return;
+    photoBusy = true;
+    if (document.getElementById('photo-row')) draw();
+    try {
+      // Upload se pehle scan wala auto-crop (safeUpload): kone drag,
+      // Full photo sirf user tap kare to. Cancel par
+      // purani photo/entry bilkul nahi badalti. Scan flow pehle hi
+      // crop kar chuka hota hai (alreadyCropped) — dobara crop nahi.
+      let source = file;
+      if (!opts.alreadyCropped) {
+        source = await new Promise((resolve) => {
+          openReceiptCrop(file, resolve, () => resolve(null), { safeUpload: true });
+        });
+        if (!source) return; // cancel — kuch nahi badla
+      }
+      entryPhoto = await window.TKPhoto.compressReceiptPhoto(source);
+      toast('Photo attached ✓');
+    } catch (e) { toast(e.message || 'Could not attach this photo'); }
+    finally {
+      photoBusy = false;
+      // Split-receipt screen khuli ho to use mat badlo; entry par wapas
+      // aane par preview dikhega.
+      if (document.getElementById('photo-row')) draw();
+    }
+  }
+
+  function computePreview() {
+    const amountPaise = calcPaise(draft.amount);
+    const included = draft.rows.filter((r) => r.included);
+    const out = new Map(members.map((m) => [m.id, 0]));
+    if (!amountPaise || !included.length) return { amountPaise, out, error: null };
+    try {
+      let parts;
+      if (draft.split_type === 'equal') parts = included.map((r) => ({ member_id: r.member_id, weight: 1 }));
+      else if (draft.split_type === 'shares') parts = included.map((r) => ({ member_id: r.member_id, weight: Number(r.shares) || 0 }));
+      else if (draft.split_type === 'percent') parts = included.map((r) => ({ member_id: r.member_id, weight: Number(r.percent) || 0 }));
+      else parts = included.map((r) => ({ member_id: r.member_id, exact: calcPaise(r.exact) }));
+      if (draft.split_type === 'exact') {
+        const sum = parts.reduce((s, p) => s + p.exact, 0);
+        for (const p of parts) out.set(p.member_id, p.exact);
+        return { amountPaise, out, error: sum === amountPaise ? null : `Exact jod ${rs(sum)} hai, kul ${rs(amountPaise)} chahiye` };
+      }
+      if (draft.split_type === 'percent') {
+        const total = parts.reduce((s, p) => s + p.weight, 0);
+        if (Math.abs(total - 100) > 0.01) return { amountPaise, out, error: `Percents add up to ${total}, must be 100` };
+      }
+      const active = parts.filter((p) => p.weight > 0);
+      if (!active.length) return { amountPaise, out, error: 'Give at least one member a share' };
+      const totalW = active.reduce((s, p) => s + p.weight, 0);
+      const rows = active.map((p, i) => {
+        const raw = amountPaise * p.weight / totalW;
+        return { id: p.member_id, amt: Math.floor(raw), frac: raw - Math.floor(raw), i };
+      });
+      let leftover = amountPaise - rows.reduce((s, r) => s + r.amt, 0);
+      [...rows].sort((a, b) => b.frac - a.frac || a.i - b.i).forEach((r) => { if (leftover > 0) { r.amt++; leftover--; } });
+      for (const r of rows) out.set(r.id, r.amt);
+      return { amountPaise, out, error: null };
+    } catch (e) { return { amountPaise, out, error: e.message }; }
+  }
+
+  const initials = nameInitials;
+  const includedCount = () => draft.rows.filter((r) => r.included
+    && (draft.split_type !== 'shares' || Number(r.shares) > 0)).length;
+
+  // ----- Calculator toolbar (Splitser jaisa: + − × ÷ = , Done upar) -----
+  // Amount field me "150+155+160" likho, = dabao ya ✓ save karo — hisaab
+  // hokar 465.00 ban jata hai. Expression kabhi save nahi hota.
+  function calcHintText(input) {
+    if (!input || !window.TKCalc || !window.TKCalc.isExpression(input.value)) return '';
+    const r = window.TKCalc.evaluateExpression(input.value);
+    return r.ok ? `= ${rs(r.paise)}` : '';
+  }
+  function updateCalcHint() {
+    const hint = document.getElementById('calc-hint');
+    const preview = document.getElementById('calc-preview');
+    const text = calcTarget && calcTarget.id === 'f-amount' ? calcHintText(calcTarget) : '';
+    if (hint) { hint.textContent = text; hint.hidden = !text; }
+    if (preview) preview.textContent = calcTarget ? calcHintText(calcTarget) : '';
+  }
+  function positionCalcBar() {
+    const bar = document.getElementById('calc-bar');
+    if (!bar || bar.hidden) return;
+    // Keyboard ke theek upar chipkao (iOS/Android dono par visualViewport).
+    const vv = window.visualViewport;
+    const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    bar.style.bottom = kb + 'px';
+  }
+  function showCalcBar(input) {
+    calcTarget = input;
+    const bar = document.getElementById('calc-bar');
+    if (bar) bar.hidden = false;
+    document.querySelector('#sheet .panel')?.classList.add('calc-open');
+    positionCalcBar();
+    updateCalcHint();
+  }
+  function hideCalcBar() {
+    calcTarget = null;
+    const bar = document.getElementById('calc-bar');
+    if (bar) bar.hidden = true;
+    document.querySelector('#sheet .panel')?.classList.remove('calc-open');
+    updateCalcHint();
+  }
+  // Field ki value draft me bhejo (input event wala hi rasta).
+  function syncCalcField(input) {
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    updateCalcHint();
+  }
+  // Expression ka hisaab karke field me final amount bharo.
+  // Galat hisaab (÷0, negative…) par toast, field waisa hi rehta hai.
+  function evaluateCalcField(input, { quiet = false } = {}) {
+    if (!input || !window.TKCalc || !window.TKCalc.isExpression(input.value)) return true;
+    const r = window.TKCalc.evaluateExpression(input.value);
+    if (!r.ok) {
+      if (!quiet) toast(r.message);
+      return false;
+    }
+    input.value = (r.paise / 100).toFixed(2);
+    syncCalcField(input);
+    return true;
+  }
+  function pressCalcOp(op) {
+    const input = calcTarget;
+    if (!input) return;
+    if (op === '=') { evaluateCalcField(input); input.focus(); return; }
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    let before = input.value.slice(0, start);
+    let after = input.value.slice(end);
+    if (/^[+\-−×÷*/]/.test(after)) after = after.slice(1); // cursor ke aage wala operator bhi badlo
+    if (!before.trim() && op !== '−') return; // khali field par + × ÷ ka matlab nahi
+    // Aakhiri operator badal do, do operator saath nahi (150+ phir × = 150×).
+    if (/[+\-−×÷*/]\s*$/.test(before)) before = before.replace(/[+\-−×÷*/]\s*$/, '');
+    input.value = before + op + after;
+    const caret = before.length + op.length;
+    input.focus();
+    try { input.setSelectionRange(caret, caret); } catch {}
+    syncCalcField(input);
+  }
+  function bindCalcBar() {
+    const bar = document.getElementById('calc-bar');
+    if (!bar) return;
+    // pointerdown par preventDefault: button dabane se field ka focus/keyboard
+    // na chute (iOS par blur hote hi keyboard band ho jata hai).
+    bar.querySelectorAll('.calc-op').forEach((b) => {
+      b.addEventListener('pointerdown', (e) => e.preventDefault());
+      b.onclick = () => pressCalcOp(b.dataset.op);
+    });
+    const done = document.getElementById('calc-done');
+    done.addEventListener('pointerdown', (e) => e.preventDefault());
+    done.onclick = () => {
+      if (calcTarget && !evaluateCalcField(calcTarget)) return; // galat hisaab: yahi ruko, theek karo
+      const input = calcTarget;
+      hideCalcBar();
+      input?.blur();
+    };
+    document.querySelectorAll('[data-calc]').forEach((input) => {
+      input.addEventListener('focus', () => showCalcBar(input));
+      input.addEventListener('blur', () => {
+        // Blur par pending hisaab pakka kar do (galat ho to expression
+        // rehta hai, save par saaf error milega).
+        evaluateCalcField(input, { quiet: true });
+        // Dusre amount field par gaye to toolbar wahi khulega; warna band.
+        setTimeout(() => { if (calcTarget === input) hideCalcBar(); }, 120);
+      });
+    });
+    if (window.visualViewport && !bindCalcBar._vv) {
+      bindCalcBar._vv = true;
+      window.visualViewport.addEventListener('resize', positionCalcBar);
+      window.visualViewport.addEventListener('scroll', positionCalcBar);
+    }
+  }
+
+  function draw() {
+    calcTarget = null; // nayi sheet HTML me toolbar band hi khulta hai
+    const { out, error } = computePreview();
+    const payer = members.find((m) => m.id === draft.payer_id);
+    sheet(`
+    <div class="sheethead">
+      <button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">${editing ? 'Edit entry' : 'New ' + draft.type}</div>
+      <button class="round save" id="sheet-save" aria-label="Save">✓</button>
+    </div>
+    <div class="scanstatus ${scan.state !== 'idle' ? 'show' : ''} ${scan.state === 'error' ? 'error' : ''}" id="scan-status">
+      ${scan.state === 'scanning'
+        ? `<span id="scan-text">${esc(scan.message || 'Reading bill…')}</span>
+           <div class="bar"><i id="scan-bar" style="width:${scan.progress}%"></i></div>
+           <button class="btn ghost" id="scan-cancel" style="min-height:36px;padding:6px 12px">Cancel scan</button>`
+        : esc(scan.message) + (scan.state === 'done' && scan.candidates.length > 1
+          ? `<div class="candrow"><span>Other totals?</span>${scan.candidates
+              .filter((c) => Math.abs(c.amount_paise - calcPaise(draft.amount)) > 100)
+              .slice(0, 3)
+              .map((c) => `<button type="button" class="candchip" data-cand="${c.amount_paise}">₹${(c.amount_paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}?</button>`).join('')}</div>`
+          : '')}
+    </div>
+    <div class="segment">
+      ${['expense', 'income', 'transfer'].map((t) =>
+        `<button data-type="${t}" class="${draft.type === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
+    </div>
+    <div class="fieldrow descrow">
+      <div class="descwrap">
+        <input id="f-desc" placeholder="Description" value="${esc(draft.description)}" autocomplete="off">
+        <span class="caticon" id="cat-icon" title="${CAT_LABEL[draft.category]}">${CAT_ICON[draft.category]}</span>
+      </div>
+    </div>
+    <div class="fieldrow">
+      <input id="f-amount" data-calc inputmode="decimal" autocomplete="off" placeholder="₹ 0.00" value="${draft.amount === '' ? '' : draft.amount}">
+      <button class="iconbtn text" id="f-inr">INR</button>
+    </div>
+    <div class="calchint" id="calc-hint" hidden></div>
+    <div class="photorow" id="photo-row">
+      ${photoBusy ? '<span class="muted">Compressing photo…</span>'
+        : entryPhoto && entryPhoto !== 'removed' ? `
+          <img class="photothumb" src="${entryPhoto === 'existing' ? `/api/lists/${d.list.id}/entries/${existing.id}/photo` : entryPhoto.data_url}" alt="Receipt photo">
+          <span class="grow muted">Receipt photo</span>
+          <button type="button" class="btn ghost" id="f-photo-change">Change</button>
+          <button type="button" class="btn ghost danger-text" id="f-photo-remove">Remove</button>
+          <button type="button" class="btn secondary" id="f-scan-bill">📷 Scan Bill</button>`
+        : '<button type="button" class="btn secondary" id="f-photo-add">🧾 Upload Bill</button><button type="button" class="btn secondary" id="f-scan-bill">📷 Scan Bill</button>'}
+    </div>
+    <label>${draft.type === 'income' ? 'Received by' : 'Paid by'}</label>
+    <div class="fieldrow payerrow">
+      <div class="payerwrap">
+        <span class="avatar payeravatar" id="payer-avatar">${esc(initials(payer?.name || ''))}</span>
+        <select id="f-payer">
+          ${members.map((m) => `<option value="${m.id}" ${m.id === draft.payer_id ? 'selected' : ''}>${m.id === state.me.id ? 'You' : esc(m.name)}</option>`).join('')}
+        </select>
+      </div>
+      <input id="f-date" type="date" value="${draft.entry_date}">
+    </div>
+    <label>Category</label>
+    <select id="f-category">
+      ${Object.keys(CAT_LABEL).map((k) => `<option value="${k}" ${k === draft.category ? 'selected' : ''}>${CAT_ICON[k]} ${CAT_LABEL[k]}</option>`).join('')}
+    </select>
+    <label id="split-label">Split (${includedCount()})</label>
+    <div class="splithead">
+      <select id="f-split-type">
+        ${[['shares', 'Shares'], ['equal', 'Equal'], ['exact', 'Exact ₹'], ['percent', 'Percent %']]
+          .map(([k, label]) => `<option value="${k}" ${k === draft.split_type ? 'selected' : ''}>${label}</option>`).join('')}
+      </select>
+      <button class="iconbtn" id="f-people" title="Who is included">👥</button>
+      <button class="iconbtn text" id="f-equal">${draft.split_type === 'shares' ? 'Clear' : 'Split equally'}</button>
+    </div>
+    <div id="member-rows">
+      ${draft.rows.map((r, i) => {
+        const m = members.find((x) => x.id === r.member_id);
+        const leftVal = draft.split_type === 'percent' ? r.percent : r.shares;
+        const off = !r.included || (draft.split_type === 'shares' && !(Number(r.shares) > 0));
+        const leftBox = draft.split_type === 'shares'
+          ? `<div class="stepper">
+              <button type="button" class="stepbtn" data-step="-1" data-row="${i}" aria-label="One share less for ${esc(m.name)}">−</button>
+              <input data-row="${i}" data-field="left" inputmode="decimal" value="${Number(r.shares) || 0}x" aria-label="shares for ${esc(m.name)}">
+              <button type="button" class="stepbtn" data-step="1" data-row="${i}" aria-label="One share more for ${esc(m.name)}">+</button>
+            </div>`
+          : `<input data-row="${i}" data-field="left" inputmode="decimal" ${r.included ? '' : 'disabled'}
+              value="${draft.split_type === 'equal' ? 1 : leftVal}" aria-label="shares">`;
+        return `<div class="memberrow ${draft.split_type === 'shares' ? 'shares' : ''} ${off ? 'off' : ''}" data-member-row="${i}">
+          <div class="mname">${esc(m.name)}${m.id === state.me.id ? ' (you)' : ''}</div>
+          ${leftBox}
+          <div class="amtbox"><span>₹</span><input data-row="${i}" data-field="exact" data-calc inputmode="decimal" autocomplete="off" ${off ? 'disabled' : ''}
+            value="${(out.get(r.member_id) / 100).toFixed(2)}" aria-label="rupees"></div>
+        </div>`;
+      }).join('')}
+    </div>
+    <p class="muted" id="split-status">${error ? '⚠️ ' + esc(error)
+      : (calcPaise(draft.amount) > 0
+        ? `Shares are shown above · total ${rs(calcPaise(draft.amount))} ✓`
+        : 'Enter an amount and it splits automatically')}</p>
+    ${editing ? '<button class="btn danger" id="f-delete" style="width:100%">Delete this entry</button>' : ''}
+    <div class="calcbar" id="calc-bar" hidden>
+      <div class="calcbar-top"><span class="calcbar-preview" id="calc-preview"></span>
+        <button type="button" class="calc-done" id="calc-done">Done</button></div>
+      <div class="calcbar-ops">
+        ${['+', '−', '×', '÷', '='].map((op) =>
+          `<button type="button" class="calc-op" data-op="${op}" aria-label="${op === '=' ? 'Equals' : 'Operator ' + op}">${op}</button>`).join('')}
+      </div>
+    </div>
+    `);
+    bind();
+  }
+
+  function bind() {
+    document.getElementById('sheet-x').onclick = closeSheet;
+    $app.ownerDocument.querySelectorAll('[data-type]').forEach((b) => b.onclick = () => { draft.type = b.dataset.type; draw(); });
+    const desc = document.getElementById('f-desc');
+    desc.oninput = () => {
+      draft.description = desc.value;
+      if (!categoryTouched) {
+        draft.category = suggestCategory(desc.value);
+        document.getElementById('cat-icon').textContent = CAT_ICON[draft.category];
+        document.getElementById('f-category').value = draft.category;
+      }
+    };
+    const scanBill = document.getElementById('f-scan-bill');
+    if (scanBill) scanBill.onclick = () => chooseScanSource(runScan);
+    const photoAdd = document.getElementById('f-photo-add');
+    if (photoAdd) photoAdd.onclick = () => chooseScanSource(attachPhoto, 'Upload Bill');
+    const photoChange = document.getElementById('f-photo-change');
+    if (photoChange) photoChange.onclick = () => chooseScanSource(attachPhoto, 'Upload Bill');
+    const photoRemove = document.getElementById('f-photo-remove');
+    if (photoRemove) photoRemove.onclick = () => { entryPhoto = editing ? 'removed' : null; draw(); };
+    const scanCancel = document.getElementById('scan-cancel');
+    if (scanCancel) scanCancel.onclick = () => { if (scan.cancel) scan.cancel(); };
+    document.querySelectorAll('[data-cand]').forEach((b) => {
+      b.onclick = () => {
+        draft.amount = (Number(b.dataset.cand) / 100).toFixed(2);
+        scan.message = `Total ${rs(Number(b.dataset.cand))} selected — please check, then tap ✓ to save.`;
+        draw();
+      };
+    });
+    document.getElementById('f-inr').onclick = () => toast('Only INR (₹) for now');
+    document.getElementById('f-amount').oninput = (e) => { draft.amount = e.target.value; refreshRows(); updateCalcHint(); };
+    bindCalcBar();
+    document.getElementById('f-payer').onchange = (e) => {
+      draft.payer_id = e.target.value;
+      const p = members.find((m) => m.id === draft.payer_id);
+      const av = document.getElementById('payer-avatar');
+      if (av) av.textContent = initials(p?.name || '');
+    };
+    document.getElementById('f-date').onchange = (e) => { draft.entry_date = e.target.value; };
+    document.getElementById('f-category').onchange = (e) => {
+      draft.category = e.target.value; categoryTouched = true;
+      document.getElementById('cat-icon').textContent = CAT_ICON[draft.category];
+    };
+    document.getElementById('f-split-type').onchange = (e) => { draft.split_type = e.target.value; draw(); };
+    document.getElementById('f-equal').onclick = () => {
+      // Clear (Shares mode) / Split equally: back to 1x each, everyone in.
+      draft.split_type = 'shares';
+      draft.rows.forEach((r) => { r.included = true; r.shares = 1; r.exact = 0; });
+      draw();
+    };
+    document.querySelectorAll('[data-step]').forEach((b) => {
+      b.onclick = () => {
+        const row = draft.rows[Number(b.dataset.row)];
+        const current = row.included ? (Number(row.shares) || 0) : 0;
+        const next = Math.max(0, current + Number(b.dataset.step));
+        row.shares = next;
+        row.included = next > 0;
+        refreshStepper(Number(b.dataset.row));
+      };
+    });
+    document.getElementById('f-people').onclick = () => toast('Tap a member name to include or exclude them');
+    document.querySelectorAll('.memberrow .mname').forEach((el, i) => {
+      el.style.cursor = 'pointer';
+      el.title = 'Tap to include or exclude';
+      el.onclick = () => {
+        const r = draft.rows[i];
+        if (r.included && draft.split_type === 'shares' && !(Number(r.shares) > 0)) { r.shares = 1; }
+        else r.included = !r.included;
+        if (r.included && draft.split_type === 'shares' && !(Number(r.shares) > 0)) r.shares = 1;
+        draw();
+      };
+    });
+    document.querySelectorAll('[data-row]').forEach((input) => {
+      input.oninput = () => {
+        const row = draft.rows[Number(input.dataset.row)];
+        if (input.dataset.field === 'left') {
+          if (draft.split_type === 'percent') row.percent = input.value;
+          else {
+            row.shares = String(input.value).replace(/x$/i, '');
+            if (draft.split_type === 'equal') draft.split_type = 'shares';
+            if (draft.split_type === 'shares') row.included = Number(row.shares) > 0;
+          }
+          refreshRows(input);
+          syncRowState(Number(input.dataset.row));
+        } else {
+          row.exact = input.value;
+          if (draft.split_type !== 'exact') {
+            // ₹ box badla = exact split; baaki rows ke current ₹ exact ban jate hain
+            const { out } = computePreview();
+            draft.rows.forEach((r) => { if (r !== row) r.exact = (out.get(r.member_id) / 100).toFixed(2); });
+            draft.split_type = 'exact';
+            document.getElementById('f-split-type').value = 'exact';
+          }
+          refreshRows(input);
+          updateCalcHint();
+        }
+      };
+    });
+    document.getElementById('sheet-save').onclick = save;
+    const del = document.getElementById('f-delete');
+    if (del) del.onclick = async () => {
+      if (!await confirmDialog({ title: 'Delete this entry?',
+        body: 'It will stay in History.', confirmLabel: 'Delete', danger: true })) return;
+      if (existing.pending) {
+        await queueDelete(existing.client_uuid);
+        closeSheet(); render();
+        toast('Offline entry removed');
+        return;
+      }
+      if (!requireOnline('Deleting a synced entry')) return;
+      try {
+        await api(`/api/lists/${d.list.id}/entries/${existing.id}`, { method: 'DELETE' });
+        closeSheet();
+        await openList(d.list.id); render();
+        toast('Entry deleted');
+      } catch (e) { toast(e.message); }
+    };
+  }
+
+  function syncRowState(i) {
+    const row = draft.rows[i];
+    const el = document.querySelector(`[data-member-row="${i}"]`);
+    if (!el) return;
+    const off = !row.included || (draft.split_type === 'shares' && !(Number(row.shares) > 0));
+    el.classList.toggle('off', off);
+    const exact = el.querySelector('[data-field="exact"]');
+    if (exact) exact.disabled = off;
+    const label = document.getElementById('split-label');
+    if (label) label.textContent = `Split (${includedCount()})`;
+  }
+
+  function refreshStepper(i) {
+    const row = draft.rows[i];
+    const input = document.querySelector(`input[data-row="${i}"][data-field="left"]`);
+    if (input) input.value = `${Number(row.shares) || 0}x`;
+    syncRowState(i);
+    refreshRows();
+  }
+
+  function refreshRows(exceptInput = null) {
+    const { out, error } = computePreview();
+    document.querySelectorAll('[data-row]').forEach((input) => {
+      if (input === exceptInput) return;
+      const row = draft.rows[Number(input.dataset.row)];
+      if (input.dataset.field === 'exact') input.value = (out.get(row.member_id) / 100).toFixed(2);
+    });
+    const status = document.getElementById('split-status');
+    if (status) status.textContent = error ? '⚠️ ' + error
+      : (calcPaise(draft.amount) > 0 ? `Total ${rs(calcPaise(draft.amount))} ✓` : 'Enter an amount and it splits automatically');
+  }
+
+
+  // ---------- SPLIT RECEIPT (itemised scan, v1.10) ----------
+  function receiptCompute() {
+    if (!receiptSplit || !window.TKReceipt) return null;
+    return window.TKReceipt.computeItemSplit({
+      items: receiptSplit.items, charges: receiptSplit.charges,
+      total_paise: receiptSplit.total_paise,
+      member_ids: members.map((m) => m.id), payer_id: receiptSplit.payer_id,
+    });
+  }
+  function openSplitReceipt(parsed) {
+    receiptSplit = {
+      merchant: parsed.description || 'Bill expense',
+      date: parsed.date || draft.entry_date || today(),
+      category: parsed.category && parsed.category !== 'other' ? parsed.category : 'khana',
+      payer_id: draft.payer_id || state.me.id,
+      total_paise: parsed.amount_paise,
+      subtotal_paise: parsed.subtotal_paise ?? null,
+      items: parsed.items.map((i) => ({ ...i, selected: i.selected !== false, assigned_member_ids: members.map((m) => m.id) })),
+      charges: (parsed.charges || []).map((c) => ({ ...c })),
+      candidates: parsed.candidates || [],
+    };
+    receiptEdit = false; receiptExpanded = -1;
+    drawSplitReceipt();
+  }
+  function receiptWarnHtml() {
+    const c = receiptCompute();
+    if (!c || c.mismatch_paise === 0) return '';
+    const rounding = Math.abs(c.mismatch_paise) <= 100;
+    return `<div class="receipt-warn" id="receipt-warn">ⓘ <b>Check the items.</b> ${rounding
+      ? `Items + charges = ${rs(c.computed_total_paise)}, receipt total = ${rs(c.total_paise)} — ${rsSigned(c.mismatch_paise)} rounding difference.`
+      : `They don't add up to the total on the receipt. Items + charges = ${rs(c.computed_total_paise)}, receipt total = ${rs(c.total_paise)} (difference ${rsSigned(c.mismatch_paise)}). Tap any amount to fix it.`}</div>`;
+  }
+  function receiptTotalsHtml() {
+    const c = receiptCompute();
+    if (!c) return '';
+    const selectedCount = receiptSplit.items.filter((i) => i.selected).length;
+    const mismatch = c.mismatch_paise;
+    return `
+      ${receiptWarnHtml()}
+      <div class="receipt-subtotal"><span>Subtotal${receiptSplit.subtotal_paise && receiptSplit.subtotal_paise !== c.items_total_paise ? ` (receipt ${rs(receiptSplit.subtotal_paise)})` : ''}</span><b>${rs(c.items_total_paise)}</b></div>
+      <div class="receipt-preview" id="receipt-preview">
+        ${c.member_totals.map((m) => {
+          const member = members.find((x) => x.id === m.member_id);
+          return `<span class="memberbal">${esc(member?.name || '')}${m.member_id === state.me.id ? ' (you)' : ''} <b>${rs(m.total_paise)}</b></span>`;
+        }).join('')}
+      </div>
+      <p class="muted">${selectedCount}/${receiptSplit.items.length} items selected · taxes/tip split by items · unselected items are borne by the payer</p>`;
+  }
+  function drawSplitReceipt() {
+    if (!receiptSplit) return draw();
+    const c = receiptCompute();
+    const selectedCount = receiptSplit.items.filter((i) => i.selected).length;
+    sheet(`
+    <div class="sheethead receipt-head">
+      <button class="round" id="receipt-x" aria-label="Back to entry">✕</button>
+      <div class="title">Split receipt</div>
+      <button class="receipt-editbtn" id="receipt-edit" aria-label="${receiptEdit ? 'Done editing items' : 'Edit items'}">${receiptEdit ? '✓ Done' : '✎ Edit items'}</button>
+    </div>
+    <div class="receipt-merchant">
+      <span>${CAT_ICON[receiptSplit.category] || '🧾'}</span>
+      <div class="grow">
+        ${receiptEdit
+          ? `<input id="receipt-merchant" value="${esc(receiptSplit.merchant)}" aria-label="Merchant">`
+          : `<b>${esc(receiptSplit.merchant)}</b>`}
+        <div class="muted">Paid by
+          <select id="receipt-payer" aria-label="Paid by">
+            ${members.map((m) => `<option value="${m.id}" ${m.id === receiptSplit.payer_id ? 'selected' : ''}>${m.id === state.me.id ? 'You' : esc(m.name)}</option>`).join('')}
+          </select>
+          <input id="receipt-date" type="date" value="${receiptSplit.date}" aria-label="Receipt date"> · INR
+        </div>
+      </div>
+      <b class="receipt-total-head">${rs(receiptSplit.total_paise)}</b>
+    </div>
+    <div id="receipt-totals">${receiptTotalsHtml()}</div>
+    <h3 class="receipt-h">Select items to split</h3>
+    <p class="muted receipt-edit-hint">Tap any name, qty or ₹ amount to edit it.</p>
+    <label class="receipt-selectall">
+      <input type="checkbox" id="receipt-select-all" ${selectedCount === receiptSplit.items.length ? 'checked' : ''}>
+      <span>Select all (${selectedCount}/${receiptSplit.items.length})</span>
+    </label>
+    <div class="receipt-items">
+      ${receiptSplit.items.map((item, i) => `
+      <div class="receipt-item ${item.selected ? '' : 'off'}">
+        <div class="receipt-item-main">
+          <input type="checkbox" data-receipt-select="${i}" ${item.selected ? 'checked' : ''} aria-label="Select ${esc(item.name)}">
+          <input class="receipt-qty" data-receipt-field="qty" data-receipt-item="${i}" inputmode="decimal" value="${item.qty}" aria-label="Quantity">
+          <input class="receipt-name" data-receipt-field="name" data-receipt-item="${i}" value="${esc(item.name)}" aria-label="Item name">
+          <span class="amtbox receipt-amt"><span>₹</span><input data-receipt-field="amount" data-receipt-item="${i}" data-calc inputmode="decimal" autocomplete="off" value="${(item.amount_paise/100).toFixed(2)}" aria-label="Item amount"></span>
+          ${receiptEdit ? `<button class="iconbtn receipt-del" data-receipt-delete="${i}" aria-label="Delete item">🗑</button>` : ''}
+        </div>
+        ${receiptExpanded === i ? `
+        <div class="receipt-assign">
+          <span class="muted">Who shares this?</span>
+          <div class="friendchips">
+            ${members.map((m) => `<button class="friendchip ${item.assigned_member_ids.includes(m.id) ? 'on' : ''}"
+              data-receipt-assign="${i}" data-member="${m.id}">
+              <span class="avatar">${esc(initials(m.name))}</span><span>${esc(m.name)}${m.id === state.me.id ? ' (you)' : ''}</span>
+            </button>`).join('')}
+          </div>
+        </div>` : ''}
+        ${receiptExpanded !== i ? `<button class="receipt-shared muted" data-receipt-expand="${i}">Shared by ${item.assigned_member_ids.length === members.length ? 'everyone' : item.assigned_member_ids.map((id) => esc(members.find((m)=>m.id===id)?.name || '')).join(', ') || 'no one'} · tap to change</button>` : ''}
+      </div>`).join('')}
+    </div>
+    <button class="btn secondary" id="receipt-add-item" style="width:100%;margin:8px 0">+ Add item</button>
+    <div class="receipt-charges">
+      ${receiptSplit.charges.map((charge, i) => `
+      <div class="receipt-charge">
+        <div class="grow"><b>${receiptEdit ? `<input data-receipt-charge-label="${i}" value="${esc(charge.label)}" aria-label="Charge label">` : esc(charge.label)}</b>
+          <div class="muted">Split by items</div></div>
+        <span class="amtbox receipt-amt"><span>₹</span><input data-receipt-charge="${i}" data-calc inputmode="decimal" autocomplete="off"
+          value="${(charge.amount_paise/100).toFixed(2)}" aria-label="${esc(charge.label)} amount"></span>
+        ${receiptEdit ? `<button class="iconbtn receipt-del" data-receipt-charge-delete="${i}" aria-label="Delete charge">🗑</button>` : ''}
+      </div>`).join('')}
+    </div>
+    <div class="receipt-actions">
+      <button class="btn secondary" id="receipt-add-tip">+ Tip, VAT …</button>
+      <button class="btn" id="receipt-continue">Continue</button>
+    </div>
+    <div id="receipt-warn-bottom">${receiptWarnHtml()}</div>
+    <div class="receipt-footer">
+      <span>Total</span>
+      <span class="amtbox receipt-amt"><span>₹</span><input id="receipt-total" data-calc inputmode="decimal" autocomplete="off"
+        value="${(receiptSplit.total_paise/100).toFixed(2)}" aria-label="Receipt total"></span>
+    </div>
+    <p class="muted">Photo stayed on your phone, not uploaded. Continue fills the entry with exact item shares — check, then tap ✓ to save.</p>
+    `);
+    bindSplitReceipt();
+  }
+  function refreshReceiptTotals() {
+    const el = document.getElementById('receipt-totals');
+    if (el) el.innerHTML = receiptTotalsHtml();
+    const head = document.querySelector('.receipt-total-head');
+    if (head) head.textContent = rs(receiptSplit.total_paise);
+    const bottom = document.getElementById('receipt-total');
+    if (bottom && document.activeElement !== bottom) bottom.value = (receiptSplit.total_paise / 100).toFixed(2);
+    const warnBottom = document.getElementById('receipt-warn-bottom');
+    if (warnBottom) warnBottom.innerHTML = receiptWarnHtml();
+  }
+  function bindSplitReceipt() {
+    document.getElementById('receipt-x').onclick = () => { receiptSplit = null; draw(); };
+    document.getElementById('receipt-edit').onclick = () => { receiptEdit = !receiptEdit; drawSplitReceipt(); };
+    document.getElementById('receipt-payer').onchange = (e) => { receiptSplit.payer_id = e.target.value; refreshReceiptTotals(); };
+    document.getElementById('receipt-date').onchange = (e) => { receiptSplit.date = e.target.value; };
+    const merchant = document.getElementById('receipt-merchant');
+    if (merchant) merchant.oninput = () => { receiptSplit.merchant = merchant.value; };
+    const selectAll = document.getElementById('receipt-select-all');
+    selectAll.indeterminate = receiptSplit.items.some((i) => i.selected) && receiptSplit.items.some((i) => !i.selected);
+    selectAll.onchange = () => { receiptSplit.items.forEach((i) => { i.selected = selectAll.checked; }); drawSplitReceipt(); };
+    document.querySelectorAll('[data-receipt-select]').forEach((box) => {
+      box.onchange = () => { receiptSplit.items[Number(box.dataset.receiptSelect)].selected = box.checked; drawSplitReceipt(); };
+    });
+    document.querySelectorAll('[data-receipt-expand]').forEach((btn) => {
+      btn.onclick = () => { const i = Number(btn.dataset.receiptExpand); receiptExpanded = receiptExpanded === i ? -1 : i; drawSplitReceipt(); };
+    });
+    document.querySelectorAll('[data-receipt-assign]').forEach((btn) => {
+      btn.onclick = () => {
+        const item = receiptSplit.items[Number(btn.dataset.receiptAssign)];
+        const id = btn.dataset.member;
+        item.assigned_member_ids = item.assigned_member_ids.includes(id)
+          ? item.assigned_member_ids.filter((x) => x !== id)
+          : [...item.assigned_member_ids, id];
+        if (!item.assigned_member_ids.length) item.assigned_member_ids = members.map((m) => m.id);
+        drawSplitReceipt();
+      };
+    });
+    document.querySelectorAll('[data-receipt-field]').forEach((input) => {
+      input.oninput = () => {
+        const item = receiptSplit.items[Number(input.dataset.receiptItem)];
+        if (input.dataset.receiptField === 'name') item.name = input.value;
+        if (input.dataset.receiptField === 'qty') item.qty = Math.max(0, Number(input.value) || 0);
+        if (input.dataset.receiptField === 'amount') item.amount_paise = calcPaise(input.value);
+        refreshReceiptTotals();
+      };
+    });
+    document.querySelectorAll('[data-receipt-delete]').forEach((btn) => {
+      btn.onclick = () => { receiptSplit.items.splice(Number(btn.dataset.receiptDelete), 1); drawSplitReceipt(); };
+    });
+    const addItem = document.getElementById('receipt-add-item');
+    if (addItem) addItem.onclick = () => {
+      receiptSplit.items.push({ name: 'New item', qty: 1, rate_paise: 0, amount_paise: 0, selected: true, assigned_member_ids: members.map((m) => m.id) });
+      drawSplitReceipt();
+      setTimeout(() => document.querySelector('[data-receipt-field="name"][data-receipt-item="' + (receiptSplit.items.length - 1) + '"]')?.select(), 60);
+    };
+    document.querySelectorAll('[data-receipt-charge]').forEach((input) => {
+      input.oninput = () => {
+        const charge = receiptSplit.charges[Number(input.dataset.receiptCharge)];
+        const value = calcPaise(input.value);
+        charge.amount_paise = charge.kind === 'discount' ? -Math.abs(value) : value;
+        refreshReceiptTotals();
+      };
+    });
+    document.querySelectorAll('[data-receipt-charge-label]').forEach((input) => {
+      input.oninput = () => { receiptSplit.charges[Number(input.dataset.receiptChargeLabel)].label = input.value; };
+    });
+    document.querySelectorAll('[data-receipt-charge-delete]').forEach((btn) => {
+      btn.onclick = () => { receiptSplit.charges.splice(Number(btn.dataset.receiptChargeDelete), 1); drawSplitReceipt(); };
+    });
+    document.getElementById('receipt-add-tip').onclick = () => {
+      receiptSplit.charges.push({ kind: 'tip', label: 'Tip', amount_paise: 0 });
+      receiptEdit = true; drawSplitReceipt();
+      setTimeout(() => document.querySelector('[data-receipt-charge="' + (receiptSplit.charges.length - 1) + '"]')?.focus(), 60);
+    };
+    document.getElementById('receipt-total').oninput = (e) => { receiptSplit.total_paise = calcPaise(e.target.value); refreshReceiptTotals(); };
+    document.getElementById('receipt-continue').onclick = () => {
+      if (!receiptSplit.items.some((i) => i.selected)) return toast('Select at least one item');
+      if (!receiptSplit.total_paise || receiptSplit.total_paise <= 0) return toast('Enter the receipt total');
+      const computed = receiptCompute();
+      if (computed.member_totals.some((m) => m.total_paise < 0)) return toast('A member share is negative — check discount/items');
+      draft.type = 'expense';
+      draft.description = receiptSplit.merchant.trim() || 'Bill expense';
+      draft.amount = (receiptSplit.total_paise / 100).toFixed(2);
+      draft.category = receiptSplit.category || 'khana';
+      categoryTouched = true;
+      draft.payer_id = receiptSplit.payer_id;
+      draft.entry_date = receiptSplit.date || today();
+      draft.split_type = 'exact';
+      draft.rows = members.map((m) => {
+        const total = computed.member_totals.find((x) => x.member_id === m.id)?.total_paise || 0;
+        return { member_id: m.id, included: total !== 0, shares: 1, exact: (total / 100).toFixed(2), percent: 0 };
+      });
+      scan.state = 'done';
+      scan.candidates = receiptSplit.candidates || [];
+      scan.message = `Items split ready — total ${rs(receiptSplit.total_paise)}. Check exact shares, then tap ✓ to save.`;
+      receiptSplit = null;
+      draw();
+    };
+    bindCalcBar();
+  }
+
+  async function runScan(file) {
+    if (!isOnline() && !window.Tesseract) {
+      scan.state = 'error';
+      scan.message = 'Scanner needs internet the first time. Enter it manually — it will sync later.';
+      draw();
+      return;
+    }
+    // Crop step first (drag corners / Full photo), then OCR the warped receipt.
+    const cropped = await new Promise((resolve) => {
+      openReceiptCrop(file, resolve, () => resolve(null));
+    });
+    if (!cropped) { draw(); return; }
+    attachPhoto(cropped, { alreadyCropped: true }); // scan crop ho chuka, dobara nahi
+    scan.state = 'scanning'; scan.progress = 2; scan.message = 'Scanning your receipt…';
+    draw();
+    try {
+      const parsed = await scanReceiptFile(cropped, (pct, text) => {
+        scan.progress = pct; scan.message = text;
+        const bar = document.getElementById('scan-bar');
+        const label = document.getElementById('scan-text');
+        if (bar) bar.style.width = pct + '%';
+        if (label) label.textContent = text;
+      }, (cancelFn) => { scan.cancel = cancelFn; });
+      if (!parsed.ok) {
+        scan.state = 'error';
+        scan.message = 'Could not find the total on this bill. Try a clearer photo, or enter it manually.';
+        draw();
+        return;
+      }
+      if (parsed.items && parsed.items.length >= 2) {
+        scan.state = 'done';
+        openSplitReceipt(parsed);
+        return;
+      }
+      // Fallback: total-only scan flow when items could not be read.
+      draft.type = 'expense';
+      draft.amount = (parsed.amount_paise / 100).toFixed(2);
+      draft.description = parsed.description || 'Bill expense';
+      if (parsed.date) draft.entry_date = parsed.date;
+      if (parsed.category && parsed.category !== 'other') {
+        draft.category = parsed.category;
+        categoryTouched = true;
+      }
+      scan.state = 'done';
+      scan.candidates = parsed.candidates || [];
+      scan.message = `Total ${rs(parsed.amount_paise)} detected — please check`
+        + (parsed.description ? ` · ${parsed.description}` : '')
+        + (parsed.date ? ` · ${fmtDate(parsed.date)}` : '')
+        + '. Compressed photo will save with the entry. Tap ✓ to save.';
+      draw();
+    } catch (err) {
+      scan.state = 'error';
+      scan.message = SCAN_ERRORS[err?.code] || SCAN_ERRORS.ocr;
+      draw();
+    } finally {
+      scan.cancel = null;
+    }
+  }
+
+  let saving = false;
+  async function save() {
+    if (saving) return;
+    // Pending hisaab pehle pakka karo — expression kabhi save nahi hota,
+    // offline queue me bhi sirf final amount jata hai.
+    for (const input of document.querySelectorAll('[data-calc]')) {
+      if (!evaluateCalcField(input)) { input.focus(); return; }
+    }
+    const amountPaise = calcPaise(draft.amount);
+    if (!draft.description.trim()) return toast('Enter a description');
+    if (!amountPaise) return toast('Enter an amount');
+    const { error } = computePreview();
+    if (error) return toast(error);
+    const parts = draft.rows.filter((r) => r.included).map((r) => ({
+      member_id: r.member_id,
+      shares: Number(r.shares) || 0,
+      percent: Number(r.percent) || 0,
+      exact_paise: calcPaise(r.exact),
+    }));
+    const payload = {
+      type: draft.type, description: draft.description.trim(), amount_paise: amountPaise,
+      category: draft.category, payer_id: draft.payer_id, entry_date: draft.entry_date,
+      split_type: draft.split_type, parts,
+      ...(entryPhoto && entryPhoto !== 'existing' && entryPhoto !== 'removed'
+        ? { photo: window.TKPhoto.photoPayload(entryPhoto) }
+        : entryPhoto === 'removed' ? { photo: null } : {}),
+    };
+    const { out } = computePreview();
+    const optimistic = (clientUuid) => ({
+      id: 'pending-' + clientUuid, client_uuid: clientUuid, pending: true,
+      list_id: d.list.id, type: payload.type, description: payload.description,
+      amount_paise: amountPaise, category: payload.category, payer_id: payload.payer_id,
+      entry_date: payload.entry_date, split_type: payload.split_type,
+      has_photo: Boolean(entryPhoto && entryPhoto !== 'removed'),
+      photo_data_url: entryPhoto && entryPhoto !== 'existing' && entryPhoto !== 'removed' ? entryPhoto.data_url : null,
+      photo_mime: entryPhoto && entryPhoto !== 'existing' && entryPhoto !== 'removed' ? entryPhoto.mime : null,
+      photo_bytes: entryPhoto && entryPhoto !== 'existing' && entryPhoto !== 'removed' ? entryPhoto.byte_size : null,
+      splits: draft.rows.filter((r) => r.included).map((r) => ({
+        member_id: r.member_id, amount_paise: out.get(r.member_id) || 0,
+        shares: payload.split_type === 'shares' ? Number(r.shares) || 0
+          : payload.split_type === 'percent' ? Number(r.percent) || 0 : null,
+      })),
+    });
+    const queueIt = async (clientUuid) => {
+      await queuePut({
+        client_uuid: clientUuid, list_id: d.list.id, list_name: d.list.name,
+        payload, entry: optimistic(clientUuid),
+        created_at: Date.now(), retries: 0, status: 'waiting', last_error: '',
+      });
+      closeSheet(); render(); saveSnapshot();
+      toast('Saved on this phone ⏳ — will sync when internet returns');
+    };
+    saving = true;
+    const saveBtn = document.getElementById('sheet-save');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '…'; saveBtn.setAttribute('aria-label', 'Saving'); }
+    if (payload.photo) toast('Saving photo…');
+    try {
+      if (editing && existing?.pending) {
+        // Abhi sync nahi hui entry badalna = queue hi badal do.
+        const item = state.pending.find((x) => x.client_uuid === existing.client_uuid);
+        if (item) {
+          item.payload = payload; item.entry = optimistic(existing.client_uuid);
+          item.status = 'waiting'; item.last_error = '';
+          await queuePut(item);
+        }
+        closeSheet(); render();
+        toast('Updated on this phone ⏳ — will sync when internet returns');
+        if (isOnline()) syncPending();
+        return;
+      }
+      if (editing) {
+        if (!requireOnline('Editing a synced entry')) return;
+        await api(`/api/lists/${d.list.id}/entries/${existing.id}`, { method: 'PATCH', body: payload, timeoutMs: payload.photo ? 60000 : 20000, retries: payload.photo ? 1 : 0 });
+        closeSheet();
+        await openList(d.list.id); render();
+        toast('Entry updated ✓');
+        return;
+      }
+      const clientUuid = newClientUuid();
+      if (!isOnline()) { await queueIt(clientUuid); return; }
+      try {
+        await api(`/api/lists/${d.list.id}/entries`, {
+          method: 'POST', body: { ...payload, client_uuid: clientUuid },
+          timeoutMs: payload.photo ? 60000 : 20000, retries: payload.photo ? 1 : 0,
+        });
+      } catch (e) {
+        if (e.status) throw e; // server ne mana kiya — queue nahi, error dikhao
+        await queueIt(clientUuid); // net beech me gaya — phone me safe
+        return;
+      }
+      closeSheet();
+      await openList(d.list.id); render();
+      toast('Entry added ✓');
+    } catch (e) { toast(e.message); }
+    finally {
+      saving = false;
+      const b = document.getElementById('sheet-save');
+      if (b) { b.disabled = false; b.textContent = '✓'; b.setAttribute('aria-label', 'Save'); }
+    }
+  }
+
+  draw();
+  if (scanFile) runScan(scanFile);
+  else setTimeout(() => document.getElementById('f-desc')?.focus(), 60);
+}
+
+// theme + boot
+try {
+  const saved = localStorage.getItem('tk-theme');
+  if (saved) document.documentElement.dataset.theme = saved;
+} catch {}
+boot();

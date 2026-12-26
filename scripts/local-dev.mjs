@@ -1,0 +1,65 @@
+// Local-only dev server: Worker API + /public static + SQLite file DB.
+// Cloudflare par ye file deploy nahi hoti. Chalao: node scripts/local-dev.mjs
+import { createServer } from 'node:http';
+import { readFileSync, existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { extname, join } from 'node:path';
+import worker from '../src/worker.js';
+
+const dbPath = process.env.TK_LOCAL_DB || '/tmp/travel-khata-local.db';
+const fresh = !existsSync(dbPath);
+const db = new DatabaseSync(dbPath);
+if (fresh) {
+  db.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0002_google_login.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0003_friends.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0004_list_icon_color.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0005_offline_client_uuid.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0006_password_reset_tokens.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0008_entry_photos.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0007_perf_indexes.sql', import.meta.url), 'utf8'));
+}
+// Purani local DB par naye column (live D1 migration jaisa hi).
+{
+  const cols = db.prepare('PRAGMA table_info(lists)').all().map((c) => c.name);
+  if (!cols.includes('icon')) db.exec('ALTER TABLE lists ADD COLUMN icon TEXT');
+  if (!cols.includes('color')) db.exec('ALTER TABLE lists ADD COLUMN color TEXT');
+  db.exec(readFileSync(new URL('../migrations/0008_entry_photos.sql', import.meta.url), 'utf8'));
+}
+
+const wrap = (sql, params = []) => ({
+  bind: (...p) => wrap(sql, p),
+  first: async () => db.prepare(sql).get(...params) ?? null,
+  all: async () => ({ results: db.prepare(sql).all(...params) }),
+  run: async () => { const r = db.prepare(sql).run(...params); return { success: true, meta: { changes: Number(r.changes) } }; },
+  _exec: () => db.prepare(sql).run(...params),
+});
+const env = {
+  // Google login local test: GOOGLE_CLIENT_ID/SECRET env se (redirect URI
+  // Google console me http://localhost:8791/api/auth/google/callback jodo).
+  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+  DB: { prepare: (sql) => wrap(sql), batch: async (s) => { for (const x of s) x._exec(); return []; } },
+  ASSETS: {
+    fetch: async (request) => {
+      const url = new URL(request.url);
+      let file = join(process.cwd(), 'public', url.pathname === '/' ? 'index.html' : url.pathname);
+      if (!existsSync(file)) file = join(process.cwd(), 'public', 'index.html'); // SPA fallback (/join/...)
+      const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+      return new Response(readFileSync(file), { headers: { 'content-type': types[extname(file)] || 'application/octet-stream' } });
+    },
+  },
+};
+
+const port = Number(process.env.PORT || 8791);
+createServer(async (req, res) => {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const request = new Request(`http://localhost:${port}${req.url}`, {
+    method: req.method, headers: req.headers,
+    body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks),
+  });
+  const response = await worker.fetch(request, env);
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  res.end(Buffer.from(await response.arrayBuffer()));
+}).listen(port, () => console.log(`Travel Khata local: http://localhost:${port} (db: ${dbPath})`));

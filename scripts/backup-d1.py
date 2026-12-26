@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Backup Travel Khata D1 (all tables) to backups/ as JSON, keep last 7.
+
+Uses the Muse Cloudflare connector. Backup contains user data incl.
+password hashes — keep private, never share or print contents.
+Restore: see README "Backup & restore".
+"""
+import json, os, re, subprocess, sys
+from datetime import datetime, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_ID = re.search(r'database_id\s*=\s*"([^"]+)"', open(os.path.join(ROOT, "wrangler.toml")).read()).group(1)
+# password_reset_tokens deliberately excluded: short-lived secrets, no restore value.
+TABLES = ["users", "sessions", "rate_limits", "lists", "list_members",
+          "entries", "entry_splits", "settlements", "history", "friendships",
+          "entry_photos"]
+
+
+def execute(code):
+    out = subprocess.run(["/opt/hatch/bin/cloudflare", "execute", "--arguments-json",
+                          json.dumps({"code": code, "truncate": False})],
+                         capture_output=True, text=True, timeout=300)
+    if out.returncode != 0:
+        print(out.stdout[-2000:], file=sys.stderr); print(out.stderr[-1000:], file=sys.stderr)
+        raise SystemExit(out.returncode)
+    return json.loads(json.loads(out.stdout)["content"][0]["text"])
+
+
+def query_all(tables):
+    # One connector call for all tables (fewer approvals, faster).
+    code = """async () => {
+  const out = {};
+  for (const t of %s) {
+    const r = await cloudflare.request({method:'POST',
+      path:`/accounts/${accountId}/d1/database/%s/query`,
+      body:{sql:'SELECT * FROM ' + t}});
+    out[t] = r.result[0].results;
+  }
+  return out;
+}""" % (json.dumps(tables), DB_ID)
+    return execute(code)
+
+
+def main():
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    data = {"exported_at": stamp, "database": "travel-khata-db",
+            "tables": query_all(TABLES)}
+    for t in TABLES:
+        print(f"{t}: {len(data['tables'][t])} rows")
+    bdir = os.path.join(ROOT, "backups"); os.makedirs(bdir, exist_ok=True)
+    path = os.path.join(bdir, f"travel-khata-d1-{stamp}.json")
+    with open(path, "w") as f:
+        json.dump(data, f)
+    os.chmod(path, 0o600)
+    size = os.path.getsize(path)
+    assert size > 100, "backup suspiciously small"
+    # retention: keep newest 7
+    files = sorted(f for f in os.listdir(bdir) if f.startswith("travel-khata-d1-") and f.endswith(".json"))
+    for old in files[:-7]:
+        os.remove(os.path.join(bdir, old)); print("pruned", old)
+    print(f"backup ok: {path} ({size} bytes)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

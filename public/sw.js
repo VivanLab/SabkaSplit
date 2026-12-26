@@ -1,0 +1,74 @@
+// SabkaSplit service worker. Bump CACHE_VERSION on every deploy that
+// changes the app shell, so phones get the new version (not a stale shell).
+const CACHE_VERSION = 'tk-v1.12.6';
+const SHELL = ['/', '/index.html', '/style.css?v=tk-v1.12.6', '/app.js?v=tk-v1.12.6', '/names.js?v=tk-v1.12.6', '/calc.js?v=tk-v1.12.6', '/photo.js?v=tk-v1.12.6', '/activity.js?v=tk-v1.12.6', '/balances.js?v=tk-v1.12.6', '/entry-detail.js?v=tk-v1.12.6', '/route.js?v=tk-v1.12.6', '/update.js?v=tk-v1.12.6', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+// Heavy lazy libs (receipt/autocrop/qrcode/pdf ~141KB) precache NAHI hote:
+// pehle istemal par load hokar staleWhileRevalidate se cache ho jate hain.
+// qrcode.js / receipt.js / autocrop.js are lazy-loaded on demand and cached then.
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE_VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+self.addEventListener('message', (e) => {
+  if (e.data?.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
+async function putInCache(request, response) {
+  if (!response || !response.ok) return;
+  const copy = response.clone();
+  const cache = await caches.open(CACHE_VERSION);
+  await cache.put(request, copy);
+}
+
+// HTML hamesha network-first: naya deploy turant naye versioned JS/CSS ki
+// taraf ishara karega. Net na ho tabhi cached shell chalega.
+async function networkFirst(request) {
+  try {
+    const response = await fetch(request);
+    await putInCache(request, response);
+    // '/' aur '/index.html' dono naam se taaki offline navigation mile.
+    if (new URL(request.url).pathname === '/') {
+      const cache = await caches.open(CACHE_VERSION);
+      await cache.put('/index.html', response.clone());
+    }
+    return response;
+  } catch {
+    return (await caches.match(request, { ignoreSearch: true }))
+      || (await caches.match('/index.html'))
+      || (await caches.match('/'));
+  }
+}
+
+// Versioned assets stale-while-revalidate: turant cache se, peeche se fresh.
+// Naye version ke URL alag hote hain, isliye purana code chipka nahi rehta.
+async function staleWhileRevalidate(event) {
+  const cache = await caches.open(CACHE_VERSION);
+  const cached = await cache.match(event.request);
+  const network = fetch(event.request)
+    .then(async (response) => { await putInCache(event.request, response); return response; })
+    .catch(() => null);
+  if (cached) {
+    event.waitUntil(network);
+    return cached;
+  }
+  const response = await network;
+  return response || caches.match('/index.html');
+}
+
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return; // API always from network; money data is never cached
+  const isHtml = e.request.mode === 'navigate'
+    || url.pathname === '/'
+    || url.pathname.endsWith('.html');
+  e.respondWith(isHtml ? networkFirst(e.request) : staleWhileRevalidate(e));
+});

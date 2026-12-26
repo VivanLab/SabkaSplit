@@ -1,0 +1,1 @@
+{"description":"Travel Khata — free public expense splitting, UPI settlement, Cloudflare Workers + D1","devDependencies":{"wrangler":"^4.0.0"},"name":"travel-khata","private":true,"scripts":{"deploy":"wrangler deploy","dev":"wrangler dev","test":"node --test test/*.test.js"},"type":"module","version":"1.0.0"}

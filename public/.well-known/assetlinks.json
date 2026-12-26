@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.travelkhata.app",
+    "sha256_cert_fingerprints": ["29:FD:A4:84:30:C5:56:1B:1E:45:22:B6:34:04:20:0B:C5:E3:55:D7:C2:D7:A8:40:79:18:10:E0:55:BB:00:A9"]
+  }
+}]

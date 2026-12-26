@@ -1,0 +1,209 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'node:module';
+import worker from '../src/worker.js';
+
+const require = createRequire(import.meta.url);
+require('../public/photo.js');
+const TKPhoto = globalThis.TKPhoto;
+const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+
+test('photo: compression binary-search fits <=30720 at max quality', async () => {
+  // Fake encoder: size grows with quality and dimensions.
+  const encode = async ({ format, width, height, quality }) => ({
+    type: format,
+    size: Math.round(width * height * quality * 0.08),
+  });
+  const out = await TKPhoto.compressWithEncoder({ width: 4000, height: 3000 }, encode);
+  assert.equal(out.mime, 'image/avif');
+  assert.ok(out.size <= TKPhoto.MAX_BYTES, `${out.size} <= 30720`);
+  assert.ok(out.quality > 0.3, 'quality searched upward, not floor');
+});
+
+test('photo: AVIF unsupported falls back WebP then JPEG, still <=30KB', async () => {
+  const noAvif = async ({ format, width, height, quality }) =>
+    format === 'image/avif' ? null
+      : { type: format, size: Math.round(width * height * quality * 0.05) };
+  const webp = await TKPhoto.compressWithEncoder({ width: 3000, height: 2000 }, noAvif);
+  assert.equal(webp.mime, 'image/webp');
+  assert.ok(webp.size <= 30720);
+
+  const jpegOnly = async ({ format, width, height, quality }) =>
+    format !== 'image/jpeg' ? { type: 'image/png', size: 999999 }
+      : { type: format, size: Math.round(width * height * quality * 0.05) };
+  const jpeg = await TKPhoto.compressWithEncoder({ width: 3000, height: 2000 }, jpegOnly);
+  assert.equal(jpeg.mime, 'image/jpeg');
+  assert.ok(jpeg.size <= 30720);
+});
+
+test('photo: huge noisy image shrinks dimensions until it fits', async () => {
+  const encode = async ({ format, width, height, quality }) => ({
+    type: format, size: Math.round(width * height * (0.2 + quality)),
+  });
+  const out = await TKPhoto.compressWithEncoder({ width: 6000, height: 4000 }, encode);
+  assert.ok(out.size <= 30720);
+  assert.ok(Math.max(out.width, out.height) < 1600, 'dimensions reduced');
+});
+
+function makeEnv() {
+  const db = new DatabaseSync(':memory:');
+  for (const f of ['0001_init.sql', '0002_google_login.sql', '0003_friends.sql',
+    '0004_list_icon_color.sql', '0005_offline_client_uuid.sql',
+    '0006_password_reset_tokens.sql', '0008_entry_photos.sql']) {
+    db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
+  }
+  const wrap = (sql, params = []) => ({
+    bind: (...p) => wrap(sql, p),
+    first: async () => db.prepare(sql).get(...params) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...params) }),
+    run: async () => { const r = db.prepare(sql).run(...params); return { success: true, meta: { changes: Number(r.changes) } }; },
+    _exec: () => db.prepare(sql).run(...params),
+  });
+  return { db, env: { DB: { prepare: (sql) => wrap(sql), batch: async (s) => { for (const x of s) x._exec(); return []; } } } };
+}
+
+// Minimal valid-magic AVIF-ish bytes (ftyp avif) for API tests.
+const avifBytes = (n = 200) => {
+  const b = new Uint8Array(n);
+  b.set([0, 0, 0, 24], 0);
+  b.set([...'ftypavif'].map((c) => c.charCodeAt(0)), 4);
+  return b;
+};
+const b64 = (bytes) => Buffer.from(bytes).toString('base64');
+
+test('photo API: attach, member view, non-member blocked, export, delete cascade', async () => {
+  const { db, env } = makeEnv();
+  const call = async (path, { method = 'GET', body, cookie } = {}) => {
+    const res = await worker.fetch(new Request('http://localhost' + path, {
+      method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    }), env);
+    const data = await res.clone().json().catch(() => ({}));
+    return { status: res.status, data, res, cookie: (res.headers.get('set-cookie') || '').split(';')[0] || cookie };
+  };
+  const a = await call('/api/signup', { method: 'POST', body: { name: 'Photo A', email: 'pa@test.in', password: 'password123' } });
+  const outsider = await call('/api/signup', { method: 'POST', body: { name: 'Out Sider', email: 'out@test.in', password: 'password123' } });
+  const list = await call('/api/lists', { method: 'POST', cookie: a.cookie, body: { name: 'Photo List' } });
+  const listId = list.data.list.id;
+  const detail0 = await call(`/api/lists/${listId}`, { cookie: a.cookie });
+  const idA = detail0.data.members[0].id;
+
+  const photo = { mime: 'image/avif', data_base64: b64(avifBytes()), width: 1200, height: 900 };
+  const exp = await call(`/api/lists/${listId}/entries`, { method: 'POST', cookie: a.cookie, body: {
+    type: 'expense', description: 'Bill with photo', amount_paise: 50000, payer_id: idA,
+    entry_date: '2026-12-26', split_type: 'equal', parts: [{ member_id: idA }], photo,
+  } });
+  assert.equal(exp.status, 201, JSON.stringify(exp.data));
+  const entryId = exp.data.entry_id;
+
+  const detail = await call(`/api/lists/${listId}`, { cookie: a.cookie });
+  assert.equal(detail.data.entries[0].has_photo, true);
+  assert.equal(detail.data.entries[0].photo_mime, 'image/avif');
+  assert.equal(detail.data.entries[0].photo_bytes, 200);
+
+  const view = await call(`/api/lists/${listId}/entries/${entryId}/photo`, { cookie: a.cookie });
+  assert.equal(view.status, 200);
+  assert.equal(view.res.headers.get('content-type'), 'image/avif');
+  assert.equal((await view.res.arrayBuffer()).byteLength, 200);
+
+  const blocked = await call(`/api/lists/${listId}/entries/${entryId}/photo`, { cookie: outsider.cookie });
+  assert.equal(blocked.status, 403, 'non-member cannot view photo');
+  const anon = await call(`/api/lists/${listId}/entries/${entryId}/photo`);
+  assert.equal(anon.status, 401);
+
+  // Oversize + fake magic rejected
+  const big = await call(`/api/lists/${listId}/entries`, { method: 'POST', cookie: a.cookie, body: {
+    type: 'expense', description: 'Big', amount_paise: 100, payer_id: idA,
+    entry_date: '2026-12-26', split_type: 'equal', parts: [{ member_id: idA }],
+    photo: { mime: 'image/avif', data_base64: b64(avifBytes(30721)) },
+  } });
+  assert.equal(big.status, 400);
+  const fake = await call(`/api/lists/${listId}/entries`, { method: 'POST', cookie: a.cookie, body: {
+    type: 'expense', description: 'Fake', amount_paise: 100, payer_id: idA,
+    entry_date: '2026-12-26', split_type: 'equal', parts: [{ member_id: idA }],
+    photo: { mime: 'image/jpeg', data_base64: b64(avifBytes()) },
+  } });
+  assert.equal(fake.status, 201, 'mislabelled photo self-heals to real format');
+  const fakeDetail = await call(`/api/lists/${listId}`, { cookie: a.cookie });
+  assert.ok(fakeDetail.data.entries.some((e) => e.photo_mime === 'image/avif'));
+
+  // Export carries the photo
+  const expRes = await call('/api/me/export.json', { cookie: a.cookie });
+  assert.equal(expRes.data.lists[0].entries[0].photo.mime, 'image/avif');
+  assert.equal(expRes.data.lists[0].entries[0].photo.data_base64, photo.data_base64);
+
+  // Remove via PATCH photo:null
+  const patch = await call(`/api/lists/${listId}/entries/${entryId}`, { method: 'PATCH', cookie: a.cookie, body: {
+    type: 'expense', description: 'Bill with photo', amount_paise: 50000, payer_id: idA,
+    entry_date: '2026-12-26', split_type: 'equal', parts: [{ member_id: idA }], photo: null,
+  } });
+  assert.equal(patch.status, 200);
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM entry_photos').get().c, 1, 'only self-healed fake entry photo remains');
+
+  // Re-attach then delete entry -> photo gone
+  await call(`/api/lists/${listId}/entries/${entryId}`, { method: 'PATCH', cookie: a.cookie, body: {
+    type: 'expense', description: 'Bill with photo', amount_paise: 50000, payer_id: idA,
+    entry_date: '2026-12-26', split_type: 'equal', parts: [{ member_id: idA }], photo,
+  } });
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM entry_photos').get().c, 2);
+  await call(`/api/lists/${listId}/entries/${entryId}`, { method: 'DELETE', cookie: a.cookie });
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM entry_photos').get().c, 1, 'delete entry deletes its photo');
+});
+
+test('photo: UI markers + version tk-v1.12.6', () => {
+  assert.ok(app.includes('Upload Bill'));
+  assert.ok(app.includes('compressReceiptPhoto'));
+  assert.ok(app.includes('detail-photo'));
+  assert.ok(index.includes('/photo.js?v=tk-v1.12.6'));
+  assert.ok(sw.includes("'/photo.js?v=tk-v1.12.6'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.6'"));
+  // Auto crop ke baad sirf crop area upload: moderate confidence quad
+  // bhi lagta hai, Full sirf user tap par, margin na ke barabar, aur
+  // warped canvas hi compress hota hai.
+  assert.ok(app.includes('safeUpload: true'));
+  assert.ok(app.includes('alreadyCropped: true'));
+  assert.ok(!app.includes('found.confidence >= 0.55'));
+  assert.ok(!app.includes('full photo selected'));
+  assert.ok(app.includes('* 1.005'));
+  assert.ok(app.includes('warpQuadPixels'));
+  assert.ok(app.includes('entryPhoto = await window.TKPhoto.compressReceiptPhoto(source)'));
+  assert.ok(app.includes("chooseScanSource(attachPhoto, 'Upload Bill')"));
+  // Scan Bill: description row ka camera gaya, Upload Bill ke
+  // bagal me Scan Bill button, wahi purana scan flow.
+  assert.ok(app.includes('id="f-scan-bill"'));
+  assert.ok(app.includes('Scan Bill'));
+  assert.ok(!app.includes('id="f-camera"'));
+  assert.ok(!app.includes('Camera or gallery'));
+  assert.ok(app.includes('chooseScanSource(runScan)'));
+  assert.ok(app.includes('fieldrow descrow'));
+});
+
+test('photo: mislabelled AVIF bytes are detected and relabelled honestly', async () => {
+  const jpegHead = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16]);
+  assert.equal(TKPhoto.detectFormat(jpegHead), 'image/jpeg');
+  assert.equal(TKPhoto.detectFormat(avifBytes()), 'image/avif');
+  // Safari claims AVIF but returns JPEG bytes: must fall back, never label AVIF.
+  const safari = async ({ format, width, height, quality }) => {
+    const size = Math.round(width * height * quality * 0.05);
+    if (format === 'image/avif') return { type: 'image/avif', head: jpegHead, size };
+    if (format === 'image/webp') return { type: 'image/png', size };
+    return { type: format, head: jpegHead, size };
+  };
+  const out = await TKPhoto.compressWithEncoder({ width: 3000, height: 2000 }, safari);
+  assert.equal(out.mime, 'image/jpeg');
+  assert.ok(out.size <= 30720);
+  // Payload self-heal: data_url labelled avif, bytes jpeg -> jpeg payload.
+  const payload = TKPhoto.photoPayload({
+    mime: 'image/avif', width: 10, height: 10,
+    data_url: 'data:image/avif;base64,' + Buffer.from(jpegHead).toString('base64'),
+  });
+  assert.equal(payload.mime, 'image/jpeg');
+  // No KB text in user-visible app strings.
+  assert.ok(!app.includes("'KB'") && !app.includes('30KB'));
+  assert.ok(app.includes('Saving photo'));
+  assert.ok(app.includes('timeoutMs: payload.photo ? 60000'));
+});

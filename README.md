@@ -1,0 +1,852 @@
+# SabkaSplit
+
+**Split bills, not friendships.** (Renamed from Travel Khata on 2026-12-25, user final.)
+
+Free public expense-splitting web app (Splitser-like, India-first). Anyone can
+signup. No ads, no Premium paywall, no payment gateway — UPI settlement via
+QR + `upi://` deep link, money moves bank-to-bank outside the app.
+
+**Status: LIVE at https://travel-khata.wingames.workers.dev
+(version `tk-v1.12.6`, verified 2026-12-26 — Upload Bill + Scan Bill, pull-to-refresh,
+migration `0008_entry_photos.sql` applied live). Google sign-in code is live
+but NOT configured yet (no OAuth client/secrets) — button shows "Google
+login coming soon" until `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` Worker
+secrets are set (steps below).**
+
+## Repository notes
+
+- This private repository contains the web app, D1 migrations, tests,
+  scripts and Android TWA source/config.
+- Android signing keys/passwords and D1 backups are intentionally excluded
+  by `.gitignore`; keep them backed up separately and never commit them.
+- Generated binary assets (PNG icons/splash images, Gradle wrapper JAR,
+  APK/AAB outputs and downloaded Android dependencies) are not part of the
+  initial GitHub snapshot. Regenerate icons with `scripts/make-icons.py`;
+  Android build notes are in `android/README-ANDROID.md`.
+
+## Architecture
+
+- **Cloudflare Worker** (`src/worker.js`, plain JS, no framework) — JSON API
+  under `/api/*`, everything else served from Static Assets.
+- **Frontend** (`public/`) — vanilla JS SPA, English UI, compact header, icon-orange identity,
+  dark mode, mobile bottom bar, PWA manifest + service worker
+  (`public/sw.js`, cache version matches app version — bump on every shell change).
+- **D1** (`migrations/0001_init.sql`) — users, sessions, rate_limits, lists,
+  list_members, entries, entry_splits, settlements, history.
+- **Money** (`src/money.js`) — integer paise only. Equal/shares/percent use
+  deterministic largest-remainder rounding; exact must sum to the amount.
+  Balances zero-sum; settlement = greedy minimum transactions.
+- **QR** (`public/qrcode.js`) — vendored MIT qrcode-generator (Kazuhiko
+  Arase), runs on-device; UPI ID/link never leaves the phone for QR making.
+- Entry screen = approved Splitser one-screen layout: X · New expense · ✓,
+  Expense|Income|Transfer, Description+category icon (full width), ₹+INR,
+  Add receipt photo | Scan Bill,
+  Paid by+date, Split (Shares dropdown + people + Split equally), member
+  rows with shares + ₹ both editable. Nothing hidden.
+
+## Auth (public signup, ₹0)
+
+- Email + password, PBKDF2-SHA256 via WebCrypto (100k iterations — free-plan
+  CPU budget; raise on paid plan), per-user salt.
+- Session cookie: httpOnly, Secure, SameSite=Lax, 30 days; only SHA-256 of
+  the token is stored.
+- Throttling: login 10 tries/15 min per IP+email, signup 5/hour/IP,
+  recovery 5/hour/IP+email (D1 `rate_limits` table).
+- **Password reset without email/SMS:** one-time recovery code
+  (`TK-XXXX-XXXX-XXXX`) shown once at signup; hashed at rest, rotated on use.
+  Limitation, plainly: if the user loses both password and recovery code,
+  the account cannot be recovered — there is no email to send a reset to.
+  This is the price of ₹0; adding email reset later needs a paid/free-tier
+  mail sender decision by the owner.
+- Optional Turnstile bot-check: set `TURNSTILE_SECRET` secret and signup
+  requires a token (frontend widget still to wire — deploy-time decision).
+- **Google sign-in** (OAuth authorization-code + PKCE, state+nonce cookies,
+  id_token RS256 verified against Google JWKS, iss/aud/exp/nonce checked,
+  `email_verified` required): `GET /api/auth/google/start` →
+  `GET /api/auth/google/callback`; `/api/config` tells the frontend whether
+  it is configured. Identity = `google_sub` (migration
+  `0002_google_login.sql`, applied live 2026-12-24). Account-linking: a new
+  Google sub whose verified email matches an existing password account
+  links into that account (no duplicate; both logins keep working); a
+  different sub for an already-linked email is rejected. Google-only users
+  have sentinel `!google-only!` password/recovery hashes, so password and
+  recovery routes stay closed for them. Invite-join token survives the
+  Google round-trip. Callback throttled 20/15min/IP.
+  **To switch it on (owner, Google Cloud Console):** create/select project →
+  OAuth consent screen: External, app name "Travel Khata", support email,
+  scopes `openid email profile` only → Credentials → OAuth client ID →
+  Web application → Authorized JavaScript origin
+  `https://travel-khata.wingames.workers.dev`, Authorized redirect URI
+  `https://travel-khata.wingames.workers.dev/api/auth/google/callback`.
+  Then set Worker secrets `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`
+  (secret via secure entry only, never chat; deploy script preserves
+  existing secret bindings on redeploy). Consent screen: while in
+  "Testing" only listed test users can sign in — click **Publish app** for
+  public use; basic email/profile scopes normally need no Google
+  verification review. Note: consent screen will show the workers.dev
+  domain until a custom domain is attached.
+
+## Core v1 features
+
+Signup/login/logout/recovery, profile + UPI ID, multiple lists, invite
+link/QR join (+ owner can rotate link), Expense/Income/Transfer, 4 split
+types with live preview, category auto-suggestion, balances +
+who-owes-whom (minimum payments), UPI QR/deep-link + Paid mark + receiver
+confirm/reject, search + category filter, category/member insights,
+edit/delete history (who changed what, when), CSV export, PWA install.
+
+## Deferred (not in v1, on purpose)
+
+- **Receipt photo storage** — R2 not enabled; photos are NOT saved. Scan
+  receipt (2026-12-24) OCRs on-device (Tesseract.js lazy-loaded from CDN,
+  `public/receipt.js` parser): fills bill TOTAL (grand total incl. GST),
+  description, date, category; user reviews and taps ✓. Photo never uploaded.
+- Recurring expenses, PDF export, multi-currency (INR only; button says so),
+  push notifications, Hindi/English toggle (English only for now), account/data
+  deletion self-service (needed before public launch — see checklist),
+  privacy policy + terms pages (needed before public launch), Turnstile
+  frontend widget. Email password reset code live tk-v1.11.7 (migration
+  0006, hashed 1-hour single-use token) but INACTIVE until owner sets
+  Worker secrets RESEND_API_KEY + RESEND_FROM (verified sender domain in
+  Resend); UI honestly says so and recovery code remains the fallback.
+
+## Tests
+
+```bash
+npm test          # node --test test/*.test.js  (32 tests incl. receipt parser, friends, UPI, account)
+node scripts/local-dev.mjs   # local server on :8791, SQLite file DB
+```
+
+- `test/money.test.js` — equal/shares/exact/percent rounding in paise,
+  MA-List-like 2-member reconciliation (−₹77,880), 4-member trip zero-sum +
+  minimized settlement, category suggestion.
+- `test/api.test.js` — full path on real SQLite running the actual
+  migration: signup → duplicate/wrong-password → list → invite join →
+  expense → bad exact split rejected → balance/payment → Paid mark →
+  self-confirm blocked → receiver confirm → barabar → edit/delete history →
+  CSV → recovery rotation → logout; login throttling 429.
+- `test/google.test.js` — Google OAuth with mocked token/JWKS endpoints and
+  a real RSA-signed id_token: new Google user, returning user (no
+  duplicate), verified-email linking into password account (both logins
+  work), second-sub link rejected, unverified email rejected, bad
+  state/aud/exp rejected, unconfigured graceful degrade, callback
+  throttling.
+
+## Deploy checklist (parent explains to user + gets approval FIRST)
+
+Nothing here has been run. Chess and dehaze Workers/databases are NOT
+touched at any step — this creates only new resources:
+
+1. **Create 1 new D1 database** `travel-khata-db`
+   (`wrangler d1 create travel-khata-db`, or Cloudflare connector API).
+   Put the returned `database_id` into `wrangler.toml`
+   (replaces `REPLACE_AFTER_D1_CREATE`).
+2. **Apply migration** `migrations/0001_init.sql`
+   (`wrangler d1 migrations apply travel-khata-db --remote`).
+3. **Deploy 1 new Worker** `travel-khata` with Static Assets + D1 binding
+   `DB` (`wrangler deploy`). Address: `travel-khata.wingames.workers.dev`.
+   No secrets required for v1. Optional: `wrangler secret put TURNSTILE_SECRET`.
+4. **Label TEST**: create 2 dummy accounts, run signup → list → invite →
+   expense → UPI ₹1 test → confirm on the user's iPhone + one Android.
+   Verify entry sheet fits one screen, ✓ saves, version marker `tk-v1.0.0`.
+5. **Rollback**: delete the `travel-khata` Worker and/or `travel-khata-db`
+   database — chess/dehaze unaffected. Previous Worker version can also be
+   restored from Cloudflare dashboard deployments.
+
+**Permissions approval will ask for** (Cloudflare account, via connector or
+wrangler login): Workers Scripts edit (create/deploy the new Worker),
+D1 edit (create database + run migration), account read (verify). No DNS,
+no billing, no R2, no changes to existing Workers.
+
+**Before real public use (cleanup list):**
+- Delete dummy/test accounts, lists and entries (or wipe D1 tables).
+- Add privacy policy + terms pages; account/data deletion route.
+- Decide Turnstile on/off for signup abuse; decide receipt-photo/R2.
+- Rotate invite tokens of any test lists that survive.
+- Confirm free-tier headroom: shared 100k Worker requests/day across
+  chess+dehaze+travel-khata; D1 5 GB / 5M row-reads/day.
+
+## Update 2026-12-24 (v1.4 live, v1.5 local pending deploy approval)
+- v1.4.0-test LIVE: Splitwise-like minimal list screen (Settle up + Balances,
+  date-grouped expenses, bottom Add expense + scan icon, overflow menu).
+- v1.5.0-test LOCAL, tests 31/31: usernames + Friends (exact-username search,
+  requests, add friend to list, invite-link auto-friend; migration
+  0003_friends.sql), installable PWA with receipt-₹ logo icon set
+  (192/512/maskable/apple-touch/favicon, scripts/make-icons.py), UPI QR with
+  exact remaining amount + part-payment amount editing.
+- Live D1: username column + unique index applied; friendships table NOT yet
+  created and v1.5 NOT deployed — a Cloudflare approval prompt was declined
+  on 2026-12-24. Next step after user re-approves: create friendships table +
+  index (IF NOT EXISTS), deploy v1.5, live dummy friend/UPI/PWA verification.
+
+## Update 2026-12-24 (v1.6 LIVE)
+- Friendships table created live; v1.5 features (Friends by username,
+  invite-link auto-friend, PWA logo/install, UPI QR exact remaining amount)
+  deployed together with v1.6 changes as `tk-v1.6.0-test`.
+- ONE context-aware centre + only: Home/Lists = new list, inside a list =
+  add expense, Friends = add friend (focus username search). Tiny label
+  under + (List/Expense/Friend). No duplicate + New list / + Add expense;
+  small 📷 scan button stays inside a list.
+- Detailed lists (Splitser-style): home card shows members/names, total
+  spent, spent by you, entries, your balance; inside list a compact detail
+  card (total / spent by you / your balance / entries) + member-wise
+  balance chips.
+- Rich Account settings: profile (name, username+copy, email read-only,
+  UPI ID), change password (Google-only message), appearance
+  System/Light/Dark, Install app, reminders/Google status rows, version,
+  export my data JSON, draft privacy/terms pages, logout, delete account
+  (password + type DELETE; personal data erased, shared lists keep a
+  "Deleted user" placeholder so balances do not change, sole-member lists
+  deleted, ownership passes to next member).
+- Deploy script is two-phase (manifest first, then only changed files) so
+  the connector command line stays small; upload JWT never printed/saved.
+- Live dummy verification 2026-12-24: friend search/request/accept,
+  add-to-list visible to friend, invite join auto-friend (both members),
+  ₹900/3 expense summary reconciles, UPI remaining ₹300, profile patch,
+  password change, export JSON, manifest/icons/privacy/terms 200.
+  Test data to wipe before public: dummy-a..h users (incl.
+  dummy-f/g/h-v16 + dummy-f/g/h-v16b) and TEST lists incl. "TEST v1.6 Trip".
+
+## Update 2026-12-24 (v1.7)
+- Shares split like Splitser screenshot: each member row has − / Nx / + stepper
+  (0x = excluded/greyed), "Split (N)" label, Clear button (back to 1x each),
+  ₹ amount box, Paid-by avatar initials + You/name.
+- TEST banner removed; version `tk-v1.7.0` (no -test suffix in UI).
+  Dummy test data still in live DB — wipe before real public promotion.
+- Signup form: name + email + password only (no username/UPI fields);
+  username auto-generated silently, visible/changeable in Account, Friends
+  search unchanged. Login: email + password. Google coming-soon stays.
+- Horizontal scroll locked (html/body/sheet overflow-x clip, grid children
+  min-width:0, sheet within 100dvw); all inputs/selects/textarea ≥16px so
+  iOS Safari does not auto-zoom on focus; bottom nav fixed/sticky with
+  safe-area padding, content padded clear of it.
+
+## Update 2026-12-24 (v1.8 LIVE, tk-v1.8.0)
+- PDF report replaces CSV in the list ⋯ menu: hand-rolled dependency-free
+  PDF writer (`public/pdf.js`, lazy-loaded on tap, on-device only). A4,
+  teal header, summary cards (total spent / spent by you / your balance),
+  member balances, who-pays-whom, entries table (date, description,
+  category, paid by, amount, your share, lent/borrowed), totals recomputed
+  from entries, multi-page with page numbers. Helvetica has no ₹ glyph, so
+  amounts print "Rs. 1,120". Filename `Travel-Khata-<List>-<date>.pdf`;
+  iPhone uses share sheet (Files/WhatsApp), elsewhere direct download.
+  CSV endpoint stays on the server but no UI points to it; Account JSON
+  export unchanged.
+- New list is a proper in-app bottom sheet (browser prompt() gone): name
+  (autofocus, 16px), icon picker (10 emoji), colour picker (8 swatches),
+  optional friend chips (chosen friends become members immediately and see
+  the list), Create disabled until name, Cancel/X/backdrop dismiss, sheet
+  slide-up animation. Migration `0004_list_icon_color.sql` (lists.icon,
+  lists.color, nullable; applied live 2026-12-24) — icon/colour shown on
+  home card + list header, old lists get defaults. Server allowlists
+  icon/colour and validates friend_ids (existing users, deduped, no self,
+  cap 50).
+- ALL browser popups removed: prompt (new list), confirm (remove friend,
+  rotate invite link, delete entry) replaced with in-app sheet/confirm
+  dialog; no alert() anywhere. (deferredInstall.prompt() is the PWA
+  install API, not a browser popup.)
+- Tests 36/36 (new `test/pdf-newlist.test.js`: PDF header/totals/balances/
+  pagination/empty, icon/colour/friends create flow). Live dummy verify:
+  create list with 🏔️/#2563eb + friend → friend sees list with icon/colour,
+  ₹900 Hotel → summary/payments reconcile, PDF from live detail extracts
+  "You are owed Rs. 450". Chess/dehaze modified times unchanged.
+  New dummy data to wipe: dummy-pdf-a/b users + "TEST v1.8 PDF Trip (wipe)".
+
+## Update 2026-12-24 (v1.8.1 + v1.8.2 LOCAL ONLY — NOT deployed)
+- Live remains `tk-v1.8.0`. Two local changes pending deploy together when
+  the user says so; no Cloudflare/D1 changes made for either.
+- v1.8.1: PDF report opens directly in a new tab/viewer (blank tab opened
+  synchronously on tap to beat popup blockers, then navigated to the blob
+  URL); share sheet (`navigator.share`) removed entirely.
+- v1.8.2: Delete list with TWO warnings. Owner-only red "Delete list" at
+  the bottom of the list ⋯ menu; warning 1 shows list name, entry count,
+  member count, still-unsettled amount and consequences (Cancel/Continue);
+  warning 2 requires typing the exact list name to enable "Delete
+  forever" (server `DELETE /api/lists/:id` also requires `confirm_name`,
+  owner-only 403, rate-limited, explicit cascade of splits/settlements/
+  history/entries/members/list in one batch; friendships and other lists
+  untouched). Non-owner members instead see "Leave list"
+  (`POST /api/lists/:id/leave`, one confirm): creator cannot leave, and a
+  member can leave only with settled balance and no pending confirmation
+  (409 otherwise) so remaining balances never break.
+- Tests 39/39 (new `test/delete-list.test.js`). Version bumped to
+  `tk-v1.8.2` in app/sw/worker/index for next deploy cache.
+- Deploy later (user approval first): redeploy only the `travel-khata`
+  Worker via `scripts/deploy-api.py`, verify `/api/config` = tk-v1.8.2,
+  PDF direct-open + delete-list two warnings on phone. No DB migration.
+
+## Update 2026-12-24 (P0 batch 1: v1.8.2 → v1.8.3)
+- v1.8.2 deployed live (PDF direct-open + delete/leave list 2-warning).
+- Dummy data WIPED after full backup: 16 dummy users
+  (@travelkhata-test.example.com) + 7 TEST lists deleted; real users/lists
+  preserved (verified counts). Pre-wipe backup in `backups/` (private,
+  contains password hashes — never share).
+- Privacy/Terms finalised (no Draft); contact email placeholder
+  `[OWNER: add support email here before public launch]` — owner must supply.
+- Security headers: Worker adds headers to all responses (run_worker_first=true; CSP allowing Tesseract jsDelivr CDN +
+  wasm, frame-ancestors none, nosniff, referrer, permissions) + API headers
+  in worker json(). Note: CSP allows 'unsafe-inline' script/style because the
+  app uses inline onclick handlers/styles; refactor to drop it later.
+- Zoom lock (user-ordered): viewport maximum-scale=1/user-scalable=no,
+  touch-action manipulation, iOS gesture guard. Accessibility tradeoff noted.
+
+## Backup & restore
+- Manual: `python3 scripts/backup-d1.py` → `backups/travel-khata-d1-<UTC>.json`
+  (all tables, mode 600, keeps newest 7). Uses Muse Cloudflare connector.
+- Scheduled: Muse daily cron `travel-khata-d1-backup` runs the same script.
+- Restore (manual, careful): stop writes, then re-insert rows table-by-table
+  in FK order (users → lists → list_members → entries → entry_splits →
+  settlements → history → friendships → sessions/rate_limits optional) via
+  D1 query API with parameterised INSERT OR REPLACE generated from the JSON.
+  Test restore on a fresh D1 first; never restore over live without a
+  fresh pre-restore backup.
+
+## Update 2026-12-24 (v1.8.6 scan voting + camera choice)
+- Scan tap opens in-app choice: Take photo (`capture="environment"`) or
+  Choose from gallery (no capture) — Android Chrome/TWA previously showed
+  gallery only. Same sheet from list scan button and entry camera button.
+- OCR multi-variant voting (PSM 6): gray near-original width first, then
+  flat-field shadow removal, then threshold bottom crop; early stop on a
+  reconciled named parse. `combineReceiptParses` scores reconciled
+  subtotal+tax (100) above labelled (82) above item-sum-only (55), with
+  consensus across variants. Candidate totals shown as one-tap chips
+  ("Other totals? ₹662.60?") under the detected line.
+- Gibberish merchant guard: digit-led/fragmented/vowel-poor OCR names are
+  rejected (description falls back to "Bill expense", user edits).
+- VM tesseract.js on the Mannat Haveli bill: gray variant reconciles
+  662.60 + 16.57 + 16.57 = ₹696; combined vote ₹696 with ₹662.60 chip.
+  Tests 50/50.
+
+## Update 2026-12-24 (v1.9 offline entries + auto-sync)
+- Offline create expense/income/transfer in already-loaded lists: entry
+  saves instantly on phone (IndexedDB queue `tk-offline`, localStorage
+  fallback), shows "⏳ Waiting to sync", balances include it locally.
+- Auto-sync on online event, app open, visibility return, manual Sync now.
+  Server migration `0005_offline_client_uuid.sql`: entries.client_uuid +
+  unique partial index; resubmitting same UUID returns existing entry
+  (deduped), never duplicates. Order preserved; network/auth failure keeps
+  queue; list-deleted/member-removed keeps entry with visible error +
+  Discard/Copy details. No silent loss.
+- Scope honesty: new list/friend/settle/UPI-confirm and edit/delete of
+  already-synced entries need internet (clear message). Editing/deleting a
+  pending unsynced entry edits/removes the queue item. Scan OCR offline
+  only if scanner already cached.
+- Snapshot now caches loaded list details, so lists/entry sheet open
+  offline; boot offline keeps snapshot instead of forcing login.
+- Tests 53/53 (new test/offline.test.js: idempotent resubmit,
+  member-removed/list-gone errors, queue/UI markers).
+
+## Update 2026-12-24 (v1.9.1 calculator — LOCAL ONLY, not deployed)
+- Entry amount field (and member ₹ exact fields) accept a calculation:
+  `150+155+160` → 465.00. Splitser-style operator toolbar (+ − × ÷ =,
+  Done top-right) fixed above the keyboard via visualViewport; live
+  "= ₹465" preview hint. Safe recursive-descent parser in
+  `public/calc.js` (window.TKCalc, ×/÷ precedence, decimals, paise
+  rounding, ₹10 crore cap; divide-by-zero / negative / trailing
+  operator / invalid chars give a clear toast and leave the field
+  unchanged). `=` / Done / blur / ✓ save all evaluate first — an
+  expression is never saved; the offline queue stores only the final
+  evaluated amount.
+- Tests 59/59 (new test/calc.test.js).
+- **Pending deploy bundle (user said no deploy):** v1.9.0 offline
+  entry+sync + D1 migration `0005_offline_client_uuid.sql` + v1.9.1
+  calculator. When user approves: apply migration 0005 to live D1,
+  then `scripts/deploy-api.py` (travel-khata Worker only), verify
+  `/api/config` = tk-v1.9.1. Live remains tk-v1.8.6 until then.
+
+## Update 2026-12-24 (v1.10 itemised receipt scan — LOCAL ONLY, not deployed)
+- Scan flow now: choose camera/gallery → crop receipt (drag 4 corners,
+  Auto inset / Full photo toggle, perspective warp on canvas, no libs) →
+  on-device OCR voting → **Split receipt** screen when >=2 items parse;
+  otherwise the previous total-only scan flow is the fallback.
+- Item parser (`public/receipt.js`): qty/name/rate/amount per item
+  (joined qty `1160.00` -> qty 1 rate 160), subtotal, SGST/CGST/IGST/VAT/
+  service/tip/discount/round-off charges (SGST/CGST equal-half correction),
+  gross/grand total, merchant, date. Voting keeps the item parse with the
+  best item-sum/subtotal reconciliation. Mannat Haveli bill: 5 items
+  150/155/160/150/47.60, subtotal 662.60, SGST+CGST 16.57+16.57,
+  computed 695.74 vs receipt total 696 (26 paise rounding mismatch shown).
+- Split receipt screen (teal identity, dark/light): merchant + total,
+  paid-by/date, mismatch warning with difference, Select all (n/total),
+  item checkboxes, tap item to assign sharing members (default everyone),
+  edit mode (name/qty/amount, delete/add item), editable charge rows
+  "Split by items" (proportional to selected item subtotals), + Tip/VAT,
+  per-member preview, editable total, Continue. Unselected items are
+  borne by the payer so the entry still equals the receipt total.
+  Continue prefills the normal entry sheet with exact splits (one final
+  largest-remainder allocation, sum exact; equal sharing of 696 by 3 =
+  232 each) for final ✓ — offline queue stores only final amount/splits.
+- Tests 69/69 (new `test/itemised-receipt.test.js`).
+- **Pending deploy bundle (user said no deploy):** v1.9.0 offline
+  entry+sync + D1 migration `0005_offline_client_uuid.sql` + v1.9.1
+  calculator + v1.10.0 itemised receipt scan. When user approves: apply
+  migration 0005 to live D1, then `scripts/deploy-api.py`
+  (travel-khata Worker only), verify `/api/config` = tk-v1.10.0.
+  Live remains tk-v1.8.6 until then.
+
+## Update 2026-12-24 (v1.10.1 auto-crop edge detection — LOCAL ONLY, not deployed)
+- Receipt crop Auto is now real detection (`public/autocrop.js`, lazy-loaded,
+  no OpenCV): photo downscaled to ~400px, paper-score (brightness minus
+  saturation penalty — shadowed paper still beats a wooden table) Otsu mask
+  at 3 thresholds + Sobel edge hull; convex hull -> RDP -> best 4-corner
+  approx (area/angle/rectangularity/opposite-side ratio); candidates scored
+  by edge support, inside/outside brightness contrast, and an
+  outside-is-still-paper penalty so a shadow line is not mistaken for the
+  receipt edge. Confident quad (area 25-98% of frame, convex, angles
+  50-130) snaps corners to the receipt; otherwise the previous fixed inset
+  stays — never worse. Auto tap re-runs detection (cached result reused),
+  Full photo resets to frame corners, manual drag is never overridden by a
+  late detection result. OCR flow after crop unchanged.
+- VM test on the real Mannat Haveli bill photo (360x480): corners
+  TL(0.21,0) TR(0.90,0) BR(0.82,1) BL(0.09,1), confidence 0.71, ~0.2s;
+  table-photo simulation from the competitor screenshot crop:
+  TL(0.16,0) TR(0.81,0) BR(0.85,1) BL(0.06,1), confidence 0.73.
+  Receipt top/bottom run out of frame in both, so y=0/1 is correct; right
+  edge sits slightly inside the true edge (shadow/inlay) — user can drag.
+- Tests 76/76 (new `test/autocrop.test.js`: hull/order/validate/approx
+  units, synthetic rotated + shadowed receipt detection, white/dark
+  fallback to null, UI wiring markers).
+- **Pending deploy bundle (user said no deploy):** v1.9.0 offline
+  entry+sync + D1 migration `0005_offline_client_uuid.sql` + v1.9.1
+  calculator + v1.10.0 itemised receipt scan + v1.10.1 auto-crop. When
+  user approves: apply migration 0005 to live D1, then
+  `scripts/deploy-api.py` (travel-khata Worker only), verify
+  `/api/config` = tk-v1.10.1. Live remains tk-v1.8.6 until then.
+
+## Update 2026-12-24 (v1.10.2 Activity timeline + Profile Edit — LOCAL ONLY, not deployed)
+- Activity (global tab + per-list History, shared component) redesigned as a
+  day-grouped timeline: sticky Today / Yesterday / 24 Dec 2026 headings,
+  coloured action icon circle (➕ added teal, ✏️ changed amber, 🗑️ deleted
+  red, 💸 settlement green, 👥 member blue, 📋 list purple) with actor
+  avatar-initials badge, short title ("Rajat added Cigarettes",
+  "You added Paratha @Mannat" — viewer is always "You", display names
+  never usernames; username-like names are prettified, e.g.
+  ashish_kumar1 -> Ashish Kumar), list + category chips, paid-by only when
+  different from actor, compact change diff ("Dzl ₹500 → ₹550", or
+  "edited details" when nothing material changed), deleted amount
+  strikethrough, settlement status pill (pending/confirmed/not received),
+  amount bold nowrap tabular + relative time ("2h ago") on the right —
+  date/amount can never wrap mid-word. Tap a row opens the list and the
+  entry sheet when the entry still exists. Nice empty state.
+- Parsing lives in `public/activity.js` (shell-loaded, ~11KB): new English
+  and old Hinglish summary formats both parse, so old rows render nicely;
+  username->member-name mapping from list members. Server history payload
+  now joins `actor_name`/`actor_username` (list detail + export).
+- Account Profile: view mode by default (clean read-only fields) with a
+  prominent **✎ Edit** button top-right of the Profile heading. Edit makes
+  Name / Username / UPI ID editable with Save profile + Cancel (Cancel
+  restores original values); client + server validation (name non-empty,
+  username format + uniqueness 409, UPI format); save returns to view mode
+  with "Profile saved ✓" toast. Email stays locked with a clear note
+  ("Email is your login ID, so it stays locked here") — auth not weakened.
+- Tests 83/83 (7 new in `test/activity.test.js`: screenshot-row parsing,
+  You/name, diff, settlement/Hinglish, relative time + day grouping, UI
+  markers/nowrap, profile edit markers, profile save + validation against
+  the real Worker, history actor_name). Local smoke: `/api/config` =
+  tk-v1.10.2, `/activity.js` 200.
+- **Pending deploy bundle (user said no deploy):** v1.9.0 offline
+  entry+sync + D1 migration `0005_offline_client_uuid.sql` + v1.9.1
+  calculator + v1.10.0 itemised receipt scan + v1.10.1 auto-crop +
+  v1.10.2 Activity timeline + Profile Edit. When user approves: apply
+  migration 0005 to live D1, then `scripts/deploy-api.py`
+  (travel-khata Worker only), verify `/api/config` = tk-v1.10.2.
+  Live remains tk-v1.8.6 until then.
+
+## Update 2026-12-24 (v1.10.3 Balances redesign + summary shift — LOCAL ONLY, not deployed)
+- Balances/Settle screen redesigned: hero card with the viewer's position
+  big ("You owe ₹3,990.66" red / "You are owed ₹X" green / "All settled ✓"
+  grey), then pending-confirmation cards, "Who pays whom" settlement cards
+  (payer avatar → arrow → receiver avatar, viewer is "You", amount bold
+  nowrap tabular right with you-pay/you-receive word, pending pill), and
+  Member balances with avatar, gets/owes amount and a centre-zero
+  proportional red/green bar (gets first, then owes, settled last).
+- Amounts never wrap mid-number (the ₹3,990 / .66 screenshot bug): nowrap +
+  flex-none + tabular numbers everywhere, font tier shrinks at
+  ₹1 lakh / ₹10 lakh / ₹1 crore (`public/balances.js` helpers, shell-loaded,
+  Node-tested). Names truncate instead.
+- Correct UPI button context: viewer pays + receiver UPI valid -> Pay by
+  UPI (existing QR/deep-link/part-payment sheet); receiver UPI missing ->
+  NO Pay by UPI button, instead "Rajat hasn't added a UPI ID yet" +
+  Remind / Ask UPI (copies a reminder message) + Copy amount + Mark paid
+  another way (existing sheet); viewer receives -> Show QR (own exact-amount
+  QR sheet) or Add your UPI ID (jumps to Account profile edit); third-party
+  rows muted with no button; pending confirmation disables re-pay.
+  Settle/confirm/reject logic untouched.
+- Summary card moved: the list page no longer shows the card between
+  Settle up/Balances and the entries (list page = You-owe line + buttons +
+  entries directly). Its info lives once on Balances: hero stats grid
+  (Total spent / Spent by you / Entries / People), Your balance is the hero
+  amount itself, member chips merged into Member balances — no duplication,
+  nothing lost.
+- All-settled state is a clean 🎉 card. Dark/light via existing variables.
+- Tests 90/90 (7 new in `test/balances.test.js`: hero states, amount tiers,
+  UPI-missing button logic incl. the screenshot case, receiver/third-party/
+  pending actions, payment + member sorting, bar percent, UI markers +
+  summary-shift no-duplicate checks). Local smoke: `/api/config` =
+  tk-v1.10.3, `/balances.js` 200.
+- **Pending deploy bundle (user said no deploy):** v1.9.0 offline
+  entry+sync + D1 migration `0005_offline_client_uuid.sql` + v1.9.1
+  calculator + v1.10.0 itemised receipt scan + v1.10.1 auto-crop +
+  v1.10.2 Activity timeline + Profile Edit + v1.10.3 Balances redesign +
+  summary shift. When user approves: apply migration 0005 to live D1, then
+  `scripts/deploy-api.py` (travel-khata Worker only), verify
+  `/api/config` = tk-v1.10.3. Live remains tk-v1.8.6 until then.
+
+## Update 2026-12-24 (v1.10.4 home greeting name — LOCAL ONLY, not deployed)
+- Home greeting now shows the full display name ("Hello, Dr Ashish"), never
+  the first word alone ("Hello, Dr" screenshot bug). New shell helper
+  `public/names.js` (`window.TKNames`, Node-tested): `greetingName` keeps the
+  full name incl. title, `displayFirstName` skips titles
+  (Dr/Mr/Mrs/Ms/Shri/Smt/Prof/etc. — "Mr Rajat Chaudhary" -> "Rajat"), and
+  avatar `initials` skip titles too ("Dr Ashish Chaudhary" -> "AC").
+- Applied everywhere a short name/initials are shown: home greeting,
+  Activity titles/avatars (viewer stays "You"), Balances waiting/ask-UPI
+  text, UPI reminder message/toast, member/payer/receipt avatars. Member
+  chips already showed full names and still do.
+- Greeting layout: name is flexible and wraps up to 2 lines (long names get
+  a smaller font tier), balance amount stays nowrap on the right; on very
+  narrow screens the amount wraps under the greeting instead of squeezing
+  the name.
+- Tests 96/96 (6 new in `test/names.test.js`: Dr Ashish, Mr Rajat
+  Chaudhary, single name, long-name class, Activity title/avatar, UI/CSS/
+  shell markers).
+- **Pending deploy bundle (user said no deploy):** v1.9.0 offline
+  entry+sync + D1 migration `0005_offline_client_uuid.sql` + v1.9.1
+  calculator + v1.10.0 itemised receipt scan + v1.10.1 auto-crop +
+  v1.10.2 Activity timeline + Profile Edit + v1.10.3 Balances redesign +
+  summary shift + v1.10.4 home greeting name. When user approves: apply
+  migration 0005 to live D1, then `scripts/deploy-api.py`
+  (travel-khata Worker only), verify `/api/config` = tk-v1.10.4.
+  Live remains tk-v1.8.6 until then.
+
+## Update 2026-12-24 (v1.10.5 floating footer — LOCAL ONLY, not deployed)
+- Bottom nav redesigned as a floating pill/glass bar: inset from screen
+  edges, rounded 26px, soft shadow, backdrop blur, safe-area-aware bottom
+  offset, dark/light via existing theme variables.
+- Clean line SVG icons (list / people / clock / user, `currentColor`),
+  active tab gets a teal-soft pill background + teal-dark label and
+  `aria-current="page"`, inactive tabs muted, friend-request count is a
+  small red badge on the Friends icon. Tap targets >=52px, subtle press
+  scale, focus-visible ring, reduced-motion respected.
+- Centre + is a raised gradient teal circle with a white plus SVG and the
+  context label (List / Expense / Friend) under it, never clipped
+  (footer overflow visible). Context-aware behaviour unchanged: list tab =
+  add expense, Friends = add friend, elsewhere = new list.
+- Scan camera button is now a 52px glass circle with a line camera icon,
+  floating above the footer; body bottom padding and toast offset raised
+  so content never hides behind the footer. No horizontal scroll.
+- Tests 99/99 (3 new in `test/footer.test.js`: floating nav/SVG/active/
+  badge markers, centre + context + unclipped label, content/scan/toast
+  clearance + version markers).
+- **Pending deploy bundle (user said no deploy):** v1.9.0 offline
+  entry+sync + D1 migration `0005_offline_client_uuid.sql` + v1.9.1
+  calculator + v1.10.0 itemised receipt scan + v1.10.1 auto-crop +
+  v1.10.2 Activity timeline + Profile Edit + v1.10.3 Balances redesign +
+  summary shift + v1.10.4 home greeting name + v1.10.5 floating footer.
+  When user approves: apply migration 0005 to live D1, then
+  `scripts/deploy-api.py` (travel-khata Worker only), verify
+  `/api/config` = tk-v1.10.5. Live remains tk-v1.8.6 until then.
+
+## Update 2026-12-24 (v1.10.5 DEPLOYED LIVE)
+- Full pending bundle deployed 2026-12-24 night on user approval
+  ("Ab sab deploy karo"): offline entry+sync, calculator, itemised
+  receipt scan, auto-crop, Activity timeline, Profile Edit, Balances
+  redesign + summary shift, greeting name fix, floating footer.
+- Migration `0005_offline_client_uuid.sql` applied live first
+  (entries.client_uuid + unique partial index; was not already applied;
+  9 entries present, untouched). Pre-migration fresh backup attempt timed
+  out in the connector (approval wait); earlier same-day backups exist in
+  `backups/`. Migration is additive only.
+- Deploy script now uploads changed assets in <=60KB chunks (connector
+  argv limit hit with 10 changed files: "Argument list too long").
+- Live verified: `/api/config` = tk-v1.10.5, calc/autocrop/balances/
+  names/activity.js 200, assetlinks + manifest 200, security headers
+  present, chess/dehaze 200 untouched. No dummy data created.
+- Pending: user phone test (greeting, footer, Balances, Activity,
+  Account Edit, calculator, bill scan crop->items, airplane offline->sync).
+
+## Update 2026-12-24 (v1.10.6 Balances layout — LOCAL, deploy approval timed out)
+- Settlement rows: payer -> receiver names on their own line (full names wrap,
+  never Rajat.../Ashi... ellipsis), amount big on line 2 with you-pay/receive.
+- Hero compact; stats (Total spent / Spent by you / Entries / People) are
+  neutral teal-dark in a 4-in-row grid — only the You-owe amount is red/green.
+  Root cause of all-red stats: `.bal-hero.neg` inherited `.neg` red.
+- Camera scan FAB hidden except on the entries tab (no overlap on Balances);
+  action buttons are a compact 2-column grid.
+- Tests 99/99. Deploy attempted 2026-12-24 23:31 IST but the Cloudflare
+  approval timed out in phase 1 — nothing deployed, live remains tk-v1.10.5.
+  On user approval: `scripts/deploy-api.py` (travel-khata only), verify
+  `/api/config` = tk-v1.10.6.
+
+## Update 2026-12-25 (v1.10.7 Refresh button + auto-update)
+- Home header: amount ke neeche labelled **⟳ Refresh** pill button; Account
+  version row par bhi wahi button. Tap = SW registration.update() +
+  SKIP_WAITING + sirf `tk-` app-shell caches clear + reload. IndexedDB
+  offline queue, login cookie aur snapshot kabhi clear nahi hote. Offline
+  par saaf toast "No internet — refresh needs connection" aur cache nahi
+  tutta (offline shell safe). Refreshing state + double-tap guard.
+- Auto-update root fix: SW HTML/navigation network-first (cached shell
+  sirf offline), versioned assets stale-while-revalidate, skipWaiting +
+  clients.claim, activate par purane caches delete. Worker headers:
+  `/sw.js` no-store + Service-Worker-Allowed, HTML/manifest no-cache,
+  `?v=` assets immutable. App load/online/visibility par `/api/config`
+  version check (60s throttle); naya version safe moment par (offline
+  queue khali, koi sheet khuli nahi) khud refresh, warna
+  "New version available — Refresh" banner. Ek version par 2 minute me
+  dobara auto-refresh nahi (reload loop guard).
+- Note: v1.10.7 deploy khud purane SW wale phone par ek manual
+  close/open ya browser refresh maang sakta hai; uske baad auto-update.
+- Tests 106/106 (7 new in `test/update.test.js`).
+
+## Update 2026-12-25 (v1.10.8 scan accuracy + inline editing)
+- Auto-crop tightened: saturation penalty 95->150, paper thresholds up to
+  Otsu+50, morph closing radius 3->2 (white table inlay no longer bridges
+  into the receipt), inside-paper fraction in quad scoring, corner push
+  2.2%->0.8%. Mannat bill photo: TR corner 0.90 -> 0.77 (receipt edge
+  ~0.77), BR 0.81, TL 0.21, BL 0.11.
+- Itemised arithmetic correction: joined-qty item amount as the only row
+  figure (Paneer 1160) corrected by strip-leading-digit search against
+  subtotal; SGST/CGST snapped to standard GST slab half (15.57 -> 16.57,
+  label 2.5%); misread gross (694) overridden by rounded computed total
+  (695.74 -> 696) only when items match printed subtotal and labelled
+  total cannot be a rounding of computed. Merchant selection skips
+  Bill/Time/Date/Table/UID lines ("Bll Rbolol 8 Time 17-54" gibberish).
+- Split receipt: item name/qty/amount always inline-editable (calculator
+  toolbar on amounts/charges/total), labelled ✎ Edit items button for
+  delete/merchant/charge-label editing, + Add item always visible,
+  mismatch warning at top AND above bottom total with rounding wording,
+  header/bottom/member-preview totals sync from one total_paise.
+- Tests 108/108.
+
+## Update 2026-12-25 (v1.10.9 scan tax/total referee)
+- User retest: items/subtotal correct but SGST/CGST read 6.00 each (true
+  2.5% 16.57) and total fell back to subtotal 662.60 (true gross 696),
+  mismatch -12. Root: truncated tax in both halves + labelled 662.60
+  within tolerance of subtotal+raw-tax, so it won as "total".
+- GST slab referee (`refereeTaxHalf`): snap SGST/CGST half to a standard
+  slab (2.5/6/9/14) only with evidence — implied rate near slab, printed
+  label rate, gross-implied tax, digit-suffix truncation (6.57->16.57),
+  or impossible bill (tax > 0, total == subtotal, OCR half far below
+  smallest slab, round-rupee shape: 6.00 on 662.60 -> 16.57, label 2.5%).
+  Genuine partial-tax bill whose gross reconciles (674.60) never snaps;
+  genuine small tax (6.00 on 240 = 2.5%) and no-tax total=subtotal stay.
+- Total rule everywhere (findAmount matching, candidate scores, voting
+  penalty -60, itemParseScore -80, reconcileFinalAmount): with charges
+  > 0 total never sits at/below subtotal/item sum; missing/misread gross
+  -> rounded computed total (695.74 -> 696, mismatch 26p rounding only).
+  Voting also votes the exact labelled total (674.60) over the rounded
+  reconciled candidate (675).
+- Tests 111/111 (3 new: screenshot fixture + no-gross/suffix/label-rate
+  variants, genuine guards, voting penalty).
+
+## Update 2026-12-25 (v1.10.9 DEPLOYED LIVE + v1.10.10 entry detail LOCAL ONLY)
+- v1.10.9 scan tax/total referee deployed and live-verified
+  (`/api/config` = tk-v1.10.9, receipt.js referee code live,
+  assetlinks/manifest/chess/dehaze 200). User retest pending: Mannat
+  bill scan -> SGST/CGST 2.5% 16.57, total 696, 26p rounding only.
+- v1.10.10 LOCAL ONLY — user said "No deploy" for this feature; live
+  remains tk-v1.10.9. Entry detail view: tapping an old entry (list or
+  Activity) opens a read-only detail sheet instead of the edit form —
+  X close, ⋯ menu (Edit / Duplicate / Delete red), category icon+name,
+  type + list name, description, big exact amount, Paid/Received by +
+  date, viewer lent/borrowed (income: owed/owe) pill, split type,
+  participants (payer first, avatar + name + YOU badge + PAID/RECEIVED
+  badge + share label 1x/%/Exact/Equal + exact ₹), created/edited audit
+  lines when data exists, offline pending badge + note. Edit opens the
+  existing entry sheet; Duplicate opens a new unsaved entry prefilled
+  with same description/amount/category/payer/split and today's date
+  (save creates a new record, pending entries duplicate safely too);
+  Delete uses the existing confirm + API/queue path. Helpers in
+  `public/entry-detail.js` (shell-loaded), light/dark via theme vars.
+- Tests 116/116 (5 new in `test/entry-detail.test.js`). Local smoke:
+  `/api/config` = tk-v1.10.10, entry-detail.js 200.
+- Deploy later on user approval: `scripts/deploy-api.py` (travel-khata
+  only), verify `/api/config` = tk-v1.10.10. No DB migration.
+
+
+## Rename 2026-12-25 (tk-v1.11.1): Travel Khata -> SabkaSplit
+- User-visible name everywhere: SabkaSplit, tagline "Split bills, not friendships."
+  Play/SEO title: "SabkaSplit: Split Bills UPI". PDF filename SabkaSplit-<List>-<date>.pdf.
+- UNCHANGED on purpose (data/login safety): Worker name `travel-khata`, domain
+  travel-khata.wingames.workers.dev, D1 `travel-khata-db`, Android package
+  `com.travelkhata.app`, signing keystore, localStorage keys (tk-*), recovery codes.
+- Logo receipt/₹ mark unchanged (no text in icon).
+- Own domain (sabkasplit.in/.com) not bought yet; when bought, attach to same
+  Worker and update Google OAuth redirect + assetlinks host.
+
+## Update 2026-12-25 (tk-v1.11.2 SabkaSplit icon + zoom-open)
+- User-supplied icon (orange gradient, white split receipt ₹+lines; source
+  `assets/sabkasplit-icon-source.jpg`, generator `scripts/make-icons.py`):
+  PWA 192/512/maskable-512 (safe-zone padding on matching gradient),
+  apple-touch 180, favicon 32, icon.svg redrawn to match, in-app logo uses
+  icon-192. Manifest theme/background + meta theme-color orange `#fd7a2e`
+  (sampled from artwork) so PWA splash matches.
+- Zoom-open splash: cold-open overlay, icon scales 0.55 -> 1 -> 1.45 with
+  fade (~750ms, name + "Split bills, not friendships."), pointer-events
+  none (never blocks data/offline), sessionStorage cold-only,
+  prefers-reduced-motion removes it instantly.
+- Android rebuilt: adaptive icon mipmaps + splash drawables from same art,
+  label SabkaSplit, orange theme/splash, versionCode 2 / 1.1.0, SAME
+  package `com.travelkhata.app` + same signing key (assetlinks unchanged).
+  Files: `~/workspace/your_files/sabkasplit-android/SabkaSplit.apk/.aab`.
+- iPhone: already-installed home-screen icon may need remove + re-add to
+  pick up the new icon (iOS caches it).
+
+## Update 2026-12-25 (tk-v1.11.3 bootstrap SQL aggregates — SAFE)
+- Home/bootstrap balances now computed by SQL aggregates inside D1
+  (`listsWithBalances`: entry/split/settlement CTEs) instead of shipping
+  every entry+split+settlement row of every list to the Worker to group
+  in JS. Response shape identical (same fields/paise); bootstrap only
+  gained additive `overall_net_paise`. Entries still load lazily via
+  GET /api/lists/:id; offline snapshot + pending merge untouched.
+- Safety proof `test/bootstrap-aggregate.test.js`: SQL == old
+  computeBalances path on MA fixture (Ashish exactly -₹77,880),
+  expense/income/transfer, confirmed vs pending/rejected settlements,
+  soft-deleted entry, Deleted-user member, empty list, non-member list
+  excluded, /api/lists == bootstrap, list-detail summary == aggregate,
+  offline pending effect reconciles. Fixture 5 lists x 20 entries:
+  rows returned to Worker 316 -> 16, bootstrap payload ~1.6KB.
+- Honest limit: D1 still scans the aggregate rows internally, so the
+  gain is Worker CPU/memory + D1->Worker transfer, not a magic halving
+  of D1 rows-read billing. No DB migration, no data change.
+- Tests 121/121.
+
+## Update 2026-12-25 (tk-v1.11.4 refresh stays on same screen)
+- Bug: ⟳ Refresh/reload opened whichever list was in the local snapshot,
+  even if the user was on Home/Friends/Activity/Account.
+- Fix: current route (tab, list id, list subview, scroll) saved to
+  localStorage `tk-route` on every navigation/render, scroll (debounced),
+  pagehide/visibility-hidden, and before fullAppRefresh reload. Boot
+  restores exactly that screen; snapshot list is cache only and never
+  chooses the screen. No saved route = Home. Deleted/no-access list =
+  Home + toast. Entry sheet is not restored; offline queue untouched;
+  logout clears route. Pure helpers in `public/route.js`,
+  tests `test/route.test.js`. No DB migration, no data change.
+
+## Update 2026-12-25 (tk-v1.11.5 refresh button inside list + Activity — LOCAL ONLY)
+- User: "List ke andar aur activity page par bhi refresh ka option do /
+  No deploy". ⟳ Refresh pill now also on the list screen (balance line
+  right on entries view; subhead right on Balances/Insights/History/
+  Search) and Activity header right, via shared `refreshButtonHtml()`
+  helper (home + Account version row use it too). Same fullAppRefresh:
+  SW update + shell-cache clear + reload preserving `tk-route`,
+  offline toast guard, Refreshing state. No DB/data change.
+- NOT deployed: live stays tk-v1.11.4 until user says deploy.
+
+## Update 2026-12-25 (tk-v1.11.7 icon-orange theme — LOCAL ONLY)
+- User: "Is app ka colour theme app icon ke jaise banao". Teal primary
+  replaced everywhere by icon palette: orange gradient buttons/hero/+/
+  active footer/selected chips (`--brand:#c2410c`, `--brand-dark:#9a3412`,
+  `--brand-soft:#ffedd5`, bright `#fd7a2e` accents), navy ink/headings
+  (`--navy:#17365d`), warm cream bg `#fff8f1`; dark mode warm-brown bg
+  with `#fb923c/#fdba74` orange accents. White text on both gradient
+  stops >=4.5:1 (WCAG, tested in `test/theme.test.js`). Semantic
+  owe-red `#dc2626` / owed-green `#15803d` / settled-grey unchanged.
+  Default list colour orange `#ea580c` (old teal lists map to orange),
+  PDF header orange, privacy/terms warm. Logo/icon unchanged.
+- Queued with tk-v1.11.5 (Refresh inside list + Activity). NOT deployed:
+  live stays tk-v1.11.4 until user says deploy.
+
+## Deploy 2026-12-25 (tk-v1.11.7 live)
+- User said deploy; tk-v1.11.5 + tk-v1.11.7 deployed together, live verified
+  /api/config tk-v1.11.7, tests 133/133, chess/dehaze untouched.
+
+## Update 2026-12-25 (tk-v1.11.8 performance + tk-v1.11.9 dark palette)
+- Activity ek `/api/activity` endpoint se (auth + 3 parallel query; pehle har
+  list ka poora detail). List detail saari query parallel + entries/splits
+  ek JOIN. Migration `0007_perf_indexes.sql` live applied (list_members user,
+  splits member, entries payer, history created).
+- Client: 15s GET cache + in-flight dedupe (mutation par turant invalidate),
+  list cache se turant khulti hai, snapshot debounce, boot queue parallel,
+  duplicate config/render band, SW precache se heavy lazy libs
+  (receipt/autocrop/qrcode/pdf ~141KB) bahar — pehle use par cache.
+- Dark mode brown -> premium charcoal-navy (`#0f141c` bg, `#1a2230` card,
+  orange accents); light theme bilkul unchanged (user approved day colour).
+  Status bar theme-color dynamic: light `#fff8f1`, dark `#0f141c`;
+  manifest theme orange `#fd7a2e` hi hai.
+- Tests 145/145.
+
+## Update 2026-12-25 (tk-v1.11.10 login speed + professional auth)
+- User: email/password ke baad login button kaam nahi karta / slow lagta tha.
+  Root: tap par koi feedback nahi, double-tap par dusri request, login ke
+  baad alag /api/lists call, boot par bootstrap ke baad alag /api/config,
+  rate-limit ke 2 sequential D1 round-trip. PBKDF2 100k local ~25ms —
+  security kam nahi ki.
+- Fix: tap hote hi spinner + "Logging in…" + disabled (double-submit band),
+  galti compact visible error (typed email/name bachta hai), 20s network
+  timeout saaf message ke saath, rate-limit ek atomic upsert, user lookup
+  parallel, session+lists parallel aur lists login response me hi,
+  bootstrap 401 me config (alag call band), 429 par retry-after countdown.
+- Auth redesign: centered logo/name/tagline, clean card, autofill peela
+  override (light/dark), SVG eye, orange gradient submit, Google coming
+  soon subtle dashed outline, tidy two-row links, compact lock error.
+- Tests 148/148 (new test/login-performance.test.js).
+
+## Update 2026-12-25 (tk-v1.12.0 auth zero-scroll + faster login)
+- Auth screens (login/signup/forgot/recovery) 100dvh fixed, zero scroll
+  dono direction me; keyboard khule to visualViewport se hero sikudta hai,
+  form hamesha dikhta hai. Auth error page ko scroll nahi karta.
+- Login screen bootstrap ka wait nahi karti: turant paint, session check
+  peeche; typed email/password 401 par nahi udta.
+- listsWithBalances ab ek hi query (member names GROUP_CONCAT char(31)
+  separator se): login queries 5 -> 4, bootstrap rows fixture 16 -> 6.
+  SW API bypass pehle se tha; preconnect + splash 850ms -> 520ms.
+- Local login ~29ms (PBKDF2 100k security waisi hi). Live slow hissa
+  network/D1 round-trip hai, isliye ek round-trip kam + turant paint.
+
+## Update 2026-12-25 (tk-v1.12.0 logout->login stuck fix)
+- Bug: logout ke baad same user login kare to login ho jata tha par page
+  login hi rehta tha; app restart par home milta tha. Root: renderAuth DOM
+  badal deta tha par `lastRenderedHtml` purani Account screen ka rehta tha,
+  aur render() ka dedupe wahi HTML samajh kar DOM badalna skip kar deta tha.
+- Fix: renderAuth/renderRecovery render-cache saaf karte hain, dedupe auth
+  DOM dikhne par kabhi skip nahi karta, auth success seedha Lists home tab
+  par jata hai (join flow list kholta hai), logout/delete purana user
+  state (tab/listCache/friends/activity) saaf karta hai.
+- Tests 150/150 (logout->wrong->login->bootstrap same-session cycle).
+
+## Update 2026-12-25 (tk-v1.12.0 dark mode iOS Graphite)
+- User chose Option 1 from dark-mode research: pure black bg `#000000`,
+  graphite card/footer/sheets `#1C1C1E`, border `#38383A`, white text,
+  muted `#AEAEB2`, orange accent `#FF9230` (button/accent only), primary
+  button deep orange `#C2410C` + white text, owe `#FF6961`, owed `#30D158`.
+  Status bar black in dark. Light/day theme bilkul unchanged.
+
+## Update 2026-12-26 (tk-v1.12.1 photo format fix)
+- iPhone Safari can label JPEG/PNG canvas bytes as AVIF; client now verifies
+  magic bytes (AVIF only when truly AVIF, else WebP/JPEG correctly labelled,
+  still <=30720 bytes) and server detects/stores the real format, so
+  mislabelled photos self-heal instead of "does not match its format".
+  No AVIF WASM encoder added (heavy); honest fallback on iPhone.
+- KB size text removed from photo UI. Photo save gets 60s timeout + one
+  idempotent retry + Saving indicator. Tests 156/156.
+
+## Update 2026-12-26 (tk-v1.12.3 photo safe auto-crop)
+- Add/Change receipt photo now opens the scan crop screen first
+  (Auto/Full photo, draggable corners). Safe mode: detected corners get
+  an outward margin so bill edges are not cut; low-confidence detection
+  (<0.55) selects the full photo instead of forcing a crop; Cancel
+  leaves the existing photo/entry unchanged. Cropped canvas compresses
+  <=30720 bytes with magic-byte-correct AVIF/WebP/JPEG. Scan flow
+  unchanged (already cropped, no double crop).
+
+## Update 2026-12-26 (tk-v1.12.3 crop-only upload)
+Auto crop ke baad sirf perspective-warped crop quad hi preview/compress/upload
+hota hai; moderate-confidence detected quad bhi Auto me lagta hai, poori photo
+sirf user ke Full photo tap par jati hai, aur margin na ke barabar (0.5%) hai.
+
+## Update 2026-12-26 (tk-v1.12.5 one-page crop screen)
+Crop screen (scan + receipt photo dono) ab 100dvh ek hi page par rehta hai:
+compact Auto/Full header + hint, image flex area me contain hokar shrink
+hoti hai (tall screenshot bhi), corners image ke andar rehte hain, aur
+Crop receipt/Cancel bottom par safe-area ke saath hamesha visible hain.
+
+## Update 2026-12-26 (tk-v1.12.5 Scan Bill button)
+Entry sheet (new + edit) me description row se camera icon hat gaya,
+description full width hai. Neeche ek hi line me do button hain:
+Add receipt photo | Scan Bill. Scan Bill wahi purana scan flow
+(camera/gallery chooser) kholta hai.
+Lists home aur list ke andar pull-to-refresh bhi hai: scroll upar ho
+tab neeche kheenchne par indicator aata hai, threshold par chhodne se
+sirf data fresh hota hai (full reload nahi, wahi screen rehti hai),
+offline par toast aata hai.

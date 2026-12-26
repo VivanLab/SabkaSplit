@@ -1,0 +1,43 @@
+# Secrets and private data — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+credentials*
+*secret*
+android/signing/
+backups/
+*.sqlite
+*.sqlite3
+*.db
+
+# Dependencies and local tool state
+node_modules/
+.wrangler/
+android/node_modules/
+android/.gradle/
+android/local.properties
+__pycache__/
+*.pyc
+
+# Build outputs
+android/app/build/
+android/build/
+android/manual/work/
+android/manual/out/
+android/manual/deps/
+android/manual/bundletool.jar
+*.apk
+*.aab
+*.idsig
+*.zip
+
+# OS/editor noise
+.DS_Store
+*.log
+*.tmp

@@ -1,0 +1,24 @@
+# Travel Khata — Cloudflare Worker + D1 + Static Assets.
+# database_id deploy ke time bhara jayega (nayi D1 banne ke baad).
+# Chess/dehaze se iska koi lena-dena nahi — bilkul alag Worker, alag database.
+name = "travel-khata"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "travel-khata-db"
+database_id = "7d6d9012-ea38-4164-941f-32a628a9c86b"
+migrations_dir = "migrations"
+
+# Optional (deploy-time faisla): Turnstile bot-check for public signup.
+# Dashboard me Turnstile widget banakar secret set karo:
+#   wrangler secret put TURNSTILE_SECRET
+# Secret set hote hi signup par Turnstile token lazmi ho jayega
+# (frontend widget jodna baki rahega — README dekho).

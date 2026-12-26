@@ -1,0 +1,37 @@
+{
+ "name": "SabkaSplit",
+ "short_name": "SabkaSplit",
+ "description": "SabkaSplit: Split Bills UPI. Split bills, not friendships. Group expense, trip and flat hisaab \u2014 bill scan, offline entry, UPI settle. Free, no ads.",
+ "start_url": "/",
+ "scope": "/",
+ "display": "standalone",
+ "orientation": "portrait",
+ "theme_color": "#fd7a2e",
+ "background_color": "#fd7a2e",
+ "icons": [
+  {
+   "src": "/icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "/icon-maskable-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  },
+  {
+   "src": "/icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml",
+   "purpose": "any"
+  }
+ ]
+}

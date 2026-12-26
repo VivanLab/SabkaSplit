@@ -1,0 +1,42 @@
+{
+  "additionalTrustedOrigins": [],
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "appVersionCode": 2,
+  "appVersionName": "1.1.0",
+  "backgroundColor": "#FD7A2E",
+  "display": "standalone",
+  "enableNotifications": false,
+  "enableSiteSettingsShortcut": true,
+  "fallbackType": "customtabs",
+  "features": {},
+  "fingerprints": [],
+  "fullScopeUrl": "https://travel-khata.wingames.workers.dev/",
+  "generatorApp": "bubblewrap-cli",
+  "host": "travel-khata.wingames.workers.dev",
+  "iconUrl": "https://travel-khata.wingames.workers.dev/icon-512.png",
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "launcherName": "SabkaSplit",
+  "maskableIconUrl": "https://travel-khata.wingames.workers.dev/icon-maskable-512.png",
+  "minSdkVersion": 24,
+  "name": "SabkaSplit",
+  "navigationColor": "#FD7A2E",
+  "navigationColorDark": "#FD7A2E",
+  "navigationDividerColor": "#FD7A2E",
+  "navigationDividerColorDark": "#FD7A2E",
+  "orientation": "portrait",
+  "packageId": "com.travelkhata.app",
+  "retainedBundles": [],
+  "shortcuts": [],
+  "signingKey": {
+    "alias": "travelkhata",
+    "path": "./signing/travel-khata-release.keystore"
+  },
+  "splashScreenFadeOutDuration": 300,
+  "startUrl": "/",
+  "themeColor": "#FD7A2E",
+  "themeColorDark": "#FD7A2E",
+  "webManifestUrl": "https://travel-khata.wingames.workers.dev/manifest.webmanifest"
+}
