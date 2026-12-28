@@ -12,6 +12,6 @@ test('settle redesign: one-line header, gradient summary, compact cards/legend',
   const bal=app.slice(app.indexOf('function paymentUpiStatus(d, p)'),app.indexOf('function viewInsights(d)'));
   for(const x of ['Total spent','Spent by you','Entries','People','data-pay=','data-remind-upi=','data-copy-amount=','data-show-qr=','data-add-upi=','data-confirm=','data-reject=','Mark paid another way','Member balances','Category balance']) assert.ok(bal.includes(x),x);
   assert.ok(!bal.includes('bal-stats') && !bal.includes('bal-stat-label'));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.29'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.31'"));
   for(const x of ['.settle-summary{','.settle-summary-meta{','.bal-flow-compact{','.donut-legend-main{flex-direction:row','.donut-legend-amt{flex-direction:row']) assert.ok(css.includes(x),x);
 });

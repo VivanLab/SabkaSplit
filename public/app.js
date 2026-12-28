@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.29';
+const VERSION = 'ss-v1.12.31';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -2102,9 +2102,22 @@ function openListMembersSheet() {
   };
 }
 
+function otherSettlementInfoHtml(d, p, pendingPaise = 0, pendingOnly = false) {
+  const from = d.members.find((m) => m.id === p.from_id);
+  const to = d.members.find((m) => m.id === p.to_id);
+  const status = pendingOnly
+    ? 'Marked paid · waiting for confirmation'
+    : pendingPaise ? `${rs(pendingPaise)} marked paid · waiting for confirmation` : 'To settle';
+  return `<div class="other-settlement-row">
+    <span class="other-settlement-main"><b>${esc(from?.name || 'Member')}</b> → <b>${esc(to?.name || 'Member')}</b></span>
+    <strong>${rs(p.amount_paise)}</strong>
+    <span class="other-settlement-meta">${esc(d.list.name)} · ${esc(status)}</span>
+  </div>`;
+}
+
 function viewPayments() {
   const details = state.allDetails || [];
-  const confirmRows = [], toPayRows = [], toReceiveRows = [], pendingRows = [];
+  const confirmRows = [], toPayRows = [], toReceiveRows = [], pendingRows = [], otherRows = [];
   for (const d of details) {
     const pending = d.settlements.filter((x) => x.status === 'paid');
     const pendingFor = (p) => pending
@@ -2112,25 +2125,29 @@ function viewPayments() {
       .reduce((sum, x) => sum + x.amount_paise, 0);
     for (const s of pending) {
       if (s.to_id === state.me.id) confirmRows.push({ d, s });
-      else if (s.from_id !== state.me.id
-        || !d.payments.some((p) => p.from_id === s.from_id && p.to_id === s.to_id)) {
-        pendingRows.push({ d, s });
+      else if (s.from_id === state.me.id) {
+        if (!d.payments.some((p) => p.from_id === s.from_id && p.to_id === s.to_id)) {
+          pendingRows.push({ d, s });
+        }
+      } else if (!d.payments.some((p) => p.from_id === s.from_id && p.to_id === s.to_id)) {
+        otherRows.push({ d, p: s, pendingOnly: true });
       }
     }
     for (const p of d.payments) {
       const row = { d, p, pendingPaise: pendingFor(p) };
       if (p.from_id === state.me.id) toPayRows.push(row);
       else if (p.to_id === state.me.id) toReceiveRows.push(row);
+      else otherRows.push(row);
     }
   }
   const byAmount = (a, b) => (b.p?.amount_paise || b.s?.amount_paise || 0)
     - (a.p?.amount_paise || a.s?.amount_paise || 0);
   confirmRows.sort(byAmount); toPayRows.sort(byAmount);
-  toReceiveRows.sort(byAmount); pendingRows.sort(byAmount);
+  toReceiveRows.sort(byAmount); pendingRows.sort(byAmount); otherRows.sort(byAmount);
   const totalToPay = toPayRows.reduce((sum, r) => sum + r.p.amount_paise, 0);
   const totalToReceive = toReceiveRows.reduce((sum, r) => sum + r.p.amount_paise, 0);
   const nothing = !confirmRows.length && !toPayRows.length
-    && !toReceiveRows.length && !pendingRows.length;
+    && !toReceiveRows.length && !pendingRows.length && !otherRows.length;
   return `
     <div class="stickyhead payments-sticky"><div class="topline payments-topline">
       <span class="hello grow">Payments</span>
@@ -2150,6 +2167,11 @@ function viewPayments() {
       ${toReceiveRows.map((r) => settlementPaymentCard(r.d, r.p, r.pendingPaise, { showList: true })).join('')}` : ''}
     ${pendingRows.length ? `<div class="datehead">Pending confirmation (${pendingRows.length})</div>
       ${pendingRows.map((r) => pendingSettlementCard(r.d, r.s, { showList: true })).join('')}` : ''}
+    ${otherRows.length ? `<div class="datehead">Other members' settlements (${otherRows.length})</div>
+      <section class="card other-settlements" aria-label="Other members' settlements, information only">
+        <p class="other-settlements-note">Information only — these payments are between other members.</p>
+        ${otherRows.map((r) => otherSettlementInfoHtml(r.d, r.p, r.pendingPaise || 0, !!r.pendingOnly)).join('')}
+      </section>` : ''}
     ${nothing ? '' : '<p class="muted bal-foot">Full payment options are shown here — no need to open the list. Money moves bank-to-bank by UPI; the app only keeps the accounts.</p>'}`;
 }
 
@@ -3136,8 +3158,26 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
       try { await navigator.clipboard.writeText((payPaise / 100).toFixed(2)); toast('Amount copied'); }
       catch { toast('Amount: ' + rs(payPaise)); }
     };
-    document.getElementById('mark-paid').onclick = async () => {
+    document.getElementById('mark-paid').onclick = async (event) => {
       if (!requireOnline('Marking a payment')) return;
+      const markBtn = event.currentTarget;
+      if (markBtn.disabled) return;
+      const receiverName = to?.name || 'the receiver';
+      const warning1 = await confirmDialog({
+        title: 'Mark this payment as paid?',
+        body: `You are marking ${rs(payPaise)} paid to ${receiverName} in ${d.list.name}. Only continue if you have actually paid this amount.`,
+        confirmLabel: 'Yes, I paid',
+        cancelLabel: 'Cancel',
+      });
+      if (!warning1) return;
+      const warning2 = await confirmDialog({
+        title: 'Final confirmation',
+        body: `Mark ${rs(payPaise)} to ${receiverName} (${d.list.name}) as paid? ${receiverName} will be asked to confirm receipt.`,
+        confirmLabel: 'Mark paid',
+        cancelLabel: 'Cancel',
+      });
+      if (!warning2) return;
+      markBtn.disabled = true;
       try {
         await api(`/api/lists/${d.list.id}/settlements`, {
           method: 'POST', body: { from_id: fromId, to_id: toId, amount_paise: payPaise },
@@ -3151,7 +3191,7 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
           await openList(d.list.id); state.listTab = 'balance'; render();
         }
         toast('Marked as paid. Waiting for their confirmation.');
-      } catch (e) { toast(e.message); }
+      } catch (e) { markBtn.disabled = false; toast(e.message); }
     };
   };
   renderSheet();

@@ -1555,7 +1555,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .upi-hero{padding:14px 10px 12px}
 }
 
-/* ss-v1.12.29 P3 design batch (local, no deploy): New list, Auth,
+/* ss-v1.12.31 P3 design batch (local, no deploy): New list, Auth,
    Scan/upload/crop/split receipt, Admin, Insights/History.
    Design only — handlers/ids/entry sheet layout, sticky shell, camera
    button and footer untouched. Text wraps, never cuts, light + dark. */
@@ -1754,7 +1754,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .insights-summary,.history-summary{padding:12px 11px}
 }
 
-/* ss-v1.12.29 Install app page (local, no deploy): English-only hero,
+/* ss-v1.12.31 Install app page (local, no deploy): English-only hero,
    platform cards, exact action paths and numbered APK warning steps. */
 .install-hero{border-radius:22px;padding:18px 16px 16px;margin-top:10px;overflow:hidden;
   background:linear-gradient(155deg,var(--brand-soft),var(--card) 72%);
@@ -1846,7 +1846,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .install-path>i{font-size:13px}
 }
 
-/* ss-v1.12.29 login/signup install guide (local, no deploy): same cards,
+/* ss-v1.12.31 login/signup install guide (local, no deploy): same cards,
    exact paths and numbered steps as Install page, compact + expandable.
    Closed by default; open guide scrolls internally so auth stays zero-scroll,
    and the existing keyboard rule hides the whole guide while typing. */
@@ -1910,7 +1910,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .install-guide-summary-copy b{font-size:14px}
 }
 
-/* ss-v1.12.29 menu popup fix (local, no deploy): card ke overflow-x:clip
+/* ss-v1.12.31 menu popup fix (local, no deploy): card ke overflow-x:clip
    se friend/admin menu agle card ke peeche kat raha tha. Menu wale card
    overflow visible + open haal me sabse upar; neeche jagah na ho to
    JS .menu-up lagakar menu button ke upar khulta hai. */
@@ -1923,3 +1923,11 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
 .detail-menu{z-index:70}
 .detail-menu.menu-up{top:auto;bottom:4px}
 .menu{z-index:70}
+
+/* Other members' settlements: read-only information block */
+.other-settlements{padding:6px 16px 10px}
+.other-settlements-note{margin:10px 0 4px;color:var(--muted);font-size:13.5px}
+.other-settlement-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding:12px 0;border-top:1px solid var(--line)}
+.other-settlement-main{min-width:0;overflow-wrap:anywhere}
+.other-settlement-row strong{white-space:nowrap;font-variant-numeric:tabular-nums}
+.other-settlement-meta{grid-column:1/-1;color:var(--muted);font-size:13.5px;overflow-wrap:anywhere}
