@@ -27,17 +27,17 @@ test('category filter: select filters, all restores', () => {
   assert.equal(F.filterByCategory(entries, '').length, 4);
   assert.equal(F.filterByCategory(entries, 'other').length, 1);
 });
-test('category filter: compact third header tab, picker, clear chip, sticky', () => {
-  for (const marker of ['mainbtns mainbtns-3', 'id="settle-btn"', 'id="balances-btn"',
+test('category filter: compact second header tab, picker, clear chip, sticky', () => {
+  for (const marker of ['mainbtns mainbtns-2', 'id="settle-btn"',
     'id="category-filter-btn"', 'openCategoryFilterPicker', 'All categories',
     'data-filter-category', 'id="clear-category-filter"', '✕ Clear',
     "state.categoryFilter = ''", 'categoryStats(d.entries)'])
     assert.ok(app.includes(marker), marker);
   assert.ok(app.indexOf('list-sticky') < app.indexOf('id="category-filter-btn"'));
   assert.ok(app.indexOf('id="category-filter-btn"') < app.indexOf('${inner}`;'));
-  assert.ok(css.includes('.mainbtns-3{grid-template-columns:'));
+  assert.ok(css.includes('.mainbtns-2{grid-template-columns:'));
   assert.ok(css.includes('.filter-chip{'));
-  assert.ok(index.includes('/category-filter.js?v=tk-v1.12.13'));
-  assert.ok(sw.includes("'/category-filter.js?v=tk-v1.12.13'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.13'"));
+  assert.ok(index.includes('/category-filter.js?v=tk-v1.12.16'));
+  assert.ok(sw.includes("'/category-filter.js?v=tk-v1.12.16'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.16'"));
 });

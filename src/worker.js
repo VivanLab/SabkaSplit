@@ -15,7 +15,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'tk-v1.12.13';
+const APP_VERSION = 'tk-v1.12.16';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -1147,9 +1147,9 @@ async function handleApi(request, env, url) {
     if (name.length < 2) return bad('Enter a list name');
     // Icon/colour from the New list sheet — allowlist only, defaults else.
     const LIST_ICONS = ['🧾', '✈️', '🏖️', '🏔️', '🏠', '🍽️', '🚗', '🎉', '💼', '❤️'];
-    const LIST_COLORS = ['#ea580c', '#2563eb', '#7c3aed', '#db2777', '#17365d', '#16a34a', '#b45309', '#475569'];
+    const LIST_COLORS = ['#2563eb', '#ea580c', '#7c3aed', '#db2777', '#17365d', '#16a34a', '#b45309', '#475569'];
     const icon = LIST_ICONS.includes(body.icon) ? body.icon : '🧾';
-    const color = LIST_COLORS.includes(body.color) ? body.color : '#ea580c';
+    const color = LIST_COLORS.includes(body.color) ? body.color : '#2563eb';
     // Optional friends chosen in the sheet: existing users only, deduped,
     // never self, capped. They become members and see the list at once.
     const friendIds = [...new Set((Array.isArray(body.friend_ids) ? body.friend_ids : [])

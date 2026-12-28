@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.13';
+const VERSION = 'tk-v1.12.16';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -77,12 +77,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhoto
 
 function themePref() { try { return localStorage.getItem('tk-theme') || 'system'; } catch { return 'system'; } }
 // Phone status bar app theme ke saath badle: light cream, dark charcoal.
-// Manifest theme orange hi rehta hai (splash/icon identity).
+// Status bar: light near-white / dark black; orange icon identity unchanged.
 function syncThemeColor(pref) {
   const dark = pref === 'dark'
     || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', dark ? '#000000' : '#fff8f1');
+  if (meta) meta.setAttribute('content', dark ? '#000000' : '#F6F9FD');
   const apple = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
   if (apple) apple.setAttribute('content', dark ? 'black-translucent' : 'default');
 }
@@ -195,9 +195,9 @@ const loadPdf = () => loadLib('/pdf.js?v=' + VERSION, () => !!window.TKPDF);
 
 // List icon/colour (chosen in New list sheet; old lists get defaults).
 const LIST_ICONS = ['🧾', '✈️', '🏖️', '🏔️', '🏠', '🍽️', '🚗', '🎉', '💼', '❤️'];
-const LIST_COLORS = ['#ea580c', '#2563eb', '#7c3aed', '#db2777', '#17365d', '#16a34a', '#b45309', '#475569'];
+const LIST_COLORS = ['#2563eb', '#ea580c', '#7c3aed', '#db2777', '#17365d', '#16a34a', '#b45309', '#475569'];
 const listIcon = (l) => LIST_ICONS.includes(l?.icon) ? l.icon : '🧾';
-const listColor = (l) => (l?.color && l.color !== '#0f766e' && LIST_COLORS.includes(l.color)) ? l.color : '#ea580c'; // old teal default -> icon orange
+const listColor = (l) => (l?.color && l.color !== '#0f766e' && LIST_COLORS.includes(l.color)) ? l.color : '#2563eb'; // old teal default -> trust blue
 const listBadge = (l, cls = '') =>
   `<span class="listbadge ${cls}" style="background:${listColor(l)}1f;border-color:${listColor(l)}55">${listIcon(l)}</span>`;
 
@@ -1287,7 +1287,7 @@ async function createList() {
   if (!requireOnline('Creating a list')) return;
   // Proper in-app bottom sheet (browser wala bekar popup gaya).
   if (!state.friends) loadFriends().then(() => { if (document.getElementById('nl-name')) drawFriends(); }).catch(() => {});
-  let icon = '🧾', color = '#ea580c';
+  let icon = '🧾', color = '#2563eb';
   const chosen = new Set();
   sheet(`
     <div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
@@ -1421,7 +1421,7 @@ function viewList() {
   const myNet = d.balances.find((b) => b.member_id === state.me.id)?.net_paise || 0;
   const total = d.entries.filter((e) => e.type === 'expense').reduce((s, e) => s + e.amount_paise, 0);
   const pendingMine = d.settlements.filter((s) => s.status === 'paid' && s.to_id === state.me.id);
-  const sub = { balance: 'Balances', insights: 'Insights', history: 'History', search: 'Search' }[state.listTab];
+  const sub = { balance: 'Settle up', insights: 'Insights', history: 'History', search: 'Search' }[state.listTab];
   let inner = '';
   if (state.listTab === 'entries') inner = viewEntries(d, false);
   else if (state.listTab === 'search') inner = viewEntries(d, true);
@@ -1453,10 +1453,9 @@ function viewList() {
       <span class="balanceline-text"><span class="${balClass(myNet)}">${myNet === 0 ? 'Settled up ✓' : (myNet > 0 ? 'You are owed ' + rs(myNet) : 'You owe ' + rs(myNet))}</span><span class="muted"> · total spent ${rs(total)}</span></span>
       ${refreshButtonHtml('refresh-right')}
     </div>
-    ${pendingMine.length ? `<div class="note compact-note">💸 ${pendingMine.length} payment(s) waiting for your confirmation — tap <b>Balances</b>.</div>` : ''}
-    <div class="mainbtns mainbtns-3">
+    ${pendingMine.length ? `<div class="note compact-note">💸 ${pendingMine.length} payment(s) waiting for your confirmation — tap <b>Settle up</b>.</div>` : ''}
+    <div class="mainbtns mainbtns-2">
       <button class="btn" id="settle-btn">Settle up</button>
-      <button class="btn secondary" id="balances-btn">Balances</button>
       <button class="btn secondary category-filter-btn ${state.categoryFilter ? 'active' : ''}" id="category-filter-btn" aria-haspopup="dialog">${state.categoryFilter ? `${CAT_ICON[state.categoryFilter] || '🧾'} ${esc(CAT_LABEL[state.categoryFilter] || state.categoryFilter)}` : 'Category'} <span aria-hidden="true">▾</span></button>
     </div>
     ${state.categoryFilter ? (() => { const st = window.TKCategoryFilter?.categoryStats(d.entries).find((x) => x.category === state.categoryFilter); return `<div class="filter-chip-row"><button type="button" class="filter-chip" id="clear-category-filter">${CAT_ICON[state.categoryFilter] || '🧾'} ${esc(CAT_LABEL[state.categoryFilter] || state.categoryFilter)}${st ? ` · ${st.count} · ${rs(st.total_paise)}` : ''} <b>✕ Clear</b></button></div>`; })() : ''}
@@ -1571,6 +1570,39 @@ function balAmount(paise, cls = '') {
   const size = window.TKBalances.amountSizeClass(paise);
   return `<span class="bal-amt ${cls} ${size}">${rs(paise)}</span>`;
 }
+
+const DONUT_COLORS = ['#1769c2','#f97316','#16a34a','#9333ea','#dc2626','#0891b2','#ca8a04','#db2777','#4f46e5','#65a30d','#0d9488','#b45309','#7c3aed','#be123c','#0369a1','#a16207'];
+function donutChart({ title, centerLabel, centerValue, items, emptyText }) {
+  const B = window.TKBalances;
+  const segs = B.donutSegments(items.map((x) => x.value));
+  const total = items.reduce((sum, x) => sum + Math.max(0, x.value), 0);
+  const circles = total ? items.map((item, i) => {
+    const seg = segs[i];
+    if (!seg.percent) return '';
+    const visible = items.filter((x) => x.value > 0).length > 1 ? Math.max(0, seg.percent - 0.8) : seg.percent;
+    return `<circle class="donut-seg" cx="21" cy="21" r="15.9155" fill="none" stroke="${item.color}" stroke-width="5.2" stroke-dasharray="${visible} ${100 - visible}" stroke-dashoffset="${25 - seg.start}"><title>${esc(item.label)}: ${rs(item.value)} (${seg.percent.toFixed(1)}%)</title></circle>`;
+  }).join('') : '<circle class="donut-seg donut-empty" cx="21" cy="21" r="15.9155" fill="none" stroke-width="5.2"></circle>';
+  const legend = items.length ? items.map((item, i) => {
+    const inner = `<span class="donut-dot" style="background:${item.color}"></span>
+      <span class="donut-legend-main"><b>${esc(item.label)}</b>${item.sub ? `<span class="${item.tone || 'muted'}">${esc(item.sub)}</span>` : ''}</span>
+      <span class="donut-legend-amt"><b>${rs(item.value)}</b><span>${segs[i].percent.toFixed(1)}%</span></span>`;
+    return item.category
+      ? `<button type="button" class="donut-legend-row donut-legend-btn" data-category-donut="${esc(item.category)}" aria-label="Show ${esc(item.label)} expenses, ${rs(item.value)}, ${segs[i].percent.toFixed(1)} percent">${inner}</button>`
+      : `<div class="donut-legend-row">${inner}</div>`;
+  }).join('') : `<p class="muted donut-empty-text">${esc(emptyText)}</p>`;
+  const aria = items.length
+    ? `${title}: ` + items.map((item, i) => `${item.label} ${item.sub || ''} ${rs(item.value)}, ${segs[i].percent.toFixed(1)} percent`).join('; ')
+    : `${title}: ${emptyText}`;
+  return `<div class="card donut-card">
+    <div class="donut-wrap">
+      <div class="donut-chart" role="img" aria-label="${esc(aria)}">
+        <svg viewBox="0 0 42 42" aria-hidden="true"><circle class="donut-track" cx="21" cy="21" r="15.9155" fill="none" stroke-width="5.2"></circle>${circles}</svg>
+        <div class="donut-center"><span>${esc(centerLabel)}</span><b>${esc(centerValue)}</b></div>
+      </div>
+      <div class="donut-legend">${legend}</div>
+    </div>
+  </div>`;
+}
 function viewBalance(d) {
   const B = window.TKBalances;
   const myNet = d.balances.find((b) => b.member_id === state.me.id)?.net_paise || 0;
@@ -1672,26 +1704,49 @@ function viewBalance(d) {
     : `<div class="card bal-settled"><div class="bal-settled-ic">🎉</div>
         <b>All settled ✓</b><p class="muted">Nobody owes anything in this list.</p></div>`;
 
-  const memberHtml = memberRows.map((b) => {
-    const pct = B.balanceBarPercent(b.net_paise, maxAbs);
-    const tone = balClass(b.net_paise);
-    const label = b.net_paise === 0 ? 'Settled ✓'
-      : b.net_paise > 0 ? 'gets ' + rs(b.net_paise) : 'owes ' + rs(b.net_paise);
-    return `<div class="bal-member">
-      <div class="bal-member-row">${balPerson(d, b.member_id)}
-        <span class="bal-amt ${tone} ${B.amountSizeClass(b.net_paise)}">${label}</span></div>
-      <div class="bal-bar" aria-hidden="true"><span class="bal-bar-zero"></span>
-        ${pct ? `<i class="${tone}" style="width:${pct / 2}%;${b.net_paise > 0 ? 'left:50%' : 'right:50%'}"></i>` : ''}
-      </div>
-    </div>`;
-  }).join('');
+  const memberItems = memberRows.map((b, i) => {
+    const m = d.members.find((x) => x.id === b.member_id);
+    const name = b.member_id === state.me.id ? 'You' : (m?.name || '?');
+    return {
+      label: name,
+      sub: b.net_paise === 0 ? 'Settled ✓' : b.net_paise > 0 ? 'gets' : 'owes',
+      tone: balClass(b.net_paise),
+      value: Math.abs(b.net_paise),
+      color: b.net_paise === 0 ? '#94a3b8' : DONUT_COLORS[i % DONUT_COLORS.length],
+    };
+  });
+  const memberTotal = memberItems.reduce((sum, x) => sum + x.value, 0);
+  const memberDonut = donutChart({
+    title: 'Member balances', centerLabel: memberTotal ? 'To settle' : 'All settled',
+    centerValue: memberTotal ? rs(memberTotal / 2) : '✓', items: memberItems,
+    emptyText: 'No members yet.',
+  });
+
+  const categoryRows = (window.TKCategoryFilter
+    ? window.TKCategoryFilter.categoryStats(d.entries.filter((e) => e.type === 'expense'))
+    : []);
+  const categoryItems = categoryRows.map((row, i) => ({
+    label: `${CAT_ICON[row.category] || '🧾'} ${CAT_LABEL[row.category] || row.category}`,
+    sub: `${row.count} ${row.count === 1 ? 'entry' : 'entries'} · tap to see`,
+    value: row.total_paise,
+    color: DONUT_COLORS[i % DONUT_COLORS.length],
+    category: row.category,
+  }));
+  const categoryTotal = categoryItems.reduce((sum, x) => sum + x.value, 0);
+  const categoryDonut = donutChart({
+    title: 'Category balance', centerLabel: 'Total spent',
+    centerValue: rs(categoryTotal), items: categoryItems,
+    emptyText: 'No expenses yet — category balance will appear here.',
+  });
 
   return `${heroHtml}
     ${pendingHtml}
     <div class="datehead">Who pays whom${payments.length ? ` · ${payments.length} ${payments.length === 1 ? 'payment' : 'payments'}` : ''}</div>
     ${paymentHtml}
     <div class="datehead">Member balances</div>
-    <div class="card bal-members">${memberHtml}</div>
+    ${memberDonut}
+    <div class="datehead">Category balance</div>
+    ${categoryDonut}
     ${allSettled ? '' : '<p class="muted bal-foot">Payments are minimised — fewest transfers to settle everyone. Money moves bank-to-bank by UPI; the app only keeps the accounts.</p>'}`;
 }
 
@@ -2053,9 +2108,14 @@ function bindView() {
   on('back-lists', () => { state.tab = 'lists'; state.list = null; render(); loadLists().then(render).catch(() => {}); });
   on('scan-btn', () => chooseScanSource((file) => openEntrySheet(null, file)));
   on('settle-btn', () => { state.listTab = 'balance'; render(); });
-  on('balances-btn', () => { state.listTab = 'balance'; render(); });
   on('category-filter-btn', openCategoryFilterPicker);
   on('clear-category-filter', () => { state.categoryFilter = ''; state.searchCat = ''; render(); });
+  $app.querySelectorAll('[data-category-donut]').forEach((b) => b.onclick = () => {
+    state.categoryFilter = b.dataset.categoryDonut || '';
+    state.searchCat = state.categoryFilter;
+    state.listTab = 'entries';
+    render();
+  });
   on('back-entries', () => { state.listTab = 'entries'; state.menuOpen = false; render(); });
   on('menu-btn', () => { state.menuOpen = !state.menuOpen; render(); });
   $app.querySelectorAll('[data-menu]').forEach((b) => b.onclick = () => {
@@ -2677,7 +2737,7 @@ function openReceiveQrSheet(fromId, toId, amountPaise) {
       Ask them to scan this QR — amount is prefilled exactly.</p>
     ${link ? `<div class="qrbox" data-qr="${esc(link)}">${qrSvg(link)}</div>
       <p class="muted" style="text-align:center">UPI ID: ${esc(state.me.upi_id)}<br>
-      After they pay and mark it, confirm receipt on the Balances screen.</p>
+      After they pay and mark it, confirm receipt on the Settle up screen.</p>
       <div class="btnrow">
         <button class="btn secondary" id="copy-upi-id">Copy UPI ID</button>
         <button class="btn secondary" id="copy-recv-amount">Copy amount</button>

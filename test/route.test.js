@@ -60,11 +60,11 @@ test('route: refresh wahi screen rakhta hai — snapshot list screen nahi banati
   assert.ok(app.includes('clearSnapshot(); clearRoute();'));
 });
 
-test('route: version markers tk-v1.12.13', () => {
-  assert.ok(app.includes("VERSION = 'tk-v1.12.13'"));
-  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.13'"));
-  assert.ok(index.includes('/route.js?v=tk-v1.12.13'));
-  assert.ok(index.includes('/app.js?v=tk-v1.12.13'));
-  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.13'"));
-  assert.ok(sw.includes("'/route.js?v=tk-v1.12.13'"));
+test('route: version markers tk-v1.12.16', () => {
+  assert.ok(app.includes("VERSION = 'tk-v1.12.16'"));
+  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.16'"));
+  assert.ok(index.includes('/route.js?v=tk-v1.12.16'));
+  assert.ok(index.includes('/app.js?v=tk-v1.12.16'));
+  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.16'"));
+  assert.ok(sw.includes("'/route.js?v=tk-v1.12.16'"));
 });

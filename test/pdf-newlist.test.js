@@ -139,6 +139,6 @@ test('new list: icon/colour saved, chosen friends are members and see the list',
     body: { name: 'Home expenses', icon: '<script>', color: 'red;evil' } });
   assert.equal(plain.status, 201);
   assert.equal(plain.data.list.icon, '🧾');
-  assert.equal(plain.data.list.color, '#ea580c');
+  assert.equal(plain.data.list.color, '#2563eb');
   assert.equal(plain.data.list.member_count, 1);
 });

@@ -87,7 +87,7 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   for (const marker of ['bal-hero', 'bal-card', 'bal-flow', 'bal-person', 'bal-arrow',
-    'bal-bar', 'bal-pill wait', 'Waiting for confirmation', 'data-remind-upi',
+    'donutChart', 'donutSegments', 'Category balance', 'data-category-donut', 'bal-pill wait', 'Waiting for confirmation', 'data-remind-upi',
     'data-copy-amount', 'data-show-qr', 'data-add-upi', 'openReceiveQrSheet',
     'TKBalances', 'All settled ✓', 'Mark paid another way', 'bal-stats',
     'Spent by you', 'Total spent']) {
@@ -100,9 +100,10 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   assert.ok(!app.includes('memberbalances'), 'member chips duplicate gaye');
   const listPage = app.slice(app.indexOf('function viewList()'), app.indexOf('function dateGroupLabel'));
   assert.ok(!listPage.includes('Spent by you'), 'list page par summary nahi');
-  assert.ok(listPage.includes('id="settle-btn"') && listPage.includes('id="balances-btn"'));
+  assert.ok(listPage.includes('id="settle-btn"') && listPage.includes('id="category-filter-btn"'));
+  assert.ok(!listPage.includes('id="balances-btn"'), 'separate Balances button gaya');
   const balancePage = app.slice(app.indexOf('function viewBalance(d)'), app.indexOf('function viewInsights(d)'));
-  for (const info of ['Total spent', 'Spent by you', 'Entries', 'People', 'Member balances']) {
+  for (const info of ['Total spent', 'Spent by you', 'Entries', 'People', 'Member balances', 'Category balance']) {
     assert.ok(balancePage.includes(info), `Balances page par ${info}`);
   }
   assert.ok(app.includes('data-pay='), 'Pay by UPI sheet flow waisa hi');
@@ -112,8 +113,8 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   assert.match(css, /\.bal-amt\{[^}]*font-variant-numeric:tabular-nums/);
   assert.match(css, /\.bal-amt\.amt-lg\{/);
   assert.match(css, /\.bal-hero-amt\{[^}]*white-space:nowrap/);
-  assert.match(css, /\.bal-bar i\.pos\{background:var\(--green\)\}/);
-  assert.match(css, /\.bal-bar i\.neg\{background:var\(--red\)\}/);
+  assert.match(css, /\.donut-wrap\{[^}]*grid-template-columns:150px/);
+  assert.match(css, /\.mainbtns-2\{[^}]*grid-template-columns/);
   // v1.10.6 screenshot fixes: names wrap (Rajat.../Ashi... nahi), amount
   // apni line par, hero stats neutral, camera FAB Balances par nahi.
   for (const marker of ['bal-people', 'bal-amt-line']) {
@@ -127,7 +128,17 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   assert.match(css, /\.bal-stat \.bal-amt\{[^}]*color:var\(--brand-dark\)/);
   assert.ok(app.includes("state.listTab === 'entries'"), 'scan FAB sirf entries par');
   assert.match(css, /\.bal-btns\{[^}]*grid-template-columns:repeat\(2/);
-  assert.ok(index.includes('/balances.js?v=tk-v1.12.13'));
-  assert.ok(sw.includes("'/balances.js?v=tk-v1.12.13'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.13'"));
+  assert.ok(index.includes('/balances.js?v=tk-v1.12.16'));
+  assert.ok(sw.includes("'/balances.js?v=tk-v1.12.16'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.16'"));
+});
+
+
+test('donut segments: percentages exact 100.0, zero safe', () => {
+  const screenshot = B.donutSegments([216706, 137900, 78806]);
+  assert.equal(Math.round(screenshot.reduce((a, x) => a + x.percent, 0) * 10), 1000);
+  assert.deepEqual(screenshot.map((x) => x.percent), [50.0, 31.8, 18.2]);
+  assert.deepEqual(B.donutSegments([1, 1, 1]).map((x) => x.percent), [33.4, 33.3, 33.3]);
+  assert.deepEqual(B.donutSegments([0, 0]), [{ percent: 0, start: 0 }, { percent: 0, start: 0 }]);
+  assert.deepEqual(B.donutSegments([500, 0]).map((x) => x.percent), [100, 0]);
 });

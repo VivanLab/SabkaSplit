@@ -102,8 +102,28 @@
     return Math.max(5, Math.min(100, Math.round(net / max * 100)));
   }
 
+  // Donut chart shares: one-decimal percentages, largest-remainder so
+  // displayed % always sum to exactly 100.0. Zero-value rows stay 0.
+  function donutSegments(values) {
+    const vals = (values || []).map((v) => Math.max(0, Number(v) || 0));
+    const total = vals.reduce((a, b) => a + b, 0);
+    if (!total) return vals.map(() => ({ percent: 0, start: 0 }));
+    const raw = vals.map((v) => v / total * 1000);
+    const tenths = raw.map(Math.floor);
+    let left = 1000 - tenths.reduce((a, b) => a + b, 0);
+    const order = raw.map((v, i) => [v - Math.floor(v), vals[i], i])
+      .sort((a, b) => b[0] - a[0] || b[1] - a[1] || a[2] - b[2]);
+    for (const [, , i] of order) { if (!left) break; if (vals[i] > 0) { tenths[i] += 1; left -= 1; } }
+    let start = 0;
+    return tenths.map((t) => {
+      const seg = { percent: t / 10, start: start / 10 };
+      start += t;
+      return seg;
+    });
+  }
+
   return {
     validUpiId, heroState, amountSizeClass, settlementAction,
-    sortPayments, sortMemberBalances, balanceBarPercent,
+    sortPayments, sortMemberBalances, balanceBarPercent, donutSegments,
   };
 });

@@ -7,10 +7,10 @@
   'use strict';
 
   var PAGE_W = 595.28, PAGE_H = 841.89, M = 42; // A4, points
-  var BRAND = [0.761, 0.259, 0.047], BRAND_DARK = [0.604, 0.204, 0.071]; // icon orange #c2410c / #9a3412
-  var INK = [0.09, 0.125, 0.114], MUTED = [0.41, 0.45, 0.43];
+  var BRAND = [0.09, 0.41, 0.76], BRAND_DARK = [0.06, 0.30, 0.61]; // trust blue #1769C2 / #0F4C9C
+  var INK = [0.06, 0.16, 0.26], MUTED = [0.32, 0.40, 0.48];
   var GREEN = [0.082, 0.502, 0.239], RED = [0.863, 0.149, 0.149], GREY = MUTED;
-  var LINE = [0.906, 0.878, 0.831], SOFT = [0.878, 0.949, 0.937], CREAM = [0.98, 0.969, 0.949];
+  var LINE = [0.85, 0.90, 0.95], SOFT = [0.90, 0.94, 0.99], CREAM = [0.965, 0.976, 0.992];
 
   // WinAnsi-safe text: keep printable Latin-1, map common punctuation,
   // drop emoji/other scripts rather than printing garbage.

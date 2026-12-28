@@ -10,7 +10,7 @@
 <meta property="og:description" content="Split bills, not friendships. Free group expense splitting, settle by UPI.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="/icon-512.png">
-<meta name="theme-color" content="#fd7a2e">
+<meta name="theme-color" content="#F6F9FD">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,34 +19,35 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<script>try{var t=localStorage.getItem('tk-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;var dark=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',dark?'#000000':'#fff8f1');var a=document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');if(a)a.setAttribute('content',dark?'black-translucent':'default')}catch(e){}</script>
+<script>try{var t=localStorage.getItem('tk-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;var dark=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',dark?'#000000':'#F6F9FD');var a=document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');if(a)a.setAttribute('content',dark?'black-translucent':'default')}catch(e){}</script>
 <style>
-#splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:linear-gradient(135deg,#fea316,#fd7a2e 55%,#fe4447);pointer-events:none;animation:splash-bg .75s ease-out forwards}
+#splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:linear-gradient(135deg,#0B2F57,#1769C2 58%,#2E86DE);pointer-events:none;animation:splash-bg .75s ease-out forwards}
 #splash img{width:128px;height:128px;border-radius:28px;box-shadow:0 18px 44px rgba(0,0,0,.28);animation:splash-zoom .75s cubic-bezier(.2,.8,.3,1) forwards}
-#splash .splash-name{color:#fff;font:800 30px system-ui,-apple-system,sans-serif;letter-spacing:.2px;animation:splash-name .75s ease-out forwards}
-#splash .splash-tag{color:rgba(255,255,255,.92);font:600 15px system-ui,-apple-system,sans-serif;margin-top:-8px;animation:splash-name .75s ease-out forwards}
+#splash .splash-name{color:#fff;font:800 30px Inter,system-ui,-apple-system,sans-serif;letter-spacing:.2px;animation:splash-name .75s ease-out forwards}
+#splash .splash-tag{color:rgba(255,255,255,.92);font:600 15px Inter,system-ui,-apple-system,sans-serif;margin-top:-8px;animation:splash-name .75s ease-out forwards}
 @keyframes splash-zoom{0%{transform:scale(.55);opacity:0}35%{transform:scale(1);opacity:1}70%{transform:scale(1.16);opacity:1}100%{transform:scale(1.45);opacity:0}}
 @keyframes splash-bg{0%,70%{opacity:1}100%{opacity:0;visibility:hidden}}
 @keyframes splash-name{0%{transform:translateY(8px);opacity:0}35%,70%{transform:none;opacity:1}100%{opacity:0}}
 @media (prefers-reduced-motion:reduce){#splash,#splash img,#splash .splash-name,#splash .splash-tag{animation:none}#splash{opacity:0;visibility:hidden}}
 </style>
 <link rel="preconnect" href="https://travel-khata.wingames.workers.dev" crossorigin>
-<link rel="stylesheet" href="/style.css?v=tk-v1.12.13">
+<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css?v=tk-v1.12.16">
 </head>
 <body>
 <div id="splash" aria-hidden="true"><img src="/icon-192.png" alt=""><div class="splash-name">SabkaSplit</div><div class="splash-tag">Split bills, not friendships.</div></div>
 <script>(function(){var el=document.getElementById('splash');if(!el)return;var seen=false;try{seen=!!sessionStorage.getItem('tk-splash-shown');sessionStorage.setItem('tk-splash-shown','1')}catch(e){}var reduced=false;try{reduced=matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){}if(seen||reduced){el.remove();return}setTimeout(function(){el.remove()},520)})();</script>
 <div id="app"><p class="boot">Loading SabkaSplit…</p></div>
 <div id="toast" role="status" aria-live="polite"></div>
-<script defer src="/names.js?v=tk-v1.12.13"></script>
-<script defer src="/photo.js?v=tk-v1.12.13"></script>
-<script defer src="/calc.js?v=tk-v1.12.13"></script>
-<script defer src="/activity.js?v=tk-v1.12.13"></script>
-<script defer src="/balances.js?v=tk-v1.12.13"></script>
-<script defer src="/category-filter.js?v=tk-v1.12.13"></script>
-<script defer src="/entry-detail.js?v=tk-v1.12.13"></script>
-<script defer src="/route.js?v=tk-v1.12.13"></script>
-<script defer src="/update.js?v=tk-v1.12.13"></script>
-<script defer src="/app.js?v=tk-v1.12.13"></script>
+<script defer src="/names.js?v=tk-v1.12.16"></script>
+<script defer src="/photo.js?v=tk-v1.12.16"></script>
+<script defer src="/calc.js?v=tk-v1.12.16"></script>
+<script defer src="/activity.js?v=tk-v1.12.16"></script>
+<script defer src="/balances.js?v=tk-v1.12.16"></script>
+<script defer src="/category-filter.js?v=tk-v1.12.16"></script>
+<script defer src="/entry-detail.js?v=tk-v1.12.16"></script>
+<script defer src="/route.js?v=tk-v1.12.16"></script>
+<script defer src="/update.js?v=tk-v1.12.16"></script>
+<script defer src="/app.js?v=tk-v1.12.16"></script>
 </body>
 </html>

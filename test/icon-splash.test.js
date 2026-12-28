@@ -9,7 +9,7 @@ const pngSize = (p) => {
   return [b.readUInt32BE(16), b.readUInt32BE(20)];
 };
 
-test('SabkaSplit icon set sizes + orange manifest theme', () => {
+test('SabkaSplit icon set sizes + near-white manifest, orange icon unchanged', () => {
   assert.deepEqual(pngSize('public/icon-192.png'), [192, 192]);
   assert.deepEqual(pngSize('public/icon-512.png'), [512, 512]);
   assert.deepEqual(pngSize('public/icon-maskable-512.png'), [512, 512]);
@@ -18,9 +18,9 @@ test('SabkaSplit icon set sizes + orange manifest theme', () => {
   assert.ok(statSync(new URL('../assets/sabkasplit-icon-source.jpg', import.meta.url)).size > 50000);
   const m = JSON.parse(read('public/manifest.webmanifest'));
   assert.equal(m.name, 'SabkaSplit');
-  assert.equal(m.theme_color, '#fd7a2e');
-  assert.equal(m.background_color, '#fd7a2e');
-  assert.ok(read('public/index.html').includes('<meta name="theme-color" content="#fd7a2e">'));
+  assert.equal(m.theme_color, '#F6F9FD');
+  assert.equal(m.background_color, '#F6F9FD');
+  assert.ok(read('public/index.html').includes('<meta name="theme-color" content="#F6F9FD">'));
   assert.ok(read('public/icon.svg').includes('#fd7a2e'));
 });
 
@@ -33,7 +33,7 @@ test('zoom-open splash: cold only, reduced motion, non-blocking', () => {
   assert.ok(index.includes('prefers-reduced-motion:reduce'));
   assert.ok(index.includes("sessionStorage.getItem('tk-splash-shown')"));
   assert.ok(index.includes('Split bills, not friendships.'));
-  assert.ok(index.includes('tk-v1.12.13'));
+  assert.ok(index.includes('tk-v1.12.16'));
 });
 
 test('android label/icon config is SabkaSplit, package unchanged', () => {

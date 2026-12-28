@@ -904,3 +904,47 @@ offline par toast aata hai.
   tk-v1.12.9, chess/dehaze 200 untouched. ADMIN_EMAILS secret NOT set yet,
   so Admin stays hidden/inactive for everyone until the owner email is set
   securely as a Worker secret. No DB migration.
+
+## Update 2026-12-28 (tk-v1.12.14 best colour combo — LOCAL ONLY, no deploy)
+- Research-based palette (user: best combo implement, no deploy): 60% near-white
+  `#F6F9FD` + white cards, 30% trust blue `#1769C2/#0F4C9C` (navy text `#0B2F57`,
+  soft `#E5F0FC`, field `#EEF4FA`), 10% orange CTA only `#C2410C→#9A3412`
+  (primary buttons, centre +, Save pill, Settle up). Orange icon unchanged and
+  pops on blue splash. Semantic owe-red/owed-green unchanged.
+- Dark: graphite `#000/#1C1C1E`, readable blue `#64AFFF/#8FC2FF`, soft `#1D3552`,
+  orange accent `#FF9230`, same orange CTA gradient. WCAG AA contrast tested.
+- Applied consistently: headers, footer, category filter, Admin, Account menu,
+  entry sheet, auth, PDF header, privacy/terms, manifest/status bar, default
+  list colour blue. Live remains tk-v1.12.13 until user says deploy.
+
+## Update 2026-12-28 (tk-v1.12.15 Inter font + footer exact — LOCAL ONLY, no deploy)
+- Inter variable font self-hosted as small WOFF2 subsets (`public/fonts/`,
+  Latin 36KB + Latin-ext 72KB, weights 400-800, OFL licence included),
+  Noto Sans Devanagari subset 71KB for Hindi glyphs, then system fallback.
+  No Google Fonts/external dependency; `font-display:swap`, Latin preload,
+  SW shell caches fonts for offline. Tabular numerals everywhere for amounts.
+- Hierarchy: body 16/1.45, h1 24/800, h2 18/700, buttons 700, labels 600,
+  inputs stay >=16px (iOS zoom guard).
+- No-cut safety: long names/emails/UPI wrap (`overflow-wrap:anywhere`),
+  member/subline/activity text no longer ellipsis-clips, Settle/Balances/
+  Category buttons wrap to 2 lines instead of truncating, category grid
+  1 column <=360px. Amounts stay nowrap tabular (existing size tiers).
+- Footer exact sequence Lists | Friends | centre + | Activity | Account
+  with 5 equal grid columns, so + is at the container's exact centre at
+  every width; labels measured with Inter metrics at 320/360/390/430px
+  (widest label 46px vs 59px+ column at 320px) — no cut/overlap.
+- Tests 176/176 (new test/typography.test.js). Live remains tk-v1.12.13
+  until user says deploy; colour tk-v1.12.14 queued in same bundle.
+
+## Update 2026-12-28 (tk-v1.12.16 Settle integrated + donuts — LOCAL ONLY, no deploy)
+- Separate Balances button removed: list header is Settle up | Category.
+  Settle up is the single screen: hero/stats, pending confirmations,
+  who-pays-whom with existing UPI/pay/confirm actions, member balances,
+  category balance. Settlement logic unchanged.
+- Member balance bars replaced by donut chart (share % of total unsettled
+  absolute balance, centre = amount to settle) with gets/owes legend.
+  Below it Category balance donut (expense category totals/%/entry count);
+  tapping a category legend filters entries to that category.
+- Percentages use largest-remainder one-decimal rounding, always sum
+  100.0. Settled/empty states show grey donut. Accessible chart labels.
+- Tests 177/177. Live remains tk-v1.12.13 until user says deploy.

@@ -41,7 +41,7 @@ test('footer: centre + raised gradient circle, label kata nahi, context waisa hi
   ]) assert.ok(app.includes(marker), `app.js me ${marker}`);
   assert.match(css, /\.bottombar \.plus\{[^}]*min-height:58px/);
   assert.match(css, /\.bottombar \.plus\{[^}]*overflow:visible/);
-  assert.match(css, /\.bottombar \.pluscircle\{[^}]*background:var\(--brand-grad-bright\)/);
+  assert.match(css, /\.bottombar \.pluscircle\{[^}]*background:var\(--cta-grad-bright\)/);
   assert.match(css, /\.bottombar \.pluscircle\{[^}]*color:#fff/);
   assert.match(css, /\.bottombar \.pluscircle\{[^}]*transform:translateY\(-15px\)/);
   assert.match(css, /\.bottombar \.pluslabel\{[^}]*white-space:nowrap/);
@@ -55,9 +55,9 @@ test('footer: content/scan/toast footer ke peeche nahi chhupte, version markers'
   assert.match(css, /#toast\{bottom:calc\(112px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /html\[data-theme="dark"\] \.bottombar\.floating-nav/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
-  assert.ok(app.includes("VERSION = 'tk-v1.12.13'"));
-  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.13'"));
-  assert.ok(index.includes('/app.js?v=tk-v1.12.13'));
-  assert.ok(index.includes('/style.css?v=tk-v1.12.13'));
-  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.13'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.16'"));
+  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.16'"));
+  assert.ok(index.includes('/app.js?v=tk-v1.12.16'));
+  assert.ok(index.includes('/style.css?v=tk-v1.12.16'));
+  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.16'"));
 });
