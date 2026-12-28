@@ -15,7 +15,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'tk-v1.12.17';
+const APP_VERSION = 'tk-v1.12.18';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';

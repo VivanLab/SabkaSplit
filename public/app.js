@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.17';
+const VERSION = 'tk-v1.12.18';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });

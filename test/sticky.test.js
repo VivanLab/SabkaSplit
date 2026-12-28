@@ -29,14 +29,16 @@ test('sticky: css position/top/safe-area/z-index sheets-footer ke neeche', () =>
   assert.ok(css.includes('backdrop-filter:blur(14px)'));
   assert.ok(css.includes('.list-sticky .menu{top:calc(100% + 4px)'));
 });
-test('sticky: version tk-v1.12.17', () => {
-  assert.ok(app.includes("VERSION = 'tk-v1.12.17'"));
+test('sticky: version tk-v1.12.18', () => {
+  assert.ok(app.includes("VERSION = 'tk-v1.12.18'"));
 });
 test('sticky shell: page band, sirf beech ka content scroll', () => {
   assert.ok(css.includes('html,body{height:100%;overflow:hidden}'));
   assert.ok(css.includes('body:not(.auth-mode) #app>.wrap{height:100vh;height:100dvh;overflow-y:auto'));
   assert.ok(css.includes('padding-bottom:calc(118px + env(safe-area-inset-bottom))'));
   assert.ok(css.includes('.stickyhead{position:sticky;top:-1px;z-index:30}'));
+  assert.ok(css.includes('body:not(.auth-mode) #app>.wrap{padding-top:0}'));
+  assert.ok(css.includes('.stickyhead{top:0;margin-top:0;background:var(--bg);'));
   assert.ok(app.includes('function appScrollY()'));
   assert.ok(!app.includes('window.scrollY'));
 });
