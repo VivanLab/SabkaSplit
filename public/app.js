@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.16';
+const VERSION = 'tk-v1.12.17';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -243,6 +243,12 @@ let lastRouteKey = null;
 let routeRestoring = true; // boot ke beech route overwrite nahi hogi
 let pendingScrollRestore = null;
 let userScrolledSinceBoot = false;
+// App shell: sirf beech wala .wrap scroll hota hai; header sticky aur
+// footer fixed shell ke bahar rehte hain, isliye iOS rubber-band me bhi
+// header/footer page ke saath nahi khisakte.
+function appScrollEl() { return document.querySelector('#app > .wrap:not(.auth-wrap)'); }
+function appScrollY() { return appScrollEl()?.scrollTop || 0; }
+function scrollAppTo(y) { const el = appScrollEl(); if (el) el.scrollTop = y; else window.scrollTo(0, y); }
 function loadRoute() {
   try {
     const raw = JSON.parse(localStorage.getItem(ROUTE_KEY) || 'null');
@@ -254,7 +260,7 @@ function saveRoute(scrollY) {
   if (!state.me || !window.TKRoute) return;
   try {
     const route = window.TKRoute.routeFromState(state,
-      scrollY !== undefined ? scrollY : window.scrollY);
+      scrollY !== undefined ? scrollY : appScrollY());
     localStorage.setItem(ROUTE_KEY, JSON.stringify(route));
     lastRouteKey = window.TKRoute.routeKey(route);
   } catch {}
@@ -269,7 +275,7 @@ function persistRouteOnRender() {
   if (lastRouteKey !== null && key !== lastRouteKey) {
     pendingScrollRestore = null;
     saveRoute(0);
-    window.scrollTo(0, 0);
+    scrollAppTo(0);
   } else if (pendingScrollRestore !== null && !userScrolledSinceBoot) {
     saveRoute(pendingScrollRestore);
   } else {
@@ -279,7 +285,7 @@ function persistRouteOnRender() {
 function restoreScrollIfPending() {
   if (pendingScrollRestore === null || userScrolledSinceBoot) return;
   const y = pendingScrollRestore;
-  requestAnimationFrame(() => { if (!userScrolledSinceBoot) window.scrollTo(0, y); });
+  requestAnimationFrame(() => { if (!userScrolledSinceBoot) scrollAppTo(y); });
 }
 
 
@@ -376,7 +382,7 @@ let ptrRefreshing = false;
 let ptrSuppressClickUntil = 0;
 function ptrEligible() {
   return !!state.me && !ptrRefreshing && !state.refreshing && !sheetIsOpen()
-    && window.scrollY <= 0
+    && appScrollY() <= 0
     && (state.tab === 'lists' || (state.tab === 'list' && !!state.list));
 }
 function ptrIndicator() {
@@ -450,7 +456,7 @@ function bindPullToRefresh() {
     const dy = e.touches[0].clientY - startY;
     if (!pulling) {
       if (dy < 8) { if (dy < -8 || Math.abs(dx) > 24) tracking = false; return; }
-      if (Math.abs(dx) > dy || window.scrollY > 0 || !ptrEligible()) { tracking = false; return; }
+      if (Math.abs(dx) > dy || appScrollY() > 0 || !ptrEligible()) { tracking = false; return; }
       pulling = true;
     }
     if (dy <= 0) { ptrHide(); return; }
@@ -850,13 +856,14 @@ async function boot() {
   });
   window.addEventListener('pagehide', () => { saveRoute(); flushSnapshot(); });
   let scrollSaveTimer = null;
-  window.addEventListener('scroll', () => {
-    if (pendingScrollRestore !== null && Math.abs(window.scrollY - pendingScrollRestore) > 4) {
+  document.addEventListener('scroll', (e) => {
+    if (!e.target?.classList?.contains('wrap')) return;
+    if (pendingScrollRestore !== null && Math.abs(appScrollY() - pendingScrollRestore) > 4) {
       userScrolledSinceBoot = true;
     }
     clearTimeout(scrollSaveTimer);
     scrollSaveTimer = setTimeout(() => saveRoute(), 200);
-  }, { passive: true });
+  }, { passive: true, capture: true });
   // Saved route hi tay karegi kaunsi screen khulegi. Snapshot ki list sirf
   // cache hai — wo apne aap screen nahi banegi (yahi refresh bug tha).
   const savedRoute = state.joinToken
@@ -1252,8 +1259,10 @@ function render() {
     </nav>`;
   // Wahi screen dobara render ho to poora DOM todna/focus khona band.
   if (html === lastRenderedHtml && $app.firstElementChild && !$app.querySelector('.auth-wrap')) { persistRouteOnRender(); return; }
+  const previousScroll = appScrollY();
   lastRenderedHtml = html;
   $app.innerHTML = html;
+  if (previousScroll > 0) scrollAppTo(previousScroll); // same-screen render par jagah na hile; navigation persistRouteOnRender top karega
   $app.querySelectorAll('[data-nav]').forEach((b) => b.onclick = () => {
     state.tab = b.dataset.nav; if (state.tab === 'account') state.accountView = '';
     render(); // instant from cache, refresh behind it
@@ -2225,8 +2234,8 @@ function bindView() {
     document.querySelector('#account-form input[name="name"]')?.focus();
   });
   on('profile-cancel', () => { state.profileEdit = false; render(); });
-  $app.querySelectorAll('[data-account-view]').forEach((b) => b.onclick = () => { state.accountView = b.dataset.accountView; render(); window.scrollTo(0, 0); });
-  on('account-back', () => { state.accountView = ''; state.profileEdit = false; render(); window.scrollTo(0, 0); });
+  $app.querySelectorAll('[data-account-view]').forEach((b) => b.onclick = () => { state.accountView = b.dataset.accountView; render(); scrollAppTo(0); });
+  on('account-back', () => { state.accountView = ''; state.profileEdit = false; render(); scrollAppTo(0); });
   on('tell-friend', async () => {
     const url = 'https://travel-khata.wingames.workers.dev';
     const text = 'SabkaSplit — split bills, not friendships. Group kharcha, bill scan aur UPI settle, bilkul free: ' + url;

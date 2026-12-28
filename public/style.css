@@ -1100,3 +1100,17 @@ img,svg{max-width:100%}
   .donut-chart{width:168px;height:168px}
   .donut-center{inset:32px}
 }
+
+/* tk-v1.12.17 sticky shell fix: poora page scroll band, sirf beech ka
+   content (.wrap) scroll. Header usi ke andar sticky, footer viewport par
+   fixed — dono scroll/rubber-band ke saath kabhi nahi khiskenge. */
+html,body{height:100%;overflow:hidden}
+body{padding-bottom:0}
+#app{height:100vh;height:100dvh}
+body:not(.auth-mode) #app>.wrap{height:100vh;height:100dvh;overflow-y:auto;overflow-x:clip;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+  padding-bottom:calc(118px + env(safe-area-inset-bottom))}
+.stickyhead{position:sticky;top:-1px;z-index:30}
+.bottombar.floating-nav{position:fixed;left:12px;right:12px;
+  bottom:calc(10px + env(safe-area-inset-bottom));z-index:40}
+@media (max-width:360px){.bottombar.floating-nav{left:8px;right:8px}}
