@@ -14,5 +14,15 @@ test('menu close: detail menu and Escape/pickers',()=>{
  assert.ok(app.includes("e.key !== 'Escape'"));
  assert.ok(app.includes("getElementById('category-filter-picker')"));
  assert.ok(app.includes("getElementById('category-picker')"));
- assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
+ assert.ok(app.includes("VERSION = 'ss-v1.12.29'"));
+});
+
+test('menu popup: friend/admin menu card clip se bahar, bottom par upar khule',()=>{
+ const css=fs.readFileSync('public/style.css','utf8');
+ assert.ok(css.includes('.friend-card,.admin-card{overflow:visible}'));
+ assert.ok(css.includes('.friend-card:has(.friend-menu:not([hidden]))'));
+ assert.ok(css.includes('.friend-menu.menu-up,.admin-menu.menu-up{top:auto;bottom:calc(100% + 5px)}'));
+ assert.ok(app.includes('function positionMenuPanel(panel, button)'));
+ assert.ok(app.includes('positionMenuPanel(panel, b)'));
+ assert.ok(app.includes('positionMenuPanel(menu, e.currentTarget)'));
 });

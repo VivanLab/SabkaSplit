@@ -15,6 +15,9 @@ test('p1 friends: clean header, username card+Copy, round search, compact cards,
   // Remove sirf menu ke andar, card par seedha nahi
   assert.ok(v.indexOf('friend-menu') < v.indexOf('data-friend-remove='));
   assert.ok(!v.includes('friendactions'));
+  // username ke neeche extra note card nahi; search result card sirf result par
+  assert.ok(!v.includes('Ask your friend for their SabkaSplit username'));
+  assert.ok(v.includes("${r ? `<div class=\"card friend-search-note\">"));
   // outside-tap close existing global handler se
   assert.ok(app.includes("'#menu-btn, #detail-menu-btn, .friend-menu, [data-friend-menu], .admin-menu, [data-admin-menu]'"));
   assert.ok(app.includes("querySelectorAll('.friend-menu:not([hidden])')"));
@@ -22,14 +25,15 @@ test('p1 friends: clean header, username card+Copy, round search, compact cards,
     assert.ok(css.includes(x), x);
 });
 
-test('p1 payments: blue summary, orange confirm, to-pay avatar flow opens settle, sticky+refresh', () => {
+test('p1 payments: blue summary, full inline payment info, sticky+refresh', () => {
   const v = slice('function viewPayments()', 'async function loadActivity');
   for (const x of ['payments-sticky', 'refresh-icon', 'payments-summary', 'Total to pay',
-    'to confirm', 'confirm-card', 'To confirm', 'To pay', 'pay-flow', 'pay-arrow',
-    'data-open-list-settle=']) assert.ok(v.includes(x), x);
+    'to confirm', 'To confirm', 'To pay', 'To receive', 'Pending confirmation',
+    'settlementPaymentCard(r.d, r.p, r.pendingPaise, { showList: true })',
+    'pendingSettlementCard(r.d, r.s, { showList: true })', 'Full payment options are shown here']) assert.ok(v.includes(x), x);
   assert.ok(app.includes("openList(id, { listTab: 'balance' })"));
   assert.ok(app.includes("state.listTab = 'balance'"));
-  for (const x of ['.payments-summary{', '.confirm-card{', '.pay-card{', '.pay-flow{'])
+  for (const x of ['.payments-summary{', '.confirm-card{', '.payment-full-card{', '.pay-meta{'])
     assert.ok(css.includes(x), x);
   assert.ok(css.includes('border-left:5px solid var(--accent)'));
 });
@@ -59,8 +63,8 @@ test('p1 empty states unified: icon circle + line + orange CTA where action exis
     assert.ok(css.includes(x), x);
 });
 
-test('p1 version tk-v1.12.28, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
-  assert.ok(css.includes('tk-v1.12.26 P1 design batch'));
+test('p1 version ss-v1.12.29, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.29'"));
+  assert.ok(css.includes('ss-v1.12.26 P1 design batch'));
   assert.ok(app.includes('openEntrySheet'));
 });

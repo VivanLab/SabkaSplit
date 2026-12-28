@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.28';
+const VERSION = 'ss-v1.12.29';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -37,6 +37,18 @@ document.addEventListener('fullscreenchange',()=>{portraitLockTried=false;tryPor
 // Popover/menu band karna: bahar kahin bhi tap = sirf menu band, neeche
 // wali cheez par wohi tap nahi lagega. Menu ke andar aur use kholne wale
 // button par tap normal chalega.
+function positionMenuPanel(panel, button) {
+  if (!panel || !button || panel.hidden) return;
+  panel.classList.remove('menu-up');
+  const panelRect = panel.getBoundingClientRect();
+  const buttonRect = button.getBoundingClientRect();
+  const footerSpace = 112;
+  const spaceBelow = window.innerHeight - footerSpace - buttonRect.bottom;
+  const spaceAbove = buttonRect.top;
+  if (panelRect.height > spaceBelow && spaceAbove > panelRect.height + 8) {
+    panel.classList.add('menu-up');
+  }
+}
 function closeOpenMenus() {
   let closed = false;
   if (state.menuOpen) { state.menuOpen = false; closed = true; render(); }
@@ -374,7 +386,7 @@ const isOnline = () => navigator.onLine !== false;
 let swRegistration = null;
 let lastUpdateCheckAt = 0;
 const isNewerVersion = (candidate) => window.TKUpdate
-  ? window.TKUpdate.isNewerVersion(candidate, VERSION)
+  ? (window.SSUpdate || window.TKUpdate).isNewerVersion(candidate, VERSION)
   : String(candidate || '') > VERSION;
 const sheetIsOpen = () => !!document.querySelector('#sheet, #confirmwrap, #scan-source');
 const canAutoRefreshNow = () => window.TKUpdate
@@ -434,7 +446,7 @@ async function fullAppRefresh() {
     if ('caches' in window) {
       const keys = await caches.keys();
       // Sirf app-shell caches; IndexedDB offline queue isse alag hai.
-      await Promise.all(keys.filter((k) => k.startsWith('tk-')).map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => /^(?:ss|tk)-v\d/.test(k)).map((k) => caches.delete(k)));
     }
   } catch {
     // Cache saaf na bhi ho to reload phir bhi network-first HTML layega.
@@ -445,7 +457,7 @@ async function fullAppRefresh() {
 function noteServerVersion(serverVersion, { auto = true } = {}) {
   if (!isNewerVersion(serverVersion)) return false;
   state.updateVersion = serverVersion;
-  const attemptKey = 'tk-update-attempt:' + serverVersion;
+  const attemptKey = 'ss-update-attempt:' + serverVersion;
   let attemptedRecently = false;
   try {
     attemptedRecently = Date.now() - Number(sessionStorage.getItem(attemptKey) || 0) < 2 * 60 * 1000;
@@ -721,11 +733,10 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); defe
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
 function installButtonHtml() {
-  if (isStandalone()) return '<p class="muted" style="text-align:center">✓ App installed on this phone</p>';
-  if (deferredInstall) return '<button class="btn" id="install-app" style="width:100%">Install app</button>';
-  if (isIos()) return `<button class="btn" id="install-app" style="width:100%">Install app</button>
-    <p class="muted" style="text-align:center">On iPhone: tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</p>`;
-  return '<p class="muted" style="text-align:center">To install: open this site in Chrome/Safari and choose <b>Install app</b> / <b>Add to Home Screen</b> from the browser menu.</p>';
+  if (isStandalone()) return '<div class="install-status installed"><span aria-hidden="true">✓</span><span><b>App installed on this phone</b><small>You can open SabkaSplit from your home screen.</small></span></div>';
+  if (deferredInstall) return '<button class="btn install-primary" id="install-app">Install SabkaSplit</button><p class="install-status-note">Tap Install, then confirm on the prompt from your browser.</p>';
+  if (isIos()) return '<div class="install-status"><span aria-hidden="true">i</span><span><b>Use Safari on this iPhone</b><small>Follow the iPhone steps below. Apple does not show an automatic install button.</small></span></div>';
+  return '<div class="install-status"><span aria-hidden="true">i</span><span><b>Install from your browser menu</b><small>Follow the Android Chrome steps below, or download the Android app.</small></span></div>';
 }
 async function doInstall() {
   if (deferredInstall) {
@@ -737,35 +748,114 @@ async function doInstall() {
   toast(isIos() ? 'Tap Share in Safari, then Add to Home Screen' : 'Use the browser menu: Install app / Add to Home Screen');
 }
 
-// Shortcut (PWA) + real Android APK guide — sign-in aur Account dono par.
-// Drive link server config se aata hai; khali ho to saaf "coming soon",
-// kabhi nakli link nahi.
-function androidAppHtml() {
+const INSTALL_ICONS = {
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7.5 8.5 4.5-4.5 4.5 4.5"/><path d="M5 12v7a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-7"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 5.5v5c0 4.6 2.9 8 7 10 4.1-2 7-5.4 7-10v-5Z"/><path d="m9 12 2 2 4-4"/></svg>',
+};
+function installStep(number, icon, title, text) {
+  return `<li class="install-step"><span class="install-step-number">${number}</span><span class="install-step-icon" aria-hidden="true">${icon}</span><span class="install-step-copy"><b>${title}</b><small>${text}</small></span></li>`;
+}
+function iphoneInstallCardHtml() {
+  return `<section class="card install-platform-card" aria-labelledby="install-iphone-title">
+    <div class="install-card-head"><span class="install-platform-badge">iPhone</span><span><b id="install-iphone-title">iPhone · Safari</b><small>Add SabkaSplit to your home screen</small></span></div>
+    <div class="install-path" aria-label="Share, then Add to Home Screen, then Add"><span>${INSTALL_ICONS.share} Share</span><i aria-hidden="true">→</i><span>${INSTALL_ICONS.plus} Add to Home Screen</span><i aria-hidden="true">→</i><span>${INSTALL_ICONS.check} Add</span></div>
+    <ol class="install-steps">
+      ${installStep(1, INSTALL_ICONS.share, 'Tap Share', 'Use the Share button in Safari. It is the square with an arrow pointing up.')}
+      ${installStep(2, INSTALL_ICONS.plus, 'Choose “Add to Home Screen”', 'Scroll down in the Share menu if you do not see it at first.')}
+      ${installStep(3, INSTALL_ICONS.check, 'Tap Add', 'Keep the name SabkaSplit, then tap Add at the top right.')}
+    </ol>
+    <p class="install-card-note">The SabkaSplit icon will appear on your home screen and open like an app.</p>
+  </section>`;
+}
+function androidChromeInstallCardHtml() {
+  return `<section class="card install-platform-card" aria-labelledby="install-android-title">
+    <div class="install-card-head"><span class="install-platform-badge android">Android</span><span><b id="install-android-title">Android · Chrome</b><small>Install directly from Chrome</small></span></div>
+    <div class="install-path" aria-label="Chrome menu, then Install app or Add to Home screen, then Install"><span><b class="install-dots" aria-hidden="true">⋮</b> Chrome menu</span><i aria-hidden="true">→</i><span>${INSTALL_ICONS.download} Install app</span><i aria-hidden="true">→</i><span>${INSTALL_ICONS.check} Install</span></div>
+    <ol class="install-steps">
+      ${installStep(1, '<b class="install-dots" aria-hidden="true">⋮</b>', 'Tap the ⋮ menu', 'Use the three-dot menu at the top right of Chrome.')}
+      ${installStep(2, INSTALL_ICONS.download, 'Choose “Install app”', 'On some phones this option is called “Add to Home screen”.')}
+      ${installStep(3, INSTALL_ICONS.check, 'Tap Install', 'Confirm the prompt. The icon will be added to your home screen.')}
+    </ol>
+    <p class="install-card-note">No Play Store download is needed for this home-screen app.</p>
+  </section>`;
+}
+
+// Android APK guide — Account aur sign-in dono par. Drive link server config
+// se aata hai; khali ho to saaf "coming soon", kabhi nakli link nahi.
+function androidAppHtml(full = false) {
   const url = /^https:\/\/drive\.google\.com\//.test(state.androidDriveUrl || '') ? state.androidDriveUrl : '';
-  return `<div class="android-app">
-    <b>Android app</b>
+  const steps = `<ol class="install-steps install-warning-steps">
+      ${installStep(1, INSTALL_ICONS.download, 'Open the downloaded file', 'Open <b>SabkaSplit.apk</b> from your downloads or Google Drive.')}
+      ${installStep(2, INSTALL_ICONS.shield, 'Allow installs from this source', 'If Android asks, turn on <b>Allow from this source</b> or <b>Install unknown apps</b> for Chrome or Drive, then go back.')}
+      ${installStep(3, INSTALL_ICONS.shield, 'If Play Protect warns you', 'Tap <b>More details → Install anyway</b>. This warning appears because the app is not on the Play Store yet.')}
+      ${installStep(4, INSTALL_ICONS.check, 'Sign in with the same email', 'Use your existing SabkaSplit email. Your lists and balances will be there.')}
+    </ol>`;
+  if (!full) {
+    return `<section class="android-app install-auth-apk" aria-labelledby="install-auth-apk-title">
+      <div class="install-card-head"><span class="install-platform-badge apk">APK</span><span><b id="install-auth-apk-title">Android app file</b><small>Optional download from Google Drive</small></span></div>
+      <p class="install-apk-intro">Prefer a regular Android app icon? Download the SabkaSplit APK and install it manually.</p>
+      ${url
+        ? `<a class="btn secondary android-download" href="${esc(url)}" target="_blank" rel="noopener">${INSTALL_ICONS.download} Download Android app (Google Drive)</a>`
+        : '<button type="button" class="btn secondary android-download" disabled>Android app download link coming soon</button>'}
+      <details class="install-guide install-guide-compact install-warning-guide">
+        <summary><span>If an install warning appears</span><span class="install-guide-chevron" aria-hidden="true">▾</span></summary>
+        ${steps}
+        <div class="install-why"><span aria-hidden="true">${INSTALL_ICONS.shield}</span><p><b>Why does this warning appear?</b><br>Android shows it for apps installed outside the Play Store. Only install the file from the SabkaSplit link above.</p></div>
+      </details>
+    </section>`;
+  }
+  return `<section class="card install-platform-card install-apk-card" aria-labelledby="install-apk-title">
+    <div class="install-card-head"><span class="install-platform-badge apk">APK</span><span><b id="install-apk-title">Android app file</b><small>Optional download from Google Drive</small></span></div>
+    <p class="install-apk-intro">Prefer a regular Android app icon? Download the SabkaSplit APK and install it manually.</p>
     ${url
-      ? `<a class="btn secondary android-download" href="${esc(url)}" target="_blank" rel="noopener">Download Android app (Google Drive)</a>`
-      : '<button type="button" class="btn secondary android-download" disabled>Android app download link coming soon</button>'}
-    <details class="install-guide install-guide-compact">
-      <summary><span>Install warning aaye to kya karein?</span><span class="install-guide-chevron" aria-hidden="true">▾</span></summary>
-      <ol>
-        <li>Download ki hui <b>SabkaSplit.apk</b> file kholo.</li>
-        <li>“Install unknown apps” / “Allow from this source” maange to <b>Allow</b> karo (ye sirf browser/Drive ke liye hota hai).</li>
-        <li>Play Protect warning par <b>More details → Install anyway</b> dabao. Ye warning isliye aati hai kyunki app abhi Play Store par nahi hai.</li>
-        <li>Install ke baad wahi email se log in karo — lists aur data waisa hi milega.</li>
-      </ol>
-    </details>
-  </div>`;
+      ? `<a class="btn install-download-btn" href="${esc(url)}" target="_blank" rel="noopener">${INSTALL_ICONS.download} Download Android app</a><p class="install-download-note">Opens Google Drive · SabkaSplit.apk</p>`
+      : '<button type="button" class="btn install-download-btn" disabled>Android app download link coming soon</button>'}
+    <h3 class="install-subhead">If Android shows a warning</h3>
+    ${steps}
+    <div class="install-why"><span aria-hidden="true">${INSTALL_ICONS.shield}</span><p><b>Why does this warning appear?</b><br>Android shows it for apps installed outside the Play Store. Only install the file from the SabkaSplit link above.</p></div>
+  </section>`;
 }
 function installGuideHtml() {
   return `<details class="install-guide install-guide-compact">
-    <summary><span>Make SabkaSplit an app on your phone</span><span class="install-guide-chevron" aria-hidden="true">▾</span></summary>
-    <p><b>iPhone (Safari):</b> Share button → <b>Add to Home Screen</b> → Add.</p>
-    <p><b>Android (Chrome):</b> ⋮ menu → <b>Install app</b> (ya <b>Add to Home screen</b>) → Install.</p>
-    <p>Home screen par SabkaSplit ka icon ban jayega aur app ki tarah khulega.</p>
-    ${androidAppHtml()}
+    <summary>
+      <span class="install-guide-summary-icon" aria-hidden="true">${INSTALL_ICONS.download}</span>
+      <span class="install-guide-summary-copy"><b>Make SabkaSplit an app on your phone</b><small>iPhone · Android · APK</small></span>
+      <span class="install-guide-chevron" aria-hidden="true">▾</span>
+    </summary>
+    <div class="install-auth-body">
+      <div class="install-benefits install-auth-benefits" aria-label="Install benefits">
+        <span>✓ Completely free</span><span>✓ No Play Store needed</span><span>✓ Updates automatically</span>
+      </div>
+      ${(isStandalone() || deferredInstall) ? installButtonHtml() : ''}
+      <div class="install-section-head install-auth-section-head"><b>Choose your phone</b><small>Follow only the card for your phone.</small></div>
+      ${iphoneInstallCardHtml()}
+      ${androidChromeInstallCardHtml()}
+      ${androidAppHtml()}
+      <p class="install-footnote">Your account stays the same everywhere. Sign in with the same email on the home-screen app, Android app and website.</p>
+    </div>
   </details>`;
+}
+function installPageHtml() {
+  return `<section class="card install-hero" aria-labelledby="install-page-title">
+      <img src="/icon-192.png" alt="" class="install-hero-icon">
+      <div class="install-hero-copy">
+        <span class="install-eyebrow">Free · No ads</span>
+        <h2 id="install-page-title">Install SabkaSplit</h2>
+        <p>Put SabkaSplit on your home screen for faster access to your lists and balances.</p>
+      </div>
+      <div class="install-benefits" aria-label="Install benefits">
+        <span>✓ Completely free</span><span>✓ No Play Store needed</span><span>✓ Updates automatically</span>
+      </div>
+      ${installButtonHtml()}
+    </section>
+    <div class="install-section-head"><b>Choose your phone</b><small>Follow only the card for your phone.</small></div>
+    ${iphoneInstallCardHtml()}
+    ${androidChromeInstallCardHtml()}
+    ${androidAppHtml(true)}
+    <p class="install-footnote">Your account stays the same everywhere. Sign in with the same email on the home-screen app, Android app and website.</p>`;
 }
 
 // ---------- boot ----------
@@ -1061,6 +1151,8 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
   </div>`;
   const go = (id, m) => { const el = document.getElementById(id); if (el) el.onclick = (e) => { e.preventDefault(); renderAuth(m); }; };
   go('to-login', 'login'); go('to-signup', 'signup'); go('to-recover', 'recover'); go('to-forgot', 'forgot');
+  const authInstallBtn = document.getElementById('install-app');
+  if (authInstallBtn) authInstallBtn.onclick = doInstall;
   bindEyeToggles();
   const form = document.getElementById('authform');
   if (lockSeconds > 0) {
@@ -1645,6 +1737,88 @@ function donutChart({ title, centerLabel, centerValue, items, emptyText }) {
     </div>
   </div>`;
 }
+
+function paymentUpiStatus(d, p) {
+  const receiver = d.members.find((m) => m.id === p.to_id);
+  const receiverName = p.to_id === state.me.id ? 'Your' : `${displayFirstName(receiver?.name || 'Receiver')}'s`;
+  const upiId = p.to_id === state.me.id ? state.me.upi_id : receiver?.upi_id;
+  return window.TKBalances.validUpiId(upiId)
+    ? `UPI ID added · ${upiId}`
+    : `${receiverName} UPI ID not added yet`;
+}
+function settlementPaymentCard(d, p, pendingPaise = 0, { showList = false } = {}) {
+  const B = window.TKBalances;
+  const toM = d.members.find((m) => m.id === p.to_id);
+  const action = B.settlementAction({
+    payment: p, meId: state.me.id,
+    receiverUpiId: toM?.upi_id, viewerUpiId: state.me.upi_id, pendingPaise,
+  });
+  const mineCls = p.from_id === state.me.id ? 'neg' : p.to_id === state.me.id ? 'pos' : 'zero';
+  const word = p.from_id === state.me.id ? 'you pay' : p.to_id === state.me.id ? 'you receive' : 'between them';
+  const firstName = esc(displayFirstName(toM?.name || 'They'));
+  const key = `${d.list.id}|${p.from_id}|${p.to_id}|${p.amount_paise}`;
+  let actionHtml = '';
+  if (action.kind === 'pay-upi') {
+    actionHtml = `<span class="bal-note muted">Scan QR or open your UPI app — amount stays exact.</span>
+      <span class="bal-btns"><button class="btn bal-btn pay-cta" data-pay="${key}">Pay by UPI</button>
+      <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button>
+      <button class="btn ghost bal-btn" data-pay="${key}">Mark paid another way</button></span>`;
+  } else if (action.kind === 'ask-upi') {
+    actionHtml = `<span class="bal-note muted"><b>${firstName}</b> ${action.message}, so no QR can be made yet.</span>
+      <span class="bal-btns">
+        <button class="btn secondary bal-btn" data-remind-upi="${key}">Remind / Ask UPI</button>
+        <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button>
+        <button class="btn ghost bal-btn" data-pay="${key}">Mark paid another way</button>
+      </span>`;
+  } else if (action.kind === 'show-qr') {
+    actionHtml = `<span class="bal-note muted">Show your QR — they scan and pay the exact amount.</span>
+      <span class="bal-btns"><button class="btn bal-btn pay-cta" data-show-qr="${key}">Show QR</button>
+      <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
+  } else if (action.kind === 'add-upi') {
+    actionHtml = `<span class="bal-note muted">${action.message}</span>
+      <span class="bal-btns"><button class="btn bal-btn pay-cta" data-add-upi="1">Add your UPI ID</button>
+      <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
+  } else if (action.kind === 'waiting') {
+    actionHtml = `<span class="bal-note muted">${action.message}</span>
+      <span class="bal-btns"><button class="btn secondary bal-btn" disabled>${action.label}</button>
+      <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
+  }
+  const meta = showList
+    ? `<div class="pay-meta"><span>List: <b>${esc(d.list.name)}</b></span><span aria-hidden="true">·</span><span>${esc(paymentUpiStatus(d, p))}</span></div>`
+    : '';
+  return `<div class="card bal-card payment-full-card${action.thirdParty ? ' third' : ''}">
+    <div class="bal-flow bal-flow-compact"><div class="bal-people">${balPerson(d, p.from_id)}<span class="bal-arrow">→</span>${balPerson(d, p.to_id)}</div>
+      <div class="bal-amt-wrap">${balAmount(p.amount_paise, mineCls)}<span class="bal-word">${word}</span></div></div>
+    ${meta}
+    ${pendingPaise ? `<div class="bal-status"><span class="bal-pill wait">⏳ ${rs(pendingPaise)} pending confirmation</span></div>` : ''}
+    ${actionHtml ? `<div class="bal-actions">${actionHtml}</div>` : ''}
+  </div>`;
+}
+function pendingSettlementCard(d, s, { showList = false } = {}) {
+  const mine = s.to_id === state.me.id ? 'pos' : s.from_id === state.me.id ? 'neg' : '';
+  const word = s.to_id === state.me.id ? 'you receive' : s.from_id === state.me.id ? 'you paid' : 'between them';
+  const receiver = d.members.find((m) => m.id === s.to_id);
+  const marked = s.created_at ? `Marked paid ${fmtDateTime(s.created_at)}` : 'Marked paid';
+  const meta = showList
+    ? `<div class="pay-meta"><span>List: <b>${esc(d.list.name)}</b></span><span aria-hidden="true">·</span><span>${esc(marked)}</span><span aria-hidden="true">·</span><span>${esc(paymentUpiStatus(d, s))}</span></div>`
+    : '';
+  return `<div class="card bal-card pending payment-full-card${s.to_id === state.me.id ? ' confirm-card' : ''}">
+    <div class="bal-flow bal-flow-compact"><div class="bal-people">${balPerson(d, s.from_id)}<span class="bal-arrow">→</span>${balPerson(d, s.to_id)}</div>
+      <div class="bal-amt-wrap">${balAmount(s.amount_paise, mine)}<span class="bal-word">${word}</span></div></div>
+    ${meta}
+    <div class="bal-actions">
+      <span class="bal-pill wait">⏳ Pending confirmation</span>
+      ${s.to_id === state.me.id ? `<span class="bal-btns">
+        <button class="btn bal-btn" data-confirm="${d.list.id}|${s.id}">Received ✓</button>
+        <button class="btn danger bal-btn" data-reject="${d.list.id}|${s.id}">Not received</button>
+        <button class="btn ghost bal-btn" data-copy-amount="${s.amount_paise}">Copy amount</button></span>`
+        : `<span class="muted bal-note">${s.from_id === state.me.id
+          ? `Waiting for ${esc(displayFirstName(receiver?.name || 'the receiver'))} to confirm receipt.`
+          : 'Waiting for the receiver to confirm.'}</span>
+          <span class="bal-btns"><button class="btn ghost bal-btn" data-copy-amount="${s.amount_paise}">Copy amount</button></span>`}
+    </div>
+  </div>`;
+}
 function viewBalance(d) {
   const B = window.TKBalances;
   const myNet = d.balances.find((b) => b.member_id === state.me.id)?.net_paise || 0;
@@ -1678,65 +1852,10 @@ function viewBalance(d) {
 
   const pendingHtml = pending.length ? `
     <div class="datehead">⏳ Waiting for confirmation</div>
-    ${pending.map((s) => {
-      const mine = s.to_id === state.me.id ? 'pos' : s.from_id === state.me.id ? 'neg' : '';
-      const word = s.to_id === state.me.id ? 'you receive' : s.from_id === state.me.id ? 'you paid' : 'between them';
-      return `<div class="card bal-card pending">
-        <div class="bal-flow bal-flow-compact"><div class="bal-people">${balPerson(d, s.from_id)}<span class="bal-arrow">→</span>${balPerson(d, s.to_id)}</div>
-          <div class="bal-amt-wrap">${balAmount(s.amount_paise, mine)}<span class="bal-word">${word}</span></div></div>
-        <div class="bal-actions">
-          <span class="bal-pill wait">⏳ Pending confirmation</span>
-          ${s.to_id === state.me.id ? `<span class="bal-btns">
-            <button class="btn bal-btn" data-confirm="${s.id}">Received ✓</button>
-            <button class="btn danger bal-btn" data-reject="${s.id}">Not received</button></span>`
-            : `<span class="muted bal-note">${s.from_id === state.me.id
-              ? `Waiting for ${esc(displayFirstName(memberName(s.to_id)))} to confirm receipt.`
-              : 'Waiting for the receiver to confirm.'}</span>`}
-        </div>
-      </div>`;
-    }).join('')}` : '';
-
-  const paymentHtml = payments.length ? payments.map((p) => {
-    const toM = d.members.find((m) => m.id === p.to_id);
-    const pendingPaise = pendingFor(p);
-    const action = B.settlementAction({
-      payment: p, meId: state.me.id,
-      receiverUpiId: toM?.upi_id, viewerUpiId: state.me.upi_id, pendingPaise,
-    });
-    const mineCls = p.from_id === state.me.id ? 'neg' : p.to_id === state.me.id ? 'pos' : 'zero';
-    const word = p.from_id === state.me.id ? 'you pay' : p.to_id === state.me.id ? 'you receive' : 'between them';
-    const firstName = esc(displayFirstName(toM?.name || 'They'));
-    let actionHtml = '';
-    if (action.kind === 'pay-upi') {
-      actionHtml = `<span class="bal-note muted">Scan QR or open your UPI app — amount stays exact.</span>
-        <span class="bal-btns"><button class="btn bal-btn pay-cta" data-pay="${p.from_id}|${p.to_id}|${p.amount_paise}">Pay by UPI</button></span>`;
-    } else if (action.kind === 'ask-upi') {
-      actionHtml = `<span class="bal-note muted"><b>${firstName}</b> ${action.message}, so no QR can be made yet.</span>
-        <span class="bal-btns">
-          <button class="btn secondary bal-btn" data-remind-upi="${p.from_id}|${p.to_id}|${p.amount_paise}">Remind / Ask UPI</button>
-          <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button>
-          <button class="btn ghost bal-btn" data-pay="${p.from_id}|${p.to_id}|${p.amount_paise}">Mark paid another way</button>
-        </span>`;
-    } else if (action.kind === 'show-qr') {
-      actionHtml = `<span class="bal-note muted">Show your QR — they scan and pay the exact amount.</span>
-        <span class="bal-btns"><button class="btn bal-btn pay-cta" data-show-qr="${p.from_id}|${p.to_id}|${p.amount_paise}">Show QR</button></span>`;
-    } else if (action.kind === 'add-upi') {
-      actionHtml = `<span class="bal-note muted">${action.message}</span>
-        <span class="bal-btns"><button class="btn bal-btn pay-cta" data-add-upi="1">Add your UPI ID</button></span>`;
-    } else if (action.kind === 'waiting') {
-      actionHtml = `<span class="bal-note muted">${action.message}</span>
-        <span class="bal-btns"><button class="btn secondary bal-btn" disabled>${action.label}</button></span>`;
-    }
-    return `<div class="card bal-card${action.thirdParty ? ' third' : ''}">
-      <div class="bal-flow bal-flow-compact"><div class="bal-people">${balPerson(d, p.from_id)}<span class="bal-arrow">→</span>${balPerson(d, p.to_id)}</div>
-        <div class="bal-amt-wrap">${balAmount(p.amount_paise, mineCls)}<span class="bal-word">${word}</span></div></div>
-      ${pendingPaise ? `<div class="bal-status"><span class="bal-pill wait">⏳ ${rs(pendingPaise)} pending confirmation</span></div>` : ''}
-      ${actionHtml ? `<div class="bal-actions">${actionHtml}</div>` : ''}
-    </div>`;
-  }).join('')
+    ${pending.map((s) => pendingSettlementCard(d, s)).join('')}` : '';
+  const paymentHtml = payments.length ? payments.map((p) => settlementPaymentCard(d, p, pendingFor(p))).join('')
     : `<div class="card bal-settled"><div class="bal-settled-ic">🎉</div>
         <b>All settled ✓</b><p class="muted">Nobody owes anything in this list.</p></div>`;
-
   const memberItems = memberRows.map((b, i) => {
     const m = d.members.find((x) => x.id === b.member_id);
     const name = b.member_id === state.me.id ? 'You' : (m?.name || '?');
@@ -1889,16 +2008,16 @@ function viewFriends() {
         <b class="username" title="@${esc(state.me.username || '')}">@${esc(state.me.username || '')}</b></span>
       <button class="btn secondary username-copy" id="copy-username">Copy</button>
     </div>
-    <div class="card friend-search-note">
-      ${r ? (r.error ? `<p class="muted">${esc(r.error)}</p>` : `
+    ${r ? `<div class="card friend-search-note">
+      ${r.error ? `<p class="muted">${esc(r.error)}</p>` : `
         <div class="payrow personrow"><div class="personinfo">${personMain(r.user)}</div>
           ${r.relation === 'none' ? `<button class="btn" data-friend-req="${esc(r.user.username)}">Add friend</button>`
             : r.relation === 'friend' ? '<span class="pos nowrap">Friends ✓</span>'
             : r.relation === 'pending_out' ? '<span class="muted nowrap">Request sent</span>'
             : r.relation === 'pending_in' ? `<button class="btn" data-friend-accept="${r.user.id}">Accept</button>`
             : '<span class="muted nowrap">This is you</span>'}
-        </div>`) : '<p class="muted">Ask your friend for their SabkaSplit username and search it exactly.</p>'}
-    </div>
+        </div>`}
+    </div>` : ''}
     ${f.incoming.length ? `<div class="datehead">Friend requests</div>
       ${f.incoming.map((u) => `<div class="card friend-card"><div class="personinfo">${personMain(u)}</div>
         <div class="personactions"><button class="btn" data-friend-accept="${u.id}">Accept</button>
@@ -1985,23 +2104,33 @@ function openListMembersSheet() {
 
 function viewPayments() {
   const details = state.allDetails || [];
-  const confirmRows = [], toPayRows = [], pendingRows = [];
+  const confirmRows = [], toPayRows = [], toReceiveRows = [], pendingRows = [];
   for (const d of details) {
-    const nameOf = (id) => d.members.find((m) => m.id === id)?.name || '?';
-    for (const s of d.settlements.filter((x) => x.status === 'paid')) {
-      const row = { d, fromId: s.from_id, toId: s.to_id, fromName: nameOf(s.from_id), toName: nameOf(s.to_id), amount: s.amount_paise };
-      if (s.to_id === state.me.id) confirmRows.push(row); else pendingRows.push(row);
+    const pending = d.settlements.filter((x) => x.status === 'paid');
+    const pendingFor = (p) => pending
+      .filter((x) => x.from_id === p.from_id && x.to_id === p.to_id)
+      .reduce((sum, x) => sum + x.amount_paise, 0);
+    for (const s of pending) {
+      if (s.to_id === state.me.id) confirmRows.push({ d, s });
+      else if (s.from_id !== state.me.id
+        || !d.payments.some((p) => p.from_id === s.from_id && p.to_id === s.to_id)) {
+        pendingRows.push({ d, s });
+      }
     }
-    for (const p of d.payments.filter((x) => x.from_id === state.me.id)) {
-      toPayRows.push({ d, fromId: p.from_id, toId: p.to_id, fromName: nameOf(p.from_id), toName: nameOf(p.to_id), amount: p.amount_paise });
+    for (const p of d.payments) {
+      const row = { d, p, pendingPaise: pendingFor(p) };
+      if (p.from_id === state.me.id) toPayRows.push(row);
+      else if (p.to_id === state.me.id) toReceiveRows.push(row);
     }
   }
-  const totalToPay = toPayRows.reduce((sum, r) => sum + r.amount, 0);
-  const flow = (r, word) => `
-      <span class="pay-flow">${avatar(r.fromName)}<span class="pay-flow-name">${esc(r.fromId === state.me.id ? 'You' : r.fromName)}</span>
-        <span class="pay-arrow" aria-hidden="true">→</span>${avatar(r.toName)}<span class="pay-flow-name">${esc(r.toId === state.me.id ? 'You' : r.toName)}</span></span>
-      <span class="pay-right"><b>${rs(r.amount)}</b><small>${word} · ${esc(r.d.list.name)}</small></span>`;
-  const nothing = !confirmRows.length && !toPayRows.length && !pendingRows.length;
+  const byAmount = (a, b) => (b.p?.amount_paise || b.s?.amount_paise || 0)
+    - (a.p?.amount_paise || a.s?.amount_paise || 0);
+  confirmRows.sort(byAmount); toPayRows.sort(byAmount);
+  toReceiveRows.sort(byAmount); pendingRows.sort(byAmount);
+  const totalToPay = toPayRows.reduce((sum, r) => sum + r.p.amount_paise, 0);
+  const totalToReceive = toReceiveRows.reduce((sum, r) => sum + r.p.amount_paise, 0);
+  const nothing = !confirmRows.length && !toPayRows.length
+    && !toReceiveRows.length && !pendingRows.length;
   return `
     <div class="stickyhead payments-sticky"><div class="topline payments-topline">
       <span class="hello grow">Payments</span>
@@ -2010,18 +2139,18 @@ function viewPayments() {
     <section class="payments-summary" aria-label="Payments summary">
       <span class="payments-summary-label">Total to pay</span>
       <strong>${rs(totalToPay)}</strong>
-      <span>${toPayRows.length} to pay · ${confirmRows.length} to confirm</span>
+      <span>${toPayRows.length} to pay · ${toReceiveRows.length} to receive${totalToReceive ? ` (${rs(totalToReceive)})` : ''} · ${confirmRows.length} to confirm</span>
     </section>
     ${nothing ? emptyState('✅', 'Nothing to pay', 'Nothing to pay, nothing to confirm ✓') : ''}
     ${confirmRows.length ? `<div class="datehead confirm-head">⏳ To confirm (${confirmRows.length})</div>
-      ${confirmRows.map((r) => `<button type="button" class="card pay-card confirm-card" data-open-list-settle="${r.d.list.id}"
-        aria-label="Open ${esc(r.d.list.name)} settle up to confirm ${rs(r.amount)} from ${esc(r.fromName)}">${flow(r, 'confirm receipt')}</button>`).join('')}` : ''}
+      ${confirmRows.map((r) => pendingSettlementCard(r.d, r.s, { showList: true })).join('')}` : ''}
     ${toPayRows.length ? `<div class="datehead">To pay (${toPayRows.length})</div>
-      ${toPayRows.map((r) => `<button type="button" class="card pay-card" data-open-list-settle="${r.d.list.id}"
-        aria-label="Open ${esc(r.d.list.name)} settle up to pay ${rs(r.amount)} to ${esc(r.toName)}">${flow(r, 'you pay')}</button>`).join('')}` : ''}
-    ${pendingRows.length ? `<div class="datehead">Pending confirmation</div>
-      ${pendingRows.map((r) => `<button type="button" class="card pay-card" data-open-list-settle="${r.d.list.id}"
-        aria-label="Open ${esc(r.d.list.name)} settle up">${flow(r, 'pending')}</button>`).join('')}` : ''}`;
+      ${toPayRows.map((r) => settlementPaymentCard(r.d, r.p, r.pendingPaise, { showList: true })).join('')}` : ''}
+    ${toReceiveRows.length ? `<div class="datehead">To receive (${toReceiveRows.length})</div>
+      ${toReceiveRows.map((r) => settlementPaymentCard(r.d, r.p, r.pendingPaise, { showList: true })).join('')}` : ''}
+    ${pendingRows.length ? `<div class="datehead">Pending confirmation (${pendingRows.length})</div>
+      ${pendingRows.map((r) => pendingSettlementCard(r.d, r.s, { showList: true })).join('')}` : ''}
+    ${nothing ? '' : '<p class="muted bal-foot">Full payment options are shown here — no need to open the list. Money moves bank-to-bank by UPI; the app only keeps the accounts.</p>'}`;
 }
 
 async function loadActivity() {
@@ -2191,12 +2320,7 @@ function viewAccount() {
         <span class="account-row-main"><b>Payment reminders</b><small>A gentle nudge before you forget</small></span>
         <span class="account-pill">Coming soon</span></div>
     </div>`;
-  if (sub === 'install') return `${head}
-    <div class="card account-sub-card">
-      <div class="account-info-row"><img src="/icon-192.png" alt="" class="account-info-logo">
-        <span class="account-row-main"><b>Install SabkaSplit</b><small>Home-screen shortcut and Android app</small></span></div>
-      ${installButtonHtml()}${installGuideHtml()}
-    </div>`;
+  if (sub === 'install') return `${head}${installPageHtml()}`;
   if (sub === 'export') return `${head}
     <div class="card account-sub-card">
       <div class="account-info-row"><span class="account-row-icon" aria-hidden="true">${ICONS.export}</span>
@@ -2317,6 +2441,19 @@ function bindView() {
   });
   on('empty-add-expense', () => openEntrySheet());
   on('empty-goto-lists', () => { state.tab = 'lists'; render(); });
+  const detailForList = (id) => (state.allDetails || []).find((d) => d.list.id === id)
+    || state.listCache[id] || (state.list?.list.id === id ? state.list : null);
+  const activateListContext = (id) => {
+    const detail = detailForList(id);
+    if (detail) state.list = detail;
+    return detail;
+  };
+  const parsePaymentKey = (value) => {
+    const parts = String(value || '').split('|');
+    return parts.length === 4
+      ? { listId: parts[0], from: parts[1], to: parts[2], amt: Number(parts[3]) }
+      : { listId: state.list?.list.id, from: parts[0], to: parts[1], amt: Number(parts[2]) };
+  };
   $app.querySelectorAll('[data-open-list-settle]').forEach((el) => el.onclick = async () => {
     const id = el.dataset.openListSettle;
     const cached = state.listCache[id] || (state.list?.list.id === id ? state.list : null);
@@ -2338,8 +2475,9 @@ function bindView() {
     if (entry) openEntryDetail(entry);
   });
   $app.querySelectorAll('[data-pay]').forEach((b) => b.onclick = () => {
-    const [from, to, amt] = b.dataset.pay.split('|');
-    openPaySheet(from, to, Number(amt));
+    const { listId, from, to, amt } = parsePaymentKey(b.dataset.pay);
+    activateListContext(listId);
+    openPaySheet(from, to, amt, { returnTab: state.tab === 'payments' ? 'payments' : null });
   });
   $app.querySelectorAll('[data-copy-amount]').forEach((b) => b.onclick = async () => {
     const paise = Number(b.dataset.copyAmount);
@@ -2347,15 +2485,17 @@ function bindView() {
     catch { toast('Amount: ' + rs(paise)); }
   });
   $app.querySelectorAll('[data-remind-upi]').forEach((b) => b.onclick = async () => {
-    const [, to, amt] = b.dataset.remindUpi.split('|');
+    const { listId, to, amt } = parsePaymentKey(b.dataset.remindUpi);
+    activateListContext(listId);
     const toName = memberName(to);
-    const text = `Hi ${displayFirstName(toName)}, please add your UPI ID in SabkaSplit (Account tab) so I can pay you. List: "${state.list.list.name}" · Balance to settle: ${rs(Number(amt))}.`;
+    const text = `Hi ${displayFirstName(toName)}, please add your UPI ID in SabkaSplit (Account tab) so I can pay you. List: "${state.list.list.name}" · Balance to settle: ${rs(amt)}.`;
     try { await navigator.clipboard.writeText(text); toast('Reminder copied — paste it to ' + displayFirstName(toName)); }
     catch { toast(text); }
   });
   $app.querySelectorAll('[data-show-qr]').forEach((b) => b.onclick = () => {
-    const [from, to, amt] = b.dataset.showQr.split('|');
-    openReceiveQrSheet(from, to, Number(amt));
+    const { listId, from, to, amt } = parsePaymentKey(b.dataset.showQr);
+    activateListContext(listId);
+    openReceiveQrSheet(from, to, amt);
   });
   $app.querySelectorAll('[data-add-upi]').forEach((b) => b.onclick = () => {
     state.tab = 'account'; state.accountView = 'profile'; state.profileEdit = true; render();
@@ -2363,8 +2503,20 @@ function bindView() {
     input?.focus(); input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     toast('Add your UPI ID, then Save profile');
   });
-  $app.querySelectorAll('[data-confirm]').forEach((b) => b.onclick = () => settleAction(b.dataset.confirm, 'confirm'));
-  $app.querySelectorAll('[data-reject]').forEach((b) => b.onclick = () => settleAction(b.dataset.reject, 'reject'));
+  const parseSettlementKey = (value) => {
+    const parts = String(value || '').split('|');
+    return parts.length === 2
+      ? { listId: parts[0], id: parts[1] }
+      : { listId: state.list?.list.id, id: parts[0] };
+  };
+  $app.querySelectorAll('[data-confirm]').forEach((b) => b.onclick = () => {
+    const { listId, id } = parseSettlementKey(b.dataset.confirm);
+    settleAction(id, 'confirm', listId);
+  });
+  $app.querySelectorAll('[data-reject]').forEach((b) => b.onclick = () => {
+    const { listId, id } = parseSettlementKey(b.dataset.reject);
+    settleAction(id, 'reject', listId);
+  });
   on('install-app', doInstall);
   on('copy-username', async () => {
     try { await navigator.clipboard.writeText('@' + (state.me.username || '')); toast('Username copied: @' + state.me.username); }
@@ -2375,7 +2527,7 @@ function bindView() {
     const panel = $app.querySelector(`[data-friend-menu-panel="${b.dataset.friendMenu}"]`);
     const willOpen = panel && panel.hidden;
     closeOpenMenus();
-    if (willOpen) { panel.hidden = false; b.setAttribute('aria-expanded', 'true'); }
+    if (willOpen) { panel.hidden = false; b.setAttribute('aria-expanded', 'true'); positionMenuPanel(panel, b); }
   });
   on('empty-friend-search', () => {
     const q = document.getElementById('friend-q');
@@ -2453,7 +2605,7 @@ function bindView() {
     const panel = $app.querySelector(`[data-admin-menu-panel="${b.dataset.adminMenu}"]`);
     const willOpen = panel && panel.hidden;
     closeOpenMenus();
-    if (willOpen) { panel.hidden = false; b.setAttribute('aria-expanded', 'true'); }
+    if (willOpen) { panel.hidden = false; b.setAttribute('aria-expanded', 'true'); positionMenuPanel(panel, b); }
   });
   const adminSearch = document.getElementById('admin-search');
   if (adminSearch) adminSearch.oninput = () => {
@@ -2544,13 +2696,20 @@ function bindView() {
   });
 }
 
-async function settleAction(id, action) {
+async function settleAction(id, action, listId = state.list?.list.id) {
   if (!requireOnline('Settling up')) return;
+  const returnToPayments = state.tab === 'payments';
   try {
-    await api(`/api/lists/${state.list.list.id}/settlements/${id}/${action}`, { method: 'POST', body: {} });
-    await openList(state.list.list.id);
-    state.listTab = 'balance';
-    render();
+    await api(`/api/lists/${listId}/settlements/${id}/${action}`, { method: 'POST', body: {} });
+    if (returnToPayments) {
+      await refreshAllLists();
+      state.tab = 'payments';
+      render();
+    } else {
+      await openList(listId);
+      state.listTab = 'balance';
+      render();
+    }
     toast(action === 'confirm' ? 'Confirmed ✓' : 'Marked as not received');
   } catch (e) { toast(e.message); }
 }
@@ -2686,7 +2845,7 @@ function openEntryDetail(entry) {
   `);
   document.getElementById('detail-x').onclick = closeSheet;
   const menu = document.getElementById('detail-menu');
-  document.getElementById('detail-menu-btn').onclick = () => { menu.hidden = !menu.hidden; };
+  document.getElementById('detail-menu-btn').onclick = (e) => { menu.hidden = !menu.hidden; if (!menu.hidden) positionMenuPanel(menu, e.currentTarget); };
   menu.querySelectorAll('[data-detail-action]').forEach((btn) => {
     btn.onclick = async () => {
       const action = btn.dataset.detailAction;
@@ -2918,7 +3077,7 @@ function upiPayLink(upiId, name, amountPaise, note) {
   return `upi://pay?${params.toString()}`;
 }
 
-function openPaySheet(fromId, toId, remainingPaise) {
+function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
   const d = state.list;
   const to = d.members.find((m) => m.id === toId);
   let payPaise = remainingPaise;
@@ -2984,7 +3143,13 @@ function openPaySheet(fromId, toId, remainingPaise) {
           method: 'POST', body: { from_id: fromId, to_id: toId, amount_paise: payPaise },
         });
         closeSheet();
-        await openList(d.list.id); state.listTab = 'balance'; render();
+        if (returnTab === 'payments') {
+          await refreshAllLists();
+          state.tab = 'payments';
+          render();
+        } else {
+          await openList(d.list.id); state.listTab = 'balance'; render();
+        }
         toast('Marked as paid. Waiting for their confirmation.');
       } catch (e) { toast(e.message); }
     };

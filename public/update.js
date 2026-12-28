@@ -1,8 +1,9 @@
-// SabkaSplit update helpers. Browser (window.TKUpdate) + Node tests.
+// SabkaSplit update helpers. Browser (window.SSUpdate) + Node tests.
+// TKUpdate alias purane shell ke liye rakha hai; version prefix ab ss- hai.
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  if (root) root.TKUpdate = api;
+  if (root) { root.SSUpdate = api; root.TKUpdate = api; }
   return api;
 })(typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
   'use strict';

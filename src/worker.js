@@ -15,7 +15,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'tk-v1.12.28';
+const APP_VERSION = 'ss-v1.12.29';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -66,7 +66,7 @@ export default {
       h.set('permissions-policy', 'camera=(self), microphone=(), geolocation=()');
       h.set('content-security-policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
       // Update kabhi stale cache me na atke: SW + HTML hamesha revalidate,
-      // versioned JS/CSS (?v=tk-...) lambe samay tak cache ho sakte hain.
+      // versioned JS/CSS (?v=ss-...) lambe samay tak cache ho sakte hain.
       if (url.pathname === '/sw.js') {
         h.set('cache-control', 'no-cache, no-store, must-revalidate');
         h.set('service-worker-allowed', '/');

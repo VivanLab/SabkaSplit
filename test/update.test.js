@@ -4,22 +4,25 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-require('../public/update.js'); // globalThis.TKUpdate
-const TKUpdate = globalThis.TKUpdate;
+require('../public/update.js'); // globalThis.SSUpdate (+ TKUpdate alias)
+const TKUpdate = globalThis.SSUpdate;
 const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
 const worker = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
 
-test('update: version compare tk-v format me sahi hai', () => {
-  assert.deepEqual(TKUpdate.parseVersion('tk-v1.10.10'), [1, 10, 10]);
-  assert.equal(TKUpdate.compareVersions('tk-v1.10.10', 'tk-v1.10.6'), 1);
-  assert.equal(TKUpdate.compareVersions('tk-v1.10.6', 'tk-v1.10.10'), -1);
-  assert.equal(TKUpdate.compareVersions('tk-v2.0.0', 'tk-v1.99.99'), 1);
-  assert.equal(TKUpdate.compareVersions('tk-v1.12.28', 'tk-v1.12.28'), 0);
-  assert.equal(TKUpdate.compareVersions('tk-v1.12.28', 'tk-v1.10.10'), 1);
-  assert.equal(TKUpdate.isNewerVersion('garbage', 'tk-v1.10.10'), false);
+test('update: version compare ss-v format me sahi hai', () => {
+  assert.deepEqual(TKUpdate.parseVersion('ss-v1.10.10'), [1, 10, 10]);
+  assert.equal(TKUpdate.compareVersions('ss-v1.10.10', 'ss-v1.10.6'), 1);
+  assert.equal(TKUpdate.compareVersions('ss-v1.10.6', 'ss-v1.10.10'), -1);
+  assert.equal(TKUpdate.compareVersions('ss-v2.0.0', 'ss-v1.99.99'), 1);
+  assert.equal(TKUpdate.compareVersions('ss-v1.12.29', 'ss-v1.12.29'), 0);
+  assert.equal(TKUpdate.compareVersions('ss-v1.12.29', 'ss-v1.10.10'), 1);
+  assert.equal(TKUpdate.isNewerVersion('garbage', 'ss-v1.10.10'), false);
+  assert.equal(TKUpdate.compareVersions('ss-v1.12.29', 'tk-v1.12.28'), 1);
+  assert.equal(TKUpdate.isNewerVersion('ss-v1.12.29', 'tk-v1.12.28'), true);
+  assert.equal(globalThis.TKUpdate, TKUpdate);
 });
 
 test('update: auto-refresh sirf safe moment par', () => {
@@ -44,7 +47,7 @@ test('refresh: offline guard, SW update, sirf shell cache clear, queue safe', ()
   assert.ok(app.includes("toast('No internet — refresh needs connection')"));
   assert.ok(app.includes('swRegistration.update()'));
   assert.ok(app.includes("postMessage({ type: 'SKIP_WAITING' })"));
-  assert.ok(app.includes("keys.filter((k) => k.startsWith('tk-'))"));
+  assert.ok(app.includes("keys.filter((k) => /^(?:ss|tk)-v\\d/.test(k))"));
   assert.ok(app.includes('location.reload()'));
   assert.ok(!app.includes('indexedDB.deleteDatabase'), 'offline queue delete nahi hoga');
   assert.ok(!app.includes('localStorage.clear()'), 'snapshot/login state clear nahi hoga');
@@ -71,7 +74,7 @@ test('sw: skipWaiting, claim, old cache cleanup, HTML network-first, assets SWR'
   assert.ok(sw.includes('async function staleWhileRevalidate(event)'));
   assert.ok(sw.includes("e.request.mode === 'navigate'"));
   assert.ok(sw.includes("url.pathname.startsWith('/api/')"));
-  assert.ok(sw.includes("'/update.js?v=tk-v1.12.28'"));
+  assert.ok(sw.includes("'/update.js?v=ss-v1.12.29'"));
 });
 
 test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', () => {
@@ -80,11 +83,11 @@ test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', (
   assert.ok(worker.includes("'service-worker-allowed', '/'"));
   assert.ok(worker.includes("'no-cache, must-revalidate'"));
   assert.ok(worker.includes("'public, max-age=31536000, immutable'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
-  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.28'"));
-  assert.ok(index.includes('/update.js?v=tk-v1.12.28'));
-  assert.ok(index.includes('/app.js?v=tk-v1.12.28'));
-  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.28'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.29'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.29'"));
+  assert.ok(index.includes('/update.js?v=ss-v1.12.29'));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.29'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.29'"));
 });
 
 test('refresh: list ke andar + Activity header par bhi pill, shared helper', () => {

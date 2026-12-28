@@ -6,7 +6,7 @@
 (function (global) {
   'use strict';
 
-  var PAGE_W = 595.28, PAGE_H = 841.89, M = 42; // A4, points
+  var PAGE_W = 595.28, PAGE_H = 841.89, M = 36; // A4, points
   var BRAND = [0.09, 0.41, 0.76], BRAND_DARK = [0.06, 0.30, 0.61]; // trust blue #1769C2 / #0F4C9C
   var INK = [0.06, 0.16, 0.26], MUTED = [0.32, 0.40, 0.48];
   var GREEN = [0.082, 0.502, 0.239], RED = [0.863, 0.149, 0.149], GREY = MUTED;
@@ -102,13 +102,46 @@
     }
     function text(x, yTop, s, size, opts) {
       opts = opts || {};
-      var str = fit(s, size, opts.maxW || 10000, opts.bold);
+      var str = opts.noFit ? clean(s) : fit(s, size, opts.maxW || 10000, opts.bold);
       var tx = x;
       if (opts.align === 'right') tx = x - textWidth(str, size, opts.bold);
       else if (opts.align === 'center') tx = x - textWidth(str, size, opts.bold) / 2;
       ops.push('BT /' + (opts.bold ? 'F2' : 'F1') + ' ' + size + ' Tf ' + col(opts.color || INK)
         + ' rg ' + tx.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1) + ' Td (' + escPdf(str) + ') Tj ET');
       return str;
+    }
+    function fittedSize(s, preferred, maxW, bold, minimum) {
+      var size = preferred;
+      while (size > (minimum || 6.5) && textWidth(s, size, bold) > maxW) size -= 0.25;
+      return size;
+    }
+    function wrapLines(s, size, maxW, bold) {
+      var words = clean(s).split(' ').filter(Boolean);
+      if (!words.length) return [''];
+      var lines = [], line = '';
+      words.forEach(function (word) {
+        var candidate = line ? line + ' ' + word : word;
+        if (textWidth(candidate, size, bold) <= maxW) { line = candidate; return; }
+        if (line) lines.push(line);
+        while (textWidth(word, size, bold) > maxW && word.length > 1) {
+          var cut = word.length - 1;
+          while (cut > 1 && textWidth(word.slice(0, cut), size, bold) > maxW) cut--;
+          lines.push(word.slice(0, cut));
+          word = word.slice(cut);
+        }
+        line = word;
+      });
+      if (line) lines.push(line);
+      return lines;
+    }
+    function drawWrapped(x, yTop, s, size, maxW, opts) {
+      opts = opts || {};
+      var lines = wrapLines(s, size, maxW, opts.bold);
+      lines.forEach(function (line, i) {
+        text(x, yTop + i * (opts.lineHeight || size * 1.25), line, size,
+          Object.assign({}, opts, { noFit: true }));
+      });
+      return lines.length;
     }
     function newPage(first) {
       if (ops.length) pages.push(ops.join('\n'));
@@ -123,12 +156,11 @@
         text(PAGE_W - M, 40, 'Expense report', 12, { bold: true, color: [1, 1, 1], align: 'right' });
         text(PAGE_W - M, 58, genText, 9.5, { color: [0.82, 0.94, 0.91], align: 'right' });
         y = 116;
-        text(M, y, clean(data.list && data.list.name) || 'List', 19, { bold: true, maxW: PAGE_W - 2 * M });
-        y += 18;
-        text(M, y, members.length + (members.length === 1 ? ' person' : ' people') + ': '
+        y += (drawWrapped(M, y, clean(data.list && data.list.name) || 'List', 19,
+          PAGE_W - 2 * M, { bold: true, lineHeight: 23 }) - 1) * 23 + 18;
+        y += drawWrapped(M, y, members.length + (members.length === 1 ? ' person' : ' people') + ': '
           + members.map(function (m) { return clean(m.name); }).join(', '),
-          10, { color: MUTED, maxW: PAGE_W - 2 * M });
-        y += 16;
+          10, PAGE_W - 2 * M, { color: MUTED, lineHeight: 13 }) * 13 + 3;
       } else {
         rect(0, 0, PAGE_W, 34, BRAND);
         text(M, 22, 'SabkaSplit - ' + (clean(data.list && data.list.name) || 'List'),
@@ -164,13 +196,12 @@
       var x = M + i * (cardW + 8);
       rect(x, y, cardW, 52, i === 2 ? SOFT : CREAM);
       text(x + 10, y + 18, c[0].toUpperCase(), 7.5, { bold: true, color: MUTED });
-      text(x + 10, y + 40, c[1], 14, { bold: true, color: c[2], maxW: cardW - 18 });
+      text(x + 10, y + 40, c[1], fittedSize(c[1], 14, cardW - 18, true, 7), { bold: true, color: c[2], noFit: true });
     });
     y += 62;
-    text(M, y, balWord(myNet, 'me') + '  -  ' + entries.length
+    y += drawWrapped(M, y, balWord(myNet, 'me') + '  -  ' + entries.length
       + (entries.length === 1 ? ' entry' : ' entries') + ' in this report',
-      10, { color: balColor(myNet), bold: myNet !== 0 });
-    y += 8;
+      10, PAGE_W - 2 * M, { color: balColor(myNet), bold: myNet !== 0, lineHeight: 13 }) * 13 - 5;
 
     // Category mini chart (expenses only, top 5 + Other). Purely a visual
     // summary of the same entries below — totals above stay authoritative.
@@ -190,30 +221,37 @@
     if (catRows.length && totalSpent > 0) {
       heading('Category summary');
       var chartColors = [BRAND, [0.93, 0.35, 0.05], GREEN, [0.58, 0.20, 0.92], RED, GREY];
-      var labelW = 132, amountW = 118;
+      var labelW = 126, amountW = 132;
       var trackX = M + labelW, trackW = PAGE_W - 2 * M - labelW - amountW;
       catRows.forEach(function (row, i) {
-        ensure(22);
+        var labelLines = wrapLines(row.label, 9.5, labelW - 8).length;
+        ensure(Math.max(22, labelLines * 12 + 8));
         var pct = Math.round(row.value / totalSpent * 100);
-        text(M + 2, y + 3, row.label, 9.5, { maxW: labelW - 8 });
+        drawWrapped(M + 2, y + 3, row.label, 9.5, labelW - 8, { lineHeight: 12 });
         rect(trackX, y - 6, trackW, 9, SOFT);
         rect(trackX, y - 6, Math.max(3, trackW * row.value / totalSpent), 9,
           chartColors[i % chartColors.length]);
-        text(PAGE_W - M, y + 3, money(row.value) + '  ' + pct + '%', 9.5,
-          { bold: true, align: 'right', maxW: amountW });
-        y += 19;
+        var catAmount = money(row.value) + '  ' + pct + '%';
+        text(PAGE_W - M, y + 3, catAmount,
+          fittedSize(catAmount, 9.5, amountW, true, 6.5),
+          { bold: true, align: 'right', noFit: true });
+        y += Math.max(19, labelLines * 12 + 7);
       });
       y += 2;
     }
 
     heading('Member balances');
     balances.slice().sort(function (a, b) { return b.net_paise - a.net_paise; }).forEach(function (b) {
-      ensure(20);
-      text(M + 2, y, nameOf(b.member_id) + (b.member_id === me.id ? ' (you)' : ''), 10.5,
-        { maxW: 300 });
-      text(PAGE_W - M, y, balWord(b.net_paise, b.member_id === me.id ? 'me' : 'other'), 10.5,
-        { bold: true, color: balColor(b.net_paise), align: 'right' });
-      y += 8; line(M, y, PAGE_W - M); y += 13;
+      var balText = balWord(b.net_paise, b.member_id === me.id ? 'me' : 'other');
+      var balSize = fittedSize(balText, 10.5, 190, true, 7);
+      var nameW = PAGE_W - 2 * M - textWidth(balText, balSize, true) - 18;
+      var nameLines = wrapLines(nameOf(b.member_id) + (b.member_id === me.id ? ' (you)' : ''), 10.5, nameW).length;
+      ensure(nameLines * 13 + 12);
+      drawWrapped(M + 2, y, nameOf(b.member_id) + (b.member_id === me.id ? ' (you)' : ''),
+        10.5, nameW, { lineHeight: 13 });
+      text(PAGE_W - M, y, balText, balSize,
+        { bold: true, color: balColor(b.net_paise), align: 'right', noFit: true });
+      y += nameLines * 13 - 5; line(M, y, PAGE_W - M); y += 13;
     });
 
     heading('Who pays whom');
@@ -223,33 +261,41 @@
       y += 16;
     } else {
       payments.forEach(function (p) {
-        ensure(20);
         var mine = p.from_id === me.id ? RED : p.to_id === me.id ? GREEN : INK;
         var note = p.from_id === me.id ? '  (you pay)' : p.to_id === me.id ? '  (you receive)' : '';
-        text(M + 2, y, nameOf(p.from_id) + ' -> ' + nameOf(p.to_id) + note, 10.5, { maxW: 340 });
-        text(PAGE_W - M, y, money(p.amount_paise), 10.5,
-          { bold: true, color: mine, align: 'right' });
-        y += 8; line(M, y, PAGE_W - M); y += 13;
+        var payAmount = money(p.amount_paise);
+        var paySize = fittedSize(payAmount, 10.5, 150, true, 7);
+        var payNameW = PAGE_W - 2 * M - textWidth(payAmount, paySize, true) - 18;
+        var payLines = wrapLines(nameOf(p.from_id) + ' -> ' + nameOf(p.to_id) + note, 10.5, payNameW).length;
+        ensure(payLines * 13 + 12);
+        drawWrapped(M + 2, y, nameOf(p.from_id) + ' -> ' + nameOf(p.to_id) + note,
+          10.5, payNameW, { lineHeight: 13 });
+        text(PAGE_W - M, y, payAmount, paySize,
+          { bold: true, color: mine, align: 'right', noFit: true });
+        y += payLines * 13 - 5; line(M, y, PAGE_W - M); y += 13;
       });
     }
 
     heading('Entries');
-    // Columns (x offsets from left margin), total width = PAGE_W - 2M = 511.
+    // Columns (x offsets from left margin), total width = PAGE_W - 2M.
+    // Money columns are deliberately wide; text columns wrap instead of
+    // stealing width from amounts. Amounts also shrink, never ellipsis.
     var cols = [
-      { x: 0, w: 58, label: 'Date' },
-      { x: 62, w: 132, label: 'Description' },
-      { x: 198, w: 62, label: 'Category' },
-      { x: 264, w: 78, label: 'Paid by' },
-      { x: 346, w: 60, label: 'Amount', right: true },
-      { x: 410, w: 44, label: 'Your share', right: true },
-      { x: 458, w: 53, label: 'Lent/borr.', right: true },
+      { x: 0, w: 50, label: 'Date' },
+      { x: 53, w: 104, label: 'Description' },
+      { x: 160, w: 58, label: 'Category' },
+      { x: 221, w: 70, label: 'Paid by' },
+      { x: 294, w: 72, label: 'Amount', right: true },
+      { x: 369, w: 74, label: 'Your share', right: true },
+      { x: 446, w: 77, label: 'Lent/borrowed', right: true },
     ];
     function entriesHeader() {
       ensure(24);
       rect(M, y - 11, PAGE_W - 2 * M, 18, SOFT);
       cols.forEach(function (c) {
-        text(M + c.x + (c.right ? c.w : 2), y + 2, c.label, 8,
-          { bold: true, color: BRAND_DARK, align: c.right ? 'right' : 'left', maxW: c.w });
+        text(M + c.x + (c.right ? c.w : 2), y + 2, c.label,
+          fittedSize(c.label, 8, c.w - 2, true, 6.5),
+          { bold: true, color: BRAND_DARK, align: c.right ? 'right' : 'left', noFit: true });
       });
       y += 20;
     }
@@ -259,12 +305,10 @@
       y += 16;
     }
     entries.forEach(function (e, idx) {
-      if (y + 18 > PAGE_H - 48) { newPage(false); heading('Entries (continued)'); entriesHeader(); }
       var myShare = ((e.splits || []).find(function (s) { return s.member_id === me.id; }) || {}).amount_paise || 0;
       var mine = e.payer_id === me.id
         ? (e.type === 'income' ? -(e.amount_paise - myShare) : e.amount_paise - myShare)
         : (e.type === 'income' ? myShare : -myShare);
-      if (idx % 2 === 1) rect(M, y - 11, PAGE_W - 2 * M, 17, CREAM);
       var desc = clean(e.description) + (e.type !== 'expense' ? ' (' + e.type + ')' : '');
       var vals = [
         fmtDate(e.entry_date), desc, catLabel(e.category),
@@ -272,23 +316,35 @@
         money(e.amount_paise), money(myShare),
         mine === 0 ? '-' : (mine > 0 ? '+' : '-') + money(mine),
       ];
-      cols.forEach(function (c, i) {
-        text(M + c.x + (c.right ? c.w : 2), y + 2, vals[i], 8.7, {
-          align: c.right ? 'right' : 'left', maxW: c.w - 3,
-          bold: i === 4 || i === 6,
-          color: i === 6 ? balColor(mine) : INK,
+      var wrapped = vals.slice(0, 4).map(function (v, i) {
+        return wrapLines(v, 8.7, cols[i].w - 4);
+      });
+      var rowLines = Math.max.apply(null, wrapped.map(function (lines) { return lines.length; }));
+      var rowH = Math.max(17, rowLines * 11 + 6);
+      if (y + rowH > PAGE_H - 48) { newPage(false); heading('Entries (continued)'); entriesHeader(); }
+      if (idx % 2 === 1) rect(M, y - 11, PAGE_W - 2 * M, rowH, CREAM);
+      wrapped.forEach(function (lines, i) {
+        lines.forEach(function (lineText, lineIdx) {
+          text(M + cols[i].x + 2, y + 2 + lineIdx * 11, lineText, 8.7, { noFit: true });
         });
       });
-      y += 17;
+      [4, 5, 6].forEach(function (i) {
+        var c = cols[i];
+        text(M + c.x + c.w, y + 2, vals[i],
+          fittedSize(vals[i], 8.7, c.w - 3, i !== 5, 6.2), {
+            align: 'right', noFit: true, bold: i === 4 || i === 6,
+            color: i === 6 ? balColor(mine) : INK,
+          });
+      });
+      y += rowH;
     });
-
     ensure(44);
     y += 4; line(M, y, PAGE_W - M); y += 16;
     text(M + 2, y, 'Total spent (expenses)', 10.5, { bold: true });
-    text(PAGE_W - M, y, money(totalSpent), 11, { bold: true, align: 'right' });
+    text(PAGE_W - M, y, money(totalSpent), fittedSize(money(totalSpent), 11, 190, true, 7), { bold: true, align: 'right', noFit: true });
     y += 22;
-    text(M, y, 'Made with SabkaSplit - Split bills, not friendships. Free expense splitting, settle by UPI. '
-      + 'Amounts in Rs. (INR).', 8.5, { color: MUTED, maxW: PAGE_W - 2 * M });
+    drawWrapped(M, y, 'Made with SabkaSplit - Split bills, not friendships. Free expense splitting, settle by UPI. '
+      + 'Amounts in Rs. (INR).', 8.5, PAGE_W - 2 * M, { color: MUTED, lineHeight: 11 });
     pages.push(ops.join('\n'));
 
     // Assemble PDF objects with page numbers in a second pass footer.

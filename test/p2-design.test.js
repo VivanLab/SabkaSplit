@@ -25,7 +25,7 @@ test('p2 account: line icons, avatar hero, subpage menu rows, logo/version', () 
     'name="username"', 'name="upi_id"', 'id="copy-username"', 'id="profile-save"',
     'account-info-row', 'Locked', 'id="account-email"', 'Google login',
     'id="password-form"', 'id="delete-account"', 'account-danger-card',
-    'Install SabkaSplit', 'installButtonHtml()', 'installGuideHtml()',
+    'installPageHtml()',
     'account-export-btn', 'href="/api/me/export.json"', 'Export my data (JSON)',
     'account-info-hero', 'account-info-logo-lg', 'Split bills, not friendships.',
     'Free · No ads', '${VERSION}', 'refreshButtonHtml()',
@@ -102,7 +102,7 @@ test('p2 category filter: colored circles, count+amount, blue tick; entry picker
 });
 
 test('p2 UPI sheet: big amount+receiver, QR card, PIN line, Amount badlo, Pay vs Mark', () => {
-  const v = slice('function openPaySheet(fromId, toId, remainingPaise)',
+  const v = slice('function openPaySheet(fromId, toId, remainingPaise',
     '// Receiver side: apna QR dikhao');
   for (const x of ['upi-hero', 'Remaining to pay', 'upi-hero-amt">${rs(remainingPaise)}',
     'upi-hero-to', 'avatar(to?.name', 'qrbox upi-qr-card', 'data-qr="${esc(upiLink)}"',
@@ -126,9 +126,9 @@ test('p2 UPI sheet: big amount+receiver, QR card, PIN line, Amount badlo, Pay vs
     assert.ok(css.includes(x), x);
 });
 
-test('p2 version tk-v1.12.28, no-cut widths, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
-  assert.ok(css.includes('tk-v1.12.27 P2 design batch'));
+test('p2 version ss-v1.12.29, no-cut widths, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.29'"));
+  assert.ok(css.includes('ss-v1.12.27 P2 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));
   assert.ok(app.includes('openEntrySheet'));

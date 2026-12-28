@@ -79,8 +79,8 @@ test('perf markers: cache, instant open, lazy precache band, version', () => {
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   const workerSrc = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
-  assert.ok(workerSrc.includes("APP_VERSION = 'tk-v1.12.28'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.29'"));
+  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.29'"));
   assert.ok(app.includes('GET_CACHE_TTL_MS = 15000'));
   assert.ok(app.includes('invalidateGetCache'));
   assert.ok(app.includes("api('/api/activity')"));

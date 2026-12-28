@@ -142,3 +142,33 @@ test('new list: icon/colour saved, chosen friends are members and see the list',
   assert.equal(plain.data.list.color, '#2563eb');
   assert.equal(plain.data.list.member_count, 1);
 });
+
+test('pdf: large amounts and long names wrap/shrink, never ellipsis-cut', () => {
+  const TKPDF = loadPdf();
+  const longName = 'Rajat Chaudhary With A Very Long Family Name';
+  const entries = [
+    { entry_date: '2026-12-28', description: 'A very long hotel and dinner description that must wrap fully', category: 'bills', type: 'expense', payer_id: 'b', amount_paise: 966100, splits: [{ member_id: 'a', amount_paise: 322033 }, { member_id: 'b', amount_paise: 644067 }] },
+    { entry_date: '2026-12-28', description: 'Large booking', category: 'stay', type: 'expense', payer_id: 'a', amount_paise: 10000000000, splits: [{ member_id: 'a', amount_paise: 3333333333 }, { member_id: 'b', amount_paise: 6666666667 }] },
+  ];
+  const bytes = TKPDF.buildListPdfBytes({
+    list: { name: 'A Very Long List Name For PDF Wrapping Verification' },
+    me: { id: 'a', name: 'Dr Ashish Chaudhary' },
+    members: [{ id: 'a', name: 'Dr Ashish Chaudhary' }, { id: 'b', name: longName }],
+    balances: [{ member_id: 'a', net_paise: 6663446334 }, { member_id: 'b', net_paise: -6663446334 }],
+    payments: [{ from_id: 'b', to_id: 'a', amount_paise: 6663446334 }],
+    entries,
+    categoryLabels: { bills: 'Bills & Utilities', stay: 'Stay' },
+    generatedAt: new Date('2026-12-29T02:09:00'),
+  });
+  const text = pdfText(bytes);
+  for (const amount of ['Rs. 9,661', 'Rs. 3,220.33', '-Rs. 3,220.33',
+    'Rs. 10,00,00,000', 'Rs. 3,33,33,333.33', '+Rs. 6,66,66,666.67']) {
+    assert.ok(text.includes(`(${amount})`), `full amount visible: ${amount}`);
+  }
+  assert.doesNotMatch(text, /Rs\. [0-9,]+\.\.\./, 'no amount ellipsis');
+  assert.match(text, /\(Lent\/borrowed\)/, 'full header');
+  assert.match(text, /\(Your share\)/, 'full share header');
+  for (const part of ['(Rajat)', '(Chaudhary With)', '(A Very Long)', '(Family Name)']) {
+    assert.ok(text.includes(part), `long payer name wrapped, not cut: ${part}`);
+  }
+});

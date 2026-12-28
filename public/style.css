@@ -918,7 +918,7 @@ html[data-theme="light"] .sheet .panel{background:var(--bg)}
 .photoview-stage img.zoomed{transform:scale(2)}
 .danger-text{color:var(--red)}
 
-/* Entry Save pill + category picker (tk-v1.12.9 queued) */
+/* Entry Save pill + category picker (ss-v1.12.9 queued) */
 .sheethead.entry-head{grid-template-columns:44px 1fr auto}
 .save-pill{min-width:76px;height:44px;padding:0 18px;border:0;border-radius:999px;background:var(--cta-grad);color:var(--on-accent);font-size:16px;font-weight:900;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;box-shadow:var(--shadow)}
 .save-pill:disabled{opacity:.72;cursor:wait}
@@ -932,7 +932,7 @@ html[data-theme="light"] .sheet .panel{background:var(--bg)}
 .category-choice:active{background:var(--brand-soft)}
 @media (max-width:420px){.sheethead.entry-head{grid-template-columns:38px 1fr auto}.save-pill{min-width:70px;height:38px;padding:0 15px;font-size:15px}}
 
-/* Sign-in warning + install/Android guide (tk-v1.12.9 queued) */
+/* Sign-in warning + install/Android guide (ss-v1.12.9 queued) */
 .auth-warning{flex:none;text-align:center;color:var(--muted);font-size:12px;line-height:1.45;margin:10px 2px 0}
 .install-guide{flex:none;margin-top:10px;border:1px solid var(--line);border-radius:14px;background:var(--card);padding:10px 12px;font-size:13.5px;line-height:1.5;color:var(--ink)}
 .install-guide summary{font-weight:800;cursor:pointer;list-style:none;text-align:center}
@@ -950,7 +950,7 @@ body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{di
 .card .install-guide{margin:10px 0}
 
 
-/* Owner-only Admin accounts (tk-v1.12.9 local) */
+/* Owner-only Admin accounts (ss-v1.12.9 local) */
 .admin-card{overflow-x:clip}
 .admin-open{flex:none}
 .admin-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
@@ -970,7 +970,7 @@ body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{di
 .admin-link{margin-left:auto;flex:none;border:1px solid var(--brand);background:var(--brand-soft);color:var(--brand-dark);border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;font-weight:800;cursor:pointer}
 .admin-link:active{transform:scale(.97)}
 
-/* Category filter: Settle/Balances ke saath compact teesra tab (tk-v1.12.14 local) */
+/* Category filter: Settle/Balances ke saath compact teesra tab (ss-v1.12.14 local) */
 .mainbtns-3{grid-template-columns:.88fr 1.08fr 1.12fr;gap:6px}
 .mainbtns-3 .btn{min-height:40px;padding:7px 4px;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .category-filter-btn.active{background:var(--brand-grad);color:var(--on-accent);border-color:transparent}
@@ -981,7 +981,7 @@ body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{di
 .category-filter-row.selected{border-color:var(--brand);background:var(--brand-soft)}
 @media (max-width:380px){.mainbtns-3 .btn{font-size:12.5px;padding-inline:2px}}
 
-/* Account redesign (tk-v1.12.14): Splitser-style menu, SabkaSplit theme */
+/* Account redesign (ss-v1.12.14): Splitser-style menu, SabkaSplit theme */
 .account-profile-card{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:16px;margin:8px 0 14px;cursor:pointer;font:inherit;box-shadow:0 4px 18px rgba(0,0,0,.05)}
 .account-avatar{flex:none;width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:var(--brand-grad);color:#fff;font-size:21px;font-weight:900}
 .account-profile-main{flex:1;min-width:0}.account-profile-main b{display:block;font-size:19px;color:var(--navy);overflow-wrap:anywhere}.account-profile-main small{display:block;color:var(--muted);overflow-wrap:anywhere;margin-top:2px}
@@ -995,7 +995,7 @@ body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{di
 .account-free-note{text-align:center;margin:12px 8px 0}
 .account-back{flex:none}
 
-/* Inter typography + no-cut safety (tk-v1.12.16 local, no deploy).
+/* Inter typography + no-cut safety (ss-v1.12.16 local, no deploy).
    Self-hosted variable subsets; system fallback if font file kabhi fail ho.
    Hindi glyphs ke liye Noto Sans Devanagari, phir phone ka system font. */
 @font-face{font-family:"Inter";src:url("/fonts/inter-latin.woff2") format("woff2");
@@ -1059,7 +1059,7 @@ img,svg{max-width:100%}
   .bottombar .navsvg{width:22px;height:22px}
 }
 
-/* Settle up integrated + donut charts (tk-v1.12.16 local, no deploy) */
+/* Settle up integrated + donut charts (ss-v1.12.16 local, no deploy) */
 .mainbtns-2{grid-template-columns:1.25fr 1fr;gap:8px}
 .mainbtns-2 .btn{min-height:44px;padding:8px 6px;font-size:15px;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.2;min-width:0}
 .donut-card{padding:14px 12px}
@@ -1090,7 +1090,7 @@ img,svg{max-width:100%}
   .donut-center{inset:32px}
 }
 
-/* tk-v1.12.17 sticky shell fix: poora page scroll band, sirf beech ka
+/* ss-v1.12.17 sticky shell fix: poora page scroll band, sirf beech ka
    content (.wrap) scroll. Header usi ke andar sticky, footer viewport par
    fixed — dono scroll/rubber-band ke saath kabhi nahi khiskenge. */
 html,body{height:100%;overflow:hidden}
@@ -1104,7 +1104,7 @@ body:not(.auth-mode) #app>.wrap{height:100vh;height:100dvh;overflow-y:auto;overf
   bottom:calc(10px + env(safe-area-inset-bottom));z-index:40}
 @media (max-width:360px){.bottombar.floating-nav{left:8px;right:8px}}
 
-/* tk-v1.12.19 header flush-top fix: scroll container ki padding-top sticky
+/* ss-v1.12.19 header flush-top fix: scroll container ki padding-top sticky
    header ke upar khali patti chhodti thi, jisme scrolled content jhaankta
    tha. Padding-top 0 + header margin-top 0 + poora opaque background =
    header bilkul upar chipka, upar kuch nahi dikhega. */
@@ -1113,7 +1113,7 @@ body:not(.auth-mode) #app>.wrap{padding-top:0}
   -webkit-backdrop-filter:none;backdrop-filter:none;
   padding-top:calc(8px + env(safe-area-inset-top))}
 
-/* tk-v1.12.23 portrait counter-rotate: iOS Safari manifest orientation aur
+/* ss-v1.12.23 portrait counter-rotate: iOS Safari manifest orientation aur
    screen.orientation.lock() dono ignore karta hai, isliye phone landscape
    hote hi poora app shell ulta ghum jata hai — app user ke saamne hamesha
    portrait upright rehti hai, rotation zero. Fixed cheezein (footer, camera
@@ -1144,7 +1144,7 @@ body:not(.auth-mode) #app>.wrap{padding-top:0}
   .menu{max-width:calc(100dvh - 24px)}
 }
 
-/* tk-v1.12.25 Lists home redesign (local) */
+/* ss-v1.12.25 Lists home redesign (local) */
 .home-topline{align-items:center;flex-wrap:nowrap}
 .home-avatar{width:38px;height:38px;margin:0;border:0;font-size:13px;flex:none}
 .home-topline .hello{flex:1;min-width:0}
@@ -1188,7 +1188,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
 .entriescard .desc{font-weight:750;overflow-wrap:anywhere}
 .entriescard .amt{font-variant-numeric:tabular-nums}
 
-/* tk-v1.12.25 Settle up redesign (local, no deploy) */
+/* ss-v1.12.25 Settle up redesign (local, no deploy) */
 .settle-topline{flex-wrap:nowrap;gap:8px}
 .settle-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:7px;color:var(--navy);font-size:18px;line-height:1.2;white-space:nowrap}
 .settle-title b{flex:none}
@@ -1234,7 +1234,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .donut-legend-main span{font-size:10.5px}
 }
 
-/* tk-v1.12.26 P1 design batch (local, no deploy): Friends, Payments,
+/* ss-v1.12.26 P1 design batch (local, no deploy): Friends, Payments,
    Search, unified empty states. Design only — handlers/ids/data same. */
 .empty-state{text-align:center;padding:24px 16px;border-radius:18px}
 .empty-state-ic{width:58px;height:58px;margin:0 auto 10px;border-radius:50%;
@@ -1305,6 +1305,11 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
 .pay-right{flex:none;text-align:right;display:flex;flex-direction:column;gap:1px;line-height:1.25;font-variant-numeric:tabular-nums}
 .pay-right b{font-size:17px;white-space:nowrap}
 .pay-right small{color:var(--muted);font-size:12px;font-weight:650;overflow-wrap:anywhere;max-width:22ch}
+.payment-full-card{margin-bottom:9px}
+.payment-full-card .bal-person-text b{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.pay-meta{display:flex;flex-wrap:wrap;gap:2px 6px;margin-top:8px;color:var(--muted);
+  font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
+.pay-meta b{color:var(--ink)}
 
 /* Search */
 .search-topline{flex-wrap:nowrap;gap:8px}
@@ -1345,7 +1350,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .username-copy{padding-inline:13px}
 }
 
-/* tk-v1.12.27 P2 design batch (local, no deploy): Activity, Account
+/* ss-v1.12.27 P2 design batch (local, no deploy): Activity, Account
    subpages, Entry detail, Invite sheet, Category filter picker, UPI QR
    sheet. Design only — handlers/ids/amounts/payment logic same.
    Entry sheet + uska category dropdown/picker locked, yahan untouched. */
@@ -1550,7 +1555,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .upi-hero{padding:14px 10px 12px}
 }
 
-/* tk-v1.12.28 P3 design batch (local, no deploy): New list, Auth,
+/* ss-v1.12.29 P3 design batch (local, no deploy): New list, Auth,
    Scan/upload/crop/split receipt, Admin, Insights/History.
    Design only — handlers/ids/entry sheet layout, sticky shell, camera
    button and footer untouched. Text wraps, never cuts, light + dark. */
@@ -1748,3 +1753,173 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .admin-avatar{width:34px;height:34px}
   .insights-summary,.history-summary{padding:12px 11px}
 }
+
+/* ss-v1.12.29 Install app page (local, no deploy): English-only hero,
+   platform cards, exact action paths and numbered APK warning steps. */
+.install-hero{border-radius:22px;padding:18px 16px 16px;margin-top:10px;overflow:hidden;
+  background:linear-gradient(155deg,var(--brand-soft),var(--card) 72%);
+  border-color:color-mix(in srgb,var(--brand) 32%,var(--line))}
+.install-hero-icon{display:block;width:76px;height:76px;border-radius:20px;margin:0 auto 12px;
+  box-shadow:0 12px 28px rgba(194,65,12,.28)}
+.install-hero-copy{text-align:center;min-width:0}
+.install-eyebrow{display:inline-flex;padding:5px 10px;border-radius:999px;background:var(--card);
+  border:1px solid var(--line);color:var(--brand-dark);font-size:12px;font-weight:900;
+  letter-spacing:.04em;text-transform:uppercase}
+.install-hero-copy h2{margin:10px 0 5px;color:var(--navy);font-size:27px;line-height:1.15;overflow-wrap:anywhere}
+.install-hero-copy p{margin:0 auto;max-width:480px;color:var(--muted);font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.install-benefits{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin:14px 0}
+.install-benefits span{padding:7px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);
+  color:var(--brand-dark);font-size:12.5px;font-weight:800;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+.install-primary{width:100%;min-height:52px;font-size:16px}
+.install-status{display:flex;align-items:flex-start;gap:10px;padding:12px;border-radius:16px;
+  background:var(--card);border:1px solid var(--line);text-align:left;min-width:0}
+.install-status>span:first-child{flex:none;width:28px;height:28px;border-radius:50%;display:flex;
+  align-items:center;justify-content:center;background:var(--brand-soft);color:var(--brand-dark);font-weight:900}
+.install-status.installed>span:first-child{background:color-mix(in srgb,var(--green) 16%,var(--card));color:var(--green)}
+.install-status>span:last-child{min-width:0;display:flex;flex-direction:column;gap:2px}
+.install-status b{color:var(--navy);overflow-wrap:anywhere}
+.install-status small,.install-status-note{color:var(--muted);font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
+.install-status-note{margin:8px 2px 0;text-align:center}
+.install-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:18px 2px 2px;min-width:0}
+.install-section-head b{color:var(--navy);font-size:18px;overflow-wrap:anywhere}
+.install-section-head small{color:var(--muted);text-align:right;line-height:1.35;overflow-wrap:anywhere}
+.install-platform-card{border-radius:20px;padding:15px 14px;margin:10px 0}
+.install-card-head{display:flex;align-items:center;gap:11px;min-width:0}
+.install-card-head>span:last-child{min-width:0;display:flex;flex-direction:column;gap:1px}
+.install-card-head b{color:var(--navy);font-size:18px;line-height:1.25;overflow-wrap:anywhere}
+.install-card-head small{color:var(--muted);font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+.install-platform-badge{flex:none;min-width:58px;padding:8px 9px;border-radius:13px;text-align:center;
+  background:var(--brand-grad);color:#fff;font-size:13px;font-weight:900;line-height:1.2}
+.install-platform-badge.android{background:linear-gradient(135deg,#15803d,#166534)}
+.install-platform-badge.apk{background:var(--cta-grad)}
+.install-path{display:flex;align-items:center;gap:6px;margin:14px 0 4px;padding:10px;border-radius:15px;
+  background:var(--field);border:1px solid var(--line);min-width:0}
+.install-path>span{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:5px;
+  color:var(--navy);font-size:12.5px;font-weight:850;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+.install-path>i{flex:none;color:var(--brand-dark);font-style:normal;font-weight:900}
+.install-path svg,.install-mini-guide svg{flex:none;width:17px;height:17px;vertical-align:-3px}
+.install-dots{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;
+  border-radius:50%;background:var(--card);border:1px solid var(--line);color:var(--navy);font-size:18px;line-height:1}
+.install-steps{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:0}
+.install-step{display:flex;align-items:flex-start;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);min-width:0}
+.install-step:last-child{border-bottom:0;padding-bottom:2px}
+.install-step-number{flex:none;width:27px;height:27px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--brand-grad);color:#fff;font-size:13px;font-weight:900}
+.install-step-icon{flex:none;width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+  background:var(--brand-soft);color:var(--brand-dark)}
+.install-step-icon svg{width:20px;height:20px}
+.install-step-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.install-step-copy b{color:var(--navy);line-height:1.35;overflow-wrap:anywhere}
+.install-step-copy small{color:var(--muted);font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
+.install-card-note{margin:12px 0 0;padding:10px 11px;border-radius:13px;background:var(--brand-soft);
+  color:var(--brand-dark);font-size:13.5px;font-weight:700;line-height:1.45;overflow-wrap:anywhere}
+.install-apk-intro{margin:12px 0;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.install-download-btn{width:100%;min-height:52px;font-size:16px;text-decoration:none}
+.install-download-btn svg,.android-download svg{width:20px;height:20px;flex:none}
+.install-download-note{margin:7px 0 0;text-align:center;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.install-subhead{margin:17px 0 2px;color:var(--navy);font-size:16px;overflow-wrap:anywhere}
+.install-why{display:flex;align-items:flex-start;gap:10px;margin-top:13px;padding:12px;border-radius:15px;
+  background:color-mix(in srgb,var(--amber) 10%,var(--card));border:1px solid color-mix(in srgb,var(--amber) 35%,var(--line))}
+.install-why>span{flex:none;width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+  background:var(--card);color:var(--amber)}
+.install-why svg{width:20px;height:20px}
+.install-why p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
+.install-why b{color:var(--navy)}
+.install-footnote{margin:14px 4px 4px;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
+.install-mini-guide p{overflow-wrap:anywhere}
+.install-mini-guide .install-dots{width:20px;height:20px;font-size:16px;vertical-align:-5px}
+.android-app .install-warning-steps{margin-top:4px}
+@media (max-width:420px){
+  .install-hero{padding:16px 13px 14px}
+  .install-hero-copy h2{font-size:24px}
+  .install-section-head{align-items:flex-start;flex-direction:column;gap:2px}
+  .install-section-head small{text-align:left}
+  .install-path{gap:4px;padding:9px 7px}
+  .install-path>span{font-size:11.5px}
+  .install-platform-card{padding:14px 12px}
+}
+@media (max-width:360px){
+  .install-benefits span{font-size:11.5px;padding:6px 8px}
+  .install-platform-badge{min-width:52px;padding:7px 6px;font-size:12px}
+  .install-step{gap:8px}
+  .install-step-icon{width:31px;height:31px}
+  .install-path>i{font-size:13px}
+}
+
+/* ss-v1.12.29 login/signup install guide (local, no deploy): same cards,
+   exact paths and numbered steps as Install page, compact + expandable.
+   Closed by default; open guide scrolls internally so auth stays zero-scroll,
+   and the existing keyboard rule hides the whole guide while typing. */
+.auth-wrap>.install-guide-compact{flex:none;padding:0;overflow:hidden;border-radius:16px;
+  background:linear-gradient(155deg,var(--brand-soft),var(--card) 76%);
+  border-color:color-mix(in srgb,var(--brand) 30%,var(--line));box-shadow:var(--shadow)}
+.auth-wrap>.install-guide-compact>summary{display:flex;align-items:center;gap:10px;min-height:52px;
+  padding:7px 11px;text-align:left;cursor:pointer}
+.install-guide-summary-icon{flex:none;width:36px;height:36px;border-radius:12px;display:flex;
+  align-items:center;justify-content:center;background:var(--cta-grad);color:#fff}
+.install-guide-summary-icon svg{width:20px;height:20px}
+.install-guide-summary-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.install-guide-summary-copy b{color:var(--navy);font-size:14.5px;line-height:1.3;overflow-wrap:anywhere}
+.install-guide-summary-copy small{color:var(--muted);font-size:12px;font-weight:700;line-height:1.3}
+.auth-wrap>.install-guide-compact>summary .install-guide-chevron{width:28px;height:28px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--line)}
+.auth-wrap:has(>.install-guide-compact[open]){justify-content:flex-start}
+.auth-wrap:has(>.install-guide-compact[open]) .auth-warning{display:none}
+.auth-wrap>.install-guide-compact[open]{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.auth-wrap>.install-guide-compact[open]>summary{position:sticky;top:0;z-index:3;
+  background:linear-gradient(155deg,var(--brand-soft),var(--card) 82%);
+  border-bottom:1px solid var(--line)}
+.install-auth-body{padding:10px 10px 12px;min-width:0}
+.install-auth-benefits{margin:0 0 9px;gap:6px}
+.install-auth-benefits span{padding:6px 8px;font-size:11.5px}
+.install-auth-body .install-primary{min-height:48px}
+.install-auth-body .install-status{margin-bottom:9px;padding:10px}
+.install-auth-section-head{margin:9px 2px 0}
+.install-auth-section-head b{font-size:16px}
+.install-auth-body .install-platform-card{margin:8px 0;padding:12px 11px;border-radius:17px;box-shadow:none}
+.install-auth-body .install-card-head{gap:9px}
+.install-auth-body .install-card-head b{font-size:16px}
+.install-auth-body .install-platform-badge{min-width:54px;padding:7px 7px}
+.install-auth-body .install-path{margin-top:11px;padding:8px 7px;border-radius:13px}
+.install-auth-body .install-step{gap:8px;padding:9px 0}
+.install-auth-body .install-step-number{width:25px;height:25px}
+.install-auth-body .install-step-icon{width:31px;height:31px;border-radius:10px}
+.install-auth-body .install-step-copy small{font-size:12.5px}
+.install-auth-body .install-card-note{margin-top:10px;padding:9px 10px;font-size:12.5px}
+.install-auth-apk{margin:8px 0 0;padding:12px 11px;border:1px solid var(--line);border-radius:17px;background:var(--card)}
+.install-auth-apk .install-apk-intro{margin:10px 0;font-size:13.5px}
+.install-auth-apk .android-download{min-height:48px;padding:10px 12px;border:0;background:var(--cta-grad);
+  color:#fff;font-weight:900;white-space:normal;text-align:center;overflow-wrap:anywhere}
+.install-auth-apk .android-download:disabled{opacity:.72}
+.install-warning-guide{margin-top:9px;padding:0;overflow:hidden;border-radius:14px;background:var(--field)}
+.install-warning-guide>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  min-height:44px;padding:8px 11px;text-align:left;color:var(--navy)}
+.install-warning-guide .install-steps{padding:0 11px}
+.install-warning-guide .install-why{margin:10px 11px 11px;padding:10px}
+.install-auth-body .install-footnote{margin:11px 3px 1px;font-size:12.5px}
+@media (max-height:720px){
+  .auth-wrap>.install-guide-compact>summary{min-height:44px;padding:5px 9px}
+  .install-guide-summary-icon{width:32px;height:32px;border-radius:10px}
+  .install-guide-summary-copy small{display:none}
+}
+@media (max-width:360px){
+  .install-auth-body{padding:9px 8px 11px}
+  .install-auth-body .install-platform-card,.install-auth-apk{padding:11px 9px}
+  .install-auth-benefits span{font-size:11px;padding:5px 7px}
+  .install-guide-summary-copy b{font-size:14px}
+}
+
+/* ss-v1.12.29 menu popup fix (local, no deploy): card ke overflow-x:clip
+   se friend/admin menu agle card ke peeche kat raha tha. Menu wale card
+   overflow visible + open haal me sabse upar; neeche jagah na ho to
+   JS .menu-up lagakar menu button ke upar khulta hai. */
+.friend-card,.admin-card{overflow:visible}
+.friend-card{position:relative}
+.friend-card:has(.friend-menu:not([hidden])),
+.admin-account:has(.admin-menu:not([hidden])){position:relative;z-index:60}
+.friend-menu,.admin-menu{z-index:70}
+.friend-menu.menu-up,.admin-menu.menu-up{top:auto;bottom:calc(100% + 5px)}
+.detail-menu{z-index:70}
+.detail-menu.menu-up{top:auto;bottom:4px}
+.menu{z-index:70}

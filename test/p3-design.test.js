@@ -159,7 +159,7 @@ test('p3 pdf: category mini chart in bytes, summary kept, share message list nam
     'My balance in this list is settled.', 'const shareText = `Join "${d.list.name}" on SabkaSplit.',
     'encodeURIComponent(shareText)', 'navigator.clipboard.writeText(link)'])
     assert.ok(invite.includes(x), x);
-  assert.ok(app.includes('List: "${state.list.list.name}" · Balance to settle: ${rs(Number(amt))}'));
+  assert.ok(app.includes('List: "${state.list.list.name}" · Balance to settle: ${rs(amt)}'));
 });
 
 test('p3 insights/history: summary, category/member bars, History label kept accessible', () => {
@@ -179,9 +179,9 @@ test('p3 insights/history: summary, category/member bars, History label kept acc
     '.history-timeline .act-card{border-radius:18px}']) assert.ok(css.includes(x), x);
 });
 
-test('p3 version tk-v1.12.28, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
-  assert.ok(css.includes('tk-v1.12.28 P3 design batch'));
+test('p3 version ss-v1.12.29, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.29'"));
+  assert.ok(css.includes('ss-v1.12.29 P3 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));
   for (const x of ['openEntrySheet', 'id="sheet-save"', 'id="f-desc"', 'id="f-amount"',
