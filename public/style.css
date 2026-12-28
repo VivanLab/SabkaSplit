@@ -962,8 +962,31 @@ body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{di
 .admin-error{color:var(--danger,#dc2626);font-weight:700}
 @media (max-width:520px){.admin-stats{grid-template-columns:1fr 1fr}.admin-account{display:block}.admin-account-meta{text-align:left;margin-top:5px}}
 
-/* Admin bottom tab: sirf admin login par 6-item compact footer */
-.bottombar.floating-nav.has-admin{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 60px minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);padding:7px 5px}
-.bottombar.floating-nav.has-admin .navitem{font-size:10px;padding:5px 0 4px}
-.bottombar.floating-nav.has-admin .navsvg{width:22px;height:22px}
-.bottombar.floating-nav.has-admin .pluscircle{width:48px;height:48px}
+/* Admin link: Account header ke right side, sirf admin login */
+.admin-link{margin-left:auto;flex:none;border:1px solid var(--brand);background:var(--brand-soft);color:var(--brand-dark);border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;font-weight:800;cursor:pointer}
+.admin-link:active{transform:scale(.97)}
+
+/* Category filter: Settle/Balances ke saath compact teesra tab (tk-v1.12.13 local) */
+.mainbtns-3{grid-template-columns:1.08fr 1fr 1.08fr;gap:6px}
+.mainbtns-3 .btn{min-height:40px;padding:7px 4px;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.category-filter-btn.active{background:var(--brand-grad);color:var(--on-accent);border-color:transparent}
+.filter-chip-row{display:flex;margin-top:7px}
+.filter-chip{border:1px solid var(--line);background:var(--brand-soft);color:var(--ink);border-radius:999px;padding:6px 11px;font-size:13px;font-weight:700;cursor:pointer;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.category-filter-list{display:grid;gap:8px}
+.category-filter-row{min-height:50px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);font-size:15px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;text-align:left}
+.category-filter-row.selected{border-color:var(--brand,#ea580c);background:var(--brand-soft)}
+@media (max-width:380px){.mainbtns-3 .btn{font-size:12.5px;padding-inline:2px}}
+
+/* Account redesign (tk-v1.12.13): Splitser-style menu, SabkaSplit theme */
+.account-profile-card{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:16px;margin:8px 0 14px;cursor:pointer;font:inherit;box-shadow:0 4px 18px rgba(0,0,0,.05)}
+.account-avatar{flex:none;width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#fd7a2e,#c2410c);color:#fff;font-size:21px;font-weight:900}
+.account-profile-main{flex:1;min-width:0}.account-profile-main b{display:block;font-size:19px;color:var(--navy);overflow-wrap:anywhere}.account-profile-main small{display:block;color:var(--muted);overflow-wrap:anywhere;margin-top:2px}
+.account-menu{padding:4px 14px}
+.account-row{display:flex;align-items:center;gap:13px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);color:var(--ink);padding:15px 2px;cursor:pointer;font:inherit}
+.account-row:last-child{border-bottom:0}.account-row:active{opacity:.65}
+.account-row-icon{flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:var(--brand-soft);font-size:19px}
+.account-row-main{flex:1;min-width:0}.account-row-main b{display:block;font-size:16px;color:var(--navy)}.account-row-main small{display:block;color:var(--muted);margin-top:2px}
+.account-chevron{flex:none;color:var(--muted);font-size:27px;line-height:1}
+.account-logout{width:100%;margin-top:16px;padding:15px;font-size:16px}
+.account-free-note{text-align:center;margin:12px 8px 0}
+.account-back{flex:none}

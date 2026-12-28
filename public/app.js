@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, admin: null, adminLoading: false, adminError: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.10';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'tk-v1.12.13';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -980,7 +980,7 @@ async function openList(id, { listTab = 'entries', fresh = false } = {}) {
   }
   saveSnapshot();
   state.tab = 'list';
-  state.listTab = listTab; state.menuOpen = false;
+  state.listTab = listTab; state.menuOpen = false; state.categoryFilter = ''; state.searchCat = '';
 }
 
 // ---------- auth screens ----------
@@ -1212,7 +1212,7 @@ function render() {
   else if (state.tab === 'activity') body = viewActivity();
   else if (state.tab === 'admin' && state.me.is_admin) body = viewAdmin();
   else if (state.tab === 'account') body = viewAccount();
-  const on = (t) => (state.tab === t || (t === 'lists' && state.tab === 'list') ? 'on' : '');
+  const on = (t) => (state.tab === t || (t === 'lists' && state.tab === 'list') || (t === 'account' && state.tab === 'admin') ? 'on' : '');
   // ONE Add button only: the centre + is context-aware (see nav-plus below).
   // Inside a list, only the small scan button floats — no duplicate Add.
   const navIcon = (paths) => `<svg class="navsvg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
@@ -1220,7 +1220,6 @@ function render() {
     lists: navIcon('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none"/>'),
     friends: navIcon('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.7-3 2.8-4.5 5.5-4.5S13.8 16 14.5 19"/><path d="M15.5 5.4a3.2 3.2 0 0 1 0 5.9M17.8 14.8c1.5.7 2.4 2 2.8 4.2"/>'),
     activity: navIcon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
-    admin: navIcon('<path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/>'),
     account: navIcon('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.4-5.4 7-5.4s6.2 1.8 7 5.4"/>'),
     plus: navIcon('<path d="M12 5v14M5 12h14"/>'),
     camera: navIcon('<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h1.2l1.5-2h7.6l1.5 2h1.2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/>'),
@@ -1246,17 +1245,17 @@ function render() {
   const updateBar = state.updateVersion
     ? `<div class="updatebar"><span>✨ New version available</span><button type="button" id="update-refresh-btn" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>${state.refreshing ? '⟳ Refreshing…' : '⟳ Refresh'}</button></div>` : '';
   const html = `<div class="wrap">${offlineBar}${updateBar}${pendingBar}${body}</div>${addBar}
-    <nav class="bottombar floating-nav${state.me.is_admin ? ' has-admin' : ''}" aria-label="Primary">${navItem('lists', 'Lists')}${navItem('friends', 'Friends', state.friends?.incoming?.length || 0)}
+    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists')}${navItem('friends', 'Friends', state.friends?.incoming?.length || 0)}
       <button class="plus" id="nav-plus" aria-label="${plusContext.title}" title="${plusContext.title}">
         <span class="pluscircle">${NAV_ICONS.plus}</span><span class="pluslabel">${plusContext.label}</span>
-      </button>${navItem('activity', 'Activity')}${state.me.is_admin ? navItem('admin', 'Admin') : ''}${navItem('account', 'Account')}
+      </button>${navItem('activity', 'Activity')}${navItem('account', 'Account')}
     </nav>`;
   // Wahi screen dobara render ho to poora DOM todna/focus khona band.
   if (html === lastRenderedHtml && $app.firstElementChild && !$app.querySelector('.auth-wrap')) { persistRouteOnRender(); return; }
   lastRenderedHtml = html;
   $app.innerHTML = html;
   $app.querySelectorAll('[data-nav]').forEach((b) => b.onclick = () => {
-    state.tab = b.dataset.nav;
+    state.tab = b.dataset.nav; if (state.tab === 'account') state.accountView = '';
     render(); // instant from cache, refresh behind it
     const refresh = state.tab === 'lists' ? (isGetCacheFresh('/api/lists') ? null : loadLists())
       : state.tab === 'friends' ? (isGetCacheFresh('/api/friends') ? null : loadFriends())
@@ -1455,10 +1454,12 @@ function viewList() {
       ${refreshButtonHtml('refresh-right')}
     </div>
     ${pendingMine.length ? `<div class="note compact-note">💸 ${pendingMine.length} payment(s) waiting for your confirmation — tap <b>Balances</b>.</div>` : ''}
-    <div class="mainbtns">
+    <div class="mainbtns mainbtns-3">
       <button class="btn" id="settle-btn">Settle up</button>
       <button class="btn secondary" id="balances-btn">Balances</button>
+      <button class="btn secondary category-filter-btn ${state.categoryFilter ? 'active' : ''}" id="category-filter-btn" aria-haspopup="dialog">${state.categoryFilter ? `${CAT_ICON[state.categoryFilter] || '🧾'} ${esc(CAT_LABEL[state.categoryFilter] || state.categoryFilter)}` : 'Category'} <span aria-hidden="true">▾</span></button>
     </div>
+    ${state.categoryFilter ? (() => { const st = window.TKCategoryFilter?.categoryStats(d.entries).find((x) => x.category === state.categoryFilter); return `<div class="filter-chip-row"><button type="button" class="filter-chip" id="clear-category-filter">${CAT_ICON[state.categoryFilter] || '🧾'} ${esc(CAT_LABEL[state.categoryFilter] || state.categoryFilter)}${st ? ` · ${st.count} · ${rs(st.total_paise)}` : ''} <b>✕ Clear</b></button></div>`; })() : ''}
 `}</div>
     ${inner}`;
 }
@@ -1492,12 +1493,45 @@ function entryRow(e) {
   </div>`;
 }
 
+
+function openCategoryFilterPicker() {
+  if (!state.list) return;
+  const d = mergedListDetail(state.list);
+  const stats = window.TKCategoryFilter ? window.TKCategoryFilter.categoryStats(d.entries) : [];
+  const allCount = d.entries.length;
+  const allTotal = d.entries.reduce((sum, e) => sum + Math.abs(e.amount_paise || 0), 0);
+  document.getElementById('category-filter-picker')?.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'category-filter-picker';
+  wrap.className = 'category-picker';
+  wrap.innerHTML = `<div class="category-picker-panel" role="dialog" aria-modal="true" aria-label="Filter by category">
+    <div class="category-picker-head"><b>Filter by category</b>
+      <button type="button" class="round" id="category-filter-x" aria-label="Close category filter">✕</button></div>
+    <div class="category-filter-list">
+      <button type="button" class="category-filter-row ${!state.categoryFilter ? 'selected' : ''}" data-filter-category="">
+        <span>🧾 All categories</span><span class="muted">${allCount} · ${rs(allTotal)}</span></button>
+      ${stats.map((st) => `<button type="button" class="category-filter-row ${state.categoryFilter === st.category ? 'selected' : ''}" data-filter-category="${esc(st.category)}">
+        <span>${CAT_ICON[st.category] || '🧾'} ${esc(CAT_LABEL[st.category] || st.category)}</span><span class="muted">${st.count} · ${rs(st.total_paise)}</span></button>`).join('')}
+    </div></div>`;
+  document.body.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+  wrap.querySelector('#category-filter-x').onclick = close;
+  wrap.querySelectorAll('[data-filter-category]').forEach((btn) => {
+    btn.onclick = () => {
+      state.categoryFilter = btn.dataset.filterCategory || '';
+      state.searchCat = state.categoryFilter;
+      close(); render();
+    };
+  });
+}
+
 function viewEntries(d, showSearch) {
   const q = showSearch ? (state.searchQ || '').toLowerCase() : '';
-  const cat = showSearch ? (state.searchCat || '') : '';
+  const cat = state.categoryFilter || (showSearch ? (state.searchCat || '') : '');
   const entries = [...d.entries]
     .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || (b.created_at || 0) - (a.created_at || 0) || String(b.id).localeCompare(String(a.id)))
-    .filter((e) => (!q || e.description.toLowerCase().includes(q)) && (!cat || e.category === cat));
+    .filter((e) => (!q || e.description.toLowerCase().includes(q)) && (!cat || (e.category || 'other') === cat));
   const groups = [];
   for (const e of entries) {
     const label = dateGroupLabel(e.entry_date);
@@ -1515,7 +1549,7 @@ function viewEntries(d, showSearch) {
     ${entries.length ? groups.map((g) => `
       <div class="datehead">${g.label}</div>
       <div class="card entriescard">${g.items.map(entryRow).join('')}</div>`).join('')
-      : `<div class="card"><p class="muted">${showSearch ? 'No expenses match. Try another search.' : 'No expenses yet. Tap the <b>+</b> below to add an expense, or 📷 to scan a bill.'}</p></div>`}`;
+      : `<div class="card"><p class="muted">${(showSearch || cat) ? 'No expenses match this filter.' : 'No expenses yet. Tap the <b>+</b> below to add an expense, or 📷 to scan a bill.'}</p></div>`}`;
 }
 
 // ---------- Balances / Settle (v1.10.3) ----------
@@ -1915,80 +1949,49 @@ function viewAdmin() {
 function viewAccount() {
   const pref = themePref();
   const themeBtn = (v, label) => `<button type="button" class="chipbtn ${pref === v ? 'primary' : ''}" data-theme-pref="${v}">${label}</button>`;
-  return `<div class="stickyhead account-sticky"><div class="topline"><img src="/icon-192.png" alt="" class="minilogo">
-      <span class="hello">Account &amp; settings</span></div></div>
-
-    <div class="datehead profile-head"><span>Profile</span>
-      ${state.profileEdit ? '' : '<button type="button" class="chipbtn primary profile-edit-btn" id="profile-edit">✎ Edit</button>'}</div>
+  const sub = state.accountView || '';
+  const titles = { profile: 'Your profile', login: 'Login details', prefs: 'Preferences', install: 'Install app', export: 'Export data', info: 'Info' };
+  const head = sub
+    ? `<div class="stickyhead account-sticky"><div class="topline"><button type="button" class="iconbtn account-back" id="account-back" aria-label="Back to Account">←</button><span class="hello">${titles[sub] || 'Account'}</span></div></div>`
+    : `<div class="stickyhead account-sticky"><div class="topline"><img src="/icon-192.png" alt="" class="minilogo"><span class="hello">Account</span>${state.me.is_admin ? '<button type="button" class="admin-link" id="admin-link">Admin</button>' : ''}</div></div>`;
+  if (!sub) {
+    const row = (view, icon, label, note = '') => `<button type="button" class="account-row" data-account-view="${view}"><span class="account-row-icon" aria-hidden="true">${icon}</span><span class="account-row-main"><b>${label}</b>${note ? `<small>${note}</small>` : ''}</span><span class="account-chevron" aria-hidden="true">›</span></button>`;
+    return `${head}
+    <button type="button" class="account-profile-card" data-account-view="profile">
+      <span class="account-avatar">${esc(nameInitials(state.me.name))}</span>
+      <span class="account-profile-main"><b>${esc(state.me.name)}</b><small>${esc(state.me.email)}</small><small>@${esc(state.me.username || '')}</small></span>
+      <span class="account-chevron" aria-hidden="true">›</span>
+    </button>
+    <div class="card account-menu">
+      ${row('profile', '👤', 'Your profile', 'Name, username and UPI ID')}
+      ${row('login', '🔐', 'Login details', 'Email, password and close account')}
+      ${row('prefs', '🎨', 'Preferences', 'Light, dark or system theme')}
+      ${row('install', '📲', 'Install app', 'Phone shortcut and Android app')}
+      ${row('export', '⬇️', 'Export data', 'Download all your data as JSON')}
+      ${row('info', 'ℹ️', 'Info', 'Version, privacy and terms')}
+      <button type="button" class="account-row" id="tell-friend"><span class="account-row-icon" aria-hidden="true">💬</span><span class="account-row-main"><b>Tell a friend</b><small>Share the free SabkaSplit link</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
+    </div>
+    <button class="btn danger account-logout" id="logout">Log out</button>
+    <p class="muted account-free-note">Free, no ads, no premium. Money moves bank-to-bank by UPI outside the app; the app only keeps the accounts.</p>`;
+  }
+  if (sub === 'profile') return `${head}
+    <div class="datehead profile-head"><span>Profile</span>${state.profileEdit ? '' : '<button type="button" class="chipbtn primary profile-edit-btn" id="profile-edit">✎ Edit</button>'}</div>
     <form id="account-form" class="card${state.profileEdit ? ' editing' : ' viewing'}">
-      <label>Name</label>
-      <input name="name" value="${esc(state.me.name)}" required ${state.profileEdit ? '' : 'readonly'}>
+      <label>Name</label><input name="name" value="${esc(state.me.name)}" required ${state.profileEdit ? '' : 'readonly'}>
       <label>Username (friends find you by this)</label>
-      <div class="searchrow" style="grid-template-columns:1fr 92px">
-        <input name="username" value="${esc(state.me.username || '')}" pattern="[a-z0-9_]{3,20}" autocapitalize="none" required ${state.profileEdit ? '' : 'readonly'}>
-        <button type="button" class="btn secondary" id="copy-username">Copy</button>
-      </div>
-      <label>Email 🔒 (your login ID)</label>
-      <input value="${esc(state.me.email)}" readonly>
-      <p class="muted profile-locknote">Email is your login ID, so it stays locked here.</p>
-      <label>UPI ID (settlement QR is made for this)</label>
-      <input name="upi_id" value="${esc(state.me.upi_id || '')}" placeholder="name@okaxis" ${state.profileEdit ? '' : 'readonly'}>
-      ${state.profileEdit ? `<div class="profile-actions">
-        <button type="button" class="btn secondary" id="profile-cancel">Cancel</button>
-        <button class="btn" id="profile-save">Save profile</button>
-      </div>` : ''}
-    </form>
-
-    <div class="datehead">Security</div>
-    <div class="card">
-      ${state.me.google
-        ? '<p class="muted">This account signs in with Google, so there is no SabkaSplit password to change.</p>'
-        : `<form id="password-form">
-            ${pwField('current_password', 'Current password', 'current-password')}
-            ${pwField('new_password', 'New password (at least 8 characters)', 'new-password')}
-            <div style="height:12px"></div>
-            <button class="btn secondary" style="width:100%">Change password</button>
-            <p class="muted">Changing it signs you out on other devices.</p>
-          </form>`}
-    </div>
-
-    <div class="datehead">Appearance</div>
-    <div class="card">
-      <div class="chiprow" style="margin:0">${themeBtn('system', 'System')}${themeBtn('light', '☀️ Light')}${themeBtn('dark', '🌙 Dark')}</div>
-      <p class="muted">System follows your phone's dark/light setting.</p>
-    </div>
-
-    <div class="datehead">App</div>
-    <div class="card">
-      ${installButtonHtml()}
-      ${installGuideHtml()}
-      <div class="payrow"><div>🔔 Payment reminders</div><span class="muted">Coming soon</span></div>
-      <div class="payrow"><div>Google login</div><span class="muted">${state.googleLogin ? 'On' : 'Coming soon'}</span></div>
-      <div class="payrow"><div><b>SabkaSplit</b><div class="muted">Split bills, not friendships.</div></div><span class="muted">Free · No ads</span></div>
-      <div class="payrow"><div>Version</div><span class="version-refresh"><span class="muted">${VERSION}</span>${refreshButtonHtml()}</span></div>
-    </div>
-
-    <div class="datehead">Your data</div>
-    <div class="card">
-      <a class="btn secondary" style="width:100%;text-decoration:none" href="/api/me/export.json">⬇ Export my data (JSON)</a>
-      <p class="muted">All your lists, entries, settlements and history in one file.
-      A single list can also be opened as a PDF report from its ⋯ menu.</p>
-      <div class="payrow"><div><a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></div>
-        <div><a href="/terms.html" target="_blank" rel="noopener">Terms of use</a></div></div>
-    </div>
-
-    <div class="card">
-      <button class="btn danger" id="logout" style="width:100%">Log out</button>
-      <p class="muted" style="text-align:center">Free, no ads, no premium. Money moves bank-to-bank
-      by UPI outside the app; the app only keeps the accounts.</p>
-    </div>
-
-    <div class="datehead">Danger zone</div>
-    <div class="card">
-      <button class="btn danger" id="delete-account" style="width:100%">Delete my account</button>
-      <p class="muted">Your name, email, username and UPI ID are erased. Shared lists keep a
-      "Deleted user" placeholder so friends' balances do not change; lists only you are in are deleted.</p>
-    </div>`;
+      <div class="searchrow" style="grid-template-columns:1fr 92px"><input name="username" value="${esc(state.me.username || '')}" pattern="[a-z0-9_]{3,20}" autocapitalize="none" required ${state.profileEdit ? '' : 'readonly'}><button type="button" class="btn secondary" id="copy-username">Copy</button></div>
+      <label>UPI ID (settlement QR is made for this)</label><input name="upi_id" value="${esc(state.me.upi_id || '')}" placeholder="name@okaxis" ${state.profileEdit ? '' : 'readonly'}>
+      ${state.profileEdit ? '<div class="profile-actions"><button type="button" class="btn secondary" id="profile-cancel">Cancel</button><button class="btn" id="profile-save">Save profile</button></div>' : ''}
+    </form>`;
+  if (sub === 'login') return `${head}
+    <div class="card"><label>Email 🔒 (your login ID)</label><input value="${esc(state.me.email)}" readonly><p class="muted profile-locknote">Email is your login ID, so it stays locked here.</p>
+    <div class="payrow"><div>Google login</div><span class="muted">${state.googleLogin ? 'On' : 'Coming soon'}</span></div></div>
+    <div class="datehead">Change password</div><div class="card">${state.me.google ? '<p class="muted">This account signs in with Google, so there is no SabkaSplit password to change.</p>' : `<form id="password-form">${pwField('current_password', 'Current password', 'current-password')}${pwField('new_password', 'New password (at least 8 characters)', 'new-password')}<div style="height:12px"></div><button class="btn secondary" style="width:100%">Change password</button><p class="muted">Changing it signs you out on other devices.</p></form>`}</div>
+    <div class="datehead">Close account</div><div class="card"><button class="btn danger" id="delete-account" style="width:100%">Delete my account</button><p class="muted">Your name, email, username and UPI ID are erased. Shared lists keep a "Deleted user" placeholder so friends' balances do not change; lists only you are in are deleted.</p></div>`;
+  if (sub === 'prefs') return `${head}<div class="datehead">Appearance</div><div class="card"><div class="chiprow" style="margin:0">${themeBtn('system', 'System')}${themeBtn('light', '☀️ Light')}${themeBtn('dark', '🌙 Dark')}</div><p class="muted">System follows your phone's dark/light setting.</p><div class="payrow"><div>🔔 Payment reminders</div><span class="muted">Coming soon</span></div></div>`;
+  if (sub === 'install') return `${head}<div class="card">${installButtonHtml()}${installGuideHtml()}</div>`;
+  if (sub === 'export') return `${head}<div class="card"><a class="btn secondary" style="width:100%;text-decoration:none" href="/api/me/export.json">⬇ Export my data (JSON)</a><p class="muted">All your lists, entries, settlements and history in one file. A single list can also be opened as a PDF report from its ⋯ menu.</p></div>`;
+  return `${head}<div class="card"><div class="payrow"><div><b>SabkaSplit</b><div class="muted">Split bills, not friendships.</div></div><span class="muted">Free · No ads</span></div><div class="payrow"><div>Version</div><span class="version-refresh"><span class="muted">${VERSION}</span>${refreshButtonHtml()}</span></div><div class="payrow"><div><a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></div><div><a href="/terms.html" target="_blank" rel="noopener">Terms of use</a></div></div></div>`;
 }
 
 async function adminDeleteAccount(id) {
@@ -2034,7 +2037,7 @@ function bindView() {
     const cached = state.listCache[id] || (state.list?.list.id === id ? state.list : null);
     if (cached) {
       // Turant kholo cache se, fresh data peeche se aayega.
-      state.list = cached; state.tab = 'list'; state.listTab = 'entries'; state.menuOpen = false;
+      state.list = cached; state.tab = 'list'; state.listTab = 'entries'; state.menuOpen = false; state.categoryFilter = ''; state.searchCat = '';
       render();
       if (!isGetCacheFresh(`/api/lists/${id}`)) {
         openList(id).then(() => { if (state.tab === 'list' && state.list?.list.id === id) render(); }).catch(() => {});
@@ -2051,6 +2054,8 @@ function bindView() {
   on('scan-btn', () => chooseScanSource((file) => openEntrySheet(null, file)));
   on('settle-btn', () => { state.listTab = 'balance'; render(); });
   on('balances-btn', () => { state.listTab = 'balance'; render(); });
+  on('category-filter-btn', openCategoryFilterPicker);
+  on('clear-category-filter', () => { state.categoryFilter = ''; state.searchCat = ''; render(); });
   on('back-entries', () => { state.listTab = 'entries'; state.menuOpen = false; render(); });
   on('menu-btn', () => { state.menuOpen = !state.menuOpen; render(); });
   $app.querySelectorAll('[data-menu]').forEach((b) => b.onclick = () => {
@@ -2071,7 +2076,7 @@ function bindView() {
     again.focus(); again.setSelectionRange(pos, pos);
   };
   const searchCat = document.getElementById('search-cat');
-  if (searchCat) searchCat.onchange = () => { state.searchCat = searchCat.value; render(); };
+  if (searchCat) searchCat.onchange = () => { state.searchCat = searchCat.value; state.categoryFilter = searchCat.value; render(); };
   $app.querySelectorAll('[data-entry]').forEach((el) => el.onclick = () => {
     const entry = mergedListDetail(state.list).entries.find((e) => e.id === el.dataset.entry);
     if (entry) openEntryDetail(entry);
@@ -2097,7 +2102,7 @@ function bindView() {
     openReceiveQrSheet(from, to, Number(amt));
   });
   $app.querySelectorAll('[data-add-upi]').forEach((b) => b.onclick = () => {
-    state.tab = 'account'; state.profileEdit = true; render();
+    state.tab = 'account'; state.accountView = 'profile'; state.profileEdit = true; render();
     const input = document.querySelector('#account-form input[name="upi_id"]');
     input?.focus(); input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     toast('Add your UPI ID, then Save profile');
@@ -2160,6 +2165,15 @@ function bindView() {
     document.querySelector('#account-form input[name="name"]')?.focus();
   });
   on('profile-cancel', () => { state.profileEdit = false; render(); });
+  $app.querySelectorAll('[data-account-view]').forEach((b) => b.onclick = () => { state.accountView = b.dataset.accountView; render(); window.scrollTo(0, 0); });
+  on('account-back', () => { state.accountView = ''; state.profileEdit = false; render(); window.scrollTo(0, 0); });
+  on('tell-friend', async () => {
+    const url = 'https://travel-khata.wingames.workers.dev';
+    const text = 'SabkaSplit — split bills, not friendships. Group kharcha, bill scan aur UPI settle, bilkul free: ' + url;
+    try { if (navigator.share) await navigator.share({ title: 'SabkaSplit', text, url }); else { await navigator.clipboard.writeText(text); toast('App link copied — paste it to your friend'); } }
+    catch { /* share sheet band karna error nahi */ }
+  });
+  on('admin-link', () => { if (!state.me?.is_admin) return; state.tab = 'admin'; render(); if (!state.admin) loadAdminAccounts(); });
   on('admin-accounts', () => loadAdminAccounts());
   $app.querySelectorAll('[data-admin-delete]').forEach((btn) => btn.onclick = () => adminDeleteAccount(btn.dataset.adminDelete));
   const acct = document.getElementById('account-form');
@@ -2186,7 +2200,7 @@ function bindView() {
   };
   on('logout', async () => {
     await api('/api/logout', { method: 'POST', body: {} }).catch(() => {});
-    state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.admin = null; state.adminError = ''; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+    state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
     renderAuth('login');
   });
   $app.querySelectorAll('[data-theme-pref]').forEach((b) => b.onclick = () => {
@@ -2222,7 +2236,7 @@ function bindView() {
       try {
         await api('/api/me', { method: 'DELETE', body: Object.fromEntries(new FormData(e.target)) });
         closeSheet();
-        state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.admin = null; state.adminError = ''; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+        state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
         renderAuth('login', 'Your account has been deleted.');
       } catch (err) { toast(err.message); }
     };
@@ -2682,7 +2696,7 @@ function openReceiveQrSheet(fromId, toId, amountPaise) {
     copy((amountPaise / 100).toFixed(2), 'Amount copied: ' + rs(amountPaise)));
   document.getElementById('recv-add-upi')?.addEventListener('click', () => {
     closeSheet();
-    state.tab = 'account'; state.profileEdit = true; render();
+    state.tab = 'account'; state.accountView = 'profile'; state.profileEdit = true; render();
     document.querySelector('#account-form input[name="upi_id"]')?.focus();
   });
 }

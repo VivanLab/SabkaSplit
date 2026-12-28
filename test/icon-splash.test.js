@@ -33,7 +33,7 @@ test('zoom-open splash: cold only, reduced motion, non-blocking', () => {
   assert.ok(index.includes('prefers-reduced-motion:reduce'));
   assert.ok(index.includes("sessionStorage.getItem('tk-splash-shown')"));
   assert.ok(index.includes('Split bills, not friendships.'));
-  assert.ok(index.includes('tk-v1.12.10'));
+  assert.ok(index.includes('tk-v1.12.13'));
 });
 
 test('android label/icon config is SabkaSplit, package unchanged', () => {

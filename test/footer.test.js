@@ -55,9 +55,9 @@ test('footer: content/scan/toast footer ke peeche nahi chhupte, version markers'
   assert.match(css, /#toast\{bottom:calc\(112px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /html\[data-theme="dark"\] \.bottombar\.floating-nav/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
-  assert.ok(app.includes("VERSION = 'tk-v1.12.10'"));
-  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.10'"));
-  assert.ok(index.includes('/app.js?v=tk-v1.12.10'));
-  assert.ok(index.includes('/style.css?v=tk-v1.12.10'));
-  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.10'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.13'"));
+  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.13'"));
+  assert.ok(index.includes('/app.js?v=tk-v1.12.13'));
+  assert.ok(index.includes('/style.css?v=tk-v1.12.13'));
+  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.13'"));
 });

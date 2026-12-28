@@ -86,7 +86,7 @@ test('admin: only ADMIN_EMAILS owner sees stats + accounts, no secrets/UPI/hisaa
   }
   const boot = await call(env, '/api/bootstrap', { cookie: owner.cookie });
   assert.equal(boot.data.user.is_admin, true);
-  assert.equal(boot.data.version, 'tk-v1.12.10');
+  assert.equal(boot.data.version, 'tk-v1.12.13');
 });
 
 test('admin: unset ADMIN_EMAILS means nobody is admin', async () => {
@@ -97,9 +97,11 @@ test('admin: unset ADMIN_EMAILS means nobody is admin', async () => {
   assert.equal(denied.status, 403);
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(app.includes("if (!state.me?.is_admin) return '';"), 'Admin UI hidden for non-admin');
-  assert.ok(app.includes("state.me.is_admin ? navItem('admin', 'Admin') : ''"), 'Admin bottom tab only for admin');
-  assert.ok(app.includes('has-admin'), 'compact 6-item footer for admin');
-  assert.ok(app.includes('function viewAdmin()'), 'separate Admin tab page');
+  assert.ok(!app.includes("navItem('admin'"), 'Admin footer tab removed for everyone');
+  assert.ok(!app.includes('has-admin'), 'footer back to 5 tabs');
+  assert.ok(app.includes("state.me.is_admin ? '<button type=\"button\" class=\"admin-link\" id=\"admin-link\">Admin</button>' : ''"), 'Admin pill in Account header only for admin');
+  assert.ok(app.includes("on('admin-link'"), 'Admin pill opens Admin screen');
+  assert.ok(app.includes('function viewAdmin()'), 'existing Admin screen kept');
   assert.ok(app.includes('View accounts'));
 });
 
