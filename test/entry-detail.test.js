@@ -94,6 +94,6 @@ test('detail UI wiring: tap opens detail, menu Edit/Duplicate/Delete, duplicate 
   for (const marker of ['.detail-card', '.detail-menu', '.you-badge', '.detail-person']) {
     assert.ok(css.includes(marker), marker);
   }
-  assert.ok(index.includes('/entry-detail.js?v=tk-v1.12.22'));
-  assert.ok(sw.includes("'/entry-detail.js?v=tk-v1.12.22'"));
+  assert.ok(index.includes('/entry-detail.js?v=tk-v1.12.23'));
+  assert.ok(sw.includes("'/entry-detail.js?v=tk-v1.12.23'"));
 });

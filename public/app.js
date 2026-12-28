@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.22';
+const VERSION = 'tk-v1.12.23';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -17,6 +17,18 @@ function tryPortraitLock(){
     }
   }catch(e){}
 }
+function syncDeviceAngle(){
+  let angle=0;
+  try{
+    if(screen.orientation&&typeof screen.orientation.angle==='number')angle=screen.orientation.angle;
+    else if(typeof window.orientation==='number')angle=window.orientation===-90?90:window.orientation===90?270:window.orientation;
+  }catch(e){}
+  document.documentElement.dataset.deviceAngle=String(((angle%360)+360)%360);
+}
+syncDeviceAngle();
+window.addEventListener('resize',syncDeviceAngle,{passive:true});
+window.addEventListener('orientationchange',()=>setTimeout(syncDeviceAngle,50));
+try{if(screen.orientation&&screen.orientation.addEventListener)screen.orientation.addEventListener('change',syncDeviceAngle);}catch(e){}
 window.addEventListener('pointerdown',tryPortraitLock,{once:true,passive:true});
 window.addEventListener('keydown',tryPortraitLock,{once:true});
 document.addEventListener('fullscreenchange',()=>{portraitLockTried=false;tryPortraitLock();});

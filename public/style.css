@@ -1113,16 +1113,33 @@ body:not(.auth-mode) #app>.wrap{padding-top:0}
   -webkit-backdrop-filter:none;backdrop-filter:none;
   padding-top:calc(8px + env(safe-area-inset-top))}
 
-/* tk-v1.12.19 portrait lock (local, no deploy): manifest portrait hai, par
-   browser tab/iOS Safari use ignore kar sakta hai. Phone landscape ho jaye to
-   app portrait-width column me centre rahegi, horizontal layout nahi banega. */
+/* tk-v1.12.23 portrait counter-rotate: iOS Safari manifest orientation aur
+   screen.orientation.lock() dono ignore karta hai, isliye phone landscape
+   hote hi poora app shell ulta ghum jata hai — app user ke saamne hamesha
+   portrait upright rehti hai, rotation zero. Fixed cheezein (footer, camera
+   FAB, sheet, toast, calcbar) transformed body ke andar hi rehti hain. */
 @media (orientation:landscape) and (max-height:600px) and (pointer:coarse){
-  body{background:var(--field)}
-  #app{width:min(480px,100dvh);max-width:100dvw;margin-inline:auto;background:var(--bg);
-    box-shadow:0 0 0 1px var(--line),0 0 36px rgba(15,76,156,.16)}
-  .bottombar.floating-nav{left:50%;right:auto;width:calc(min(480px,100dvh) - 24px);
-    transform:translateX(-50%)}
-  .sheet,.category-picker{left:50%;right:auto;width:min(480px,100dvh);transform:translateX(-50%)}
-  .calcbar{left:50%;right:auto;width:min(480px,100dvh);transform:translateX(-50%)}
-  .scanfab{right:calc(50% - min(480px,100dvh)/2 + 16px)}
+  html{background:var(--field)}
+  html[data-device-angle="90"]{--counter-rotate:-90deg}
+  html[data-device-angle="270"]{--counter-rotate:90deg}
+  body,body.auth-mode{position:fixed;left:50%;top:50%;right:auto;bottom:auto;
+    width:100dvh;height:100dvw;max-width:none;margin:0;padding:0;overflow:hidden;
+    background:var(--bg);transform:translate(-50%,-50%) rotate(var(--counter-rotate,-90deg));
+    transform-origin:center center;box-shadow:0 0 0 1px var(--line)}
+  #app,body.auth-mode #app{width:100%;height:100%;max-width:none}
+  body:not(.auth-mode) #app>.wrap{height:100%;max-width:min(640px,100dvh)}
+  .wrap{max-width:min(640px,100dvh)}
+  .auth-wrap{height:100%!important;max-height:100%!important}
+  .auth-wrap .install-guide{max-height:38dvw}
+  .bottombar,.bottombar.floating-nav{left:12px;right:12px;width:auto;max-width:616px}
+  .addbar{left:0;right:0;width:100%;max-width:640px;margin:0 auto}
+  .sheet,.category-picker{left:0;right:0;width:100%;max-width:none;transform:none}
+  .sheet .panel{max-width:min(640px,100dvh);max-height:94dvw}
+  .category-picker-panel{max-width:min(640px,100dvh);max-height:88dvw}
+  .calcbar{left:0;right:0;width:100%;max-width:none;bottom:0!important;transform:none}
+  .cropwrap,.photoview{inset:0;width:100%;height:100%}
+  .crop-panel{max-height:100%}
+  .crop-stage{width:min(100%,480px,calc((100dvw - 260px)*var(--crop-ar,.75)))}
+  #toast{max-width:calc(100dvh - 24px)}
+  .menu{max-width:calc(100dvh - 24px)}
 }

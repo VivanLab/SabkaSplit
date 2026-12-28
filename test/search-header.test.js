@@ -12,5 +12,5 @@ test('search first in compact sticky header, removed from menu',()=>{
  assert.ok(app.indexOf('list-sticky')<app.indexOf('id="search-btn"'));
  assert.ok(css.includes('.mainbtns-3{grid-template-columns:.88fr 1.08fr 1.12fr'));
  assert.ok(css.includes('.mainbtns-3 .btn{white-space:normal;overflow:visible;text-overflow:clip'));
- assert.ok(app.includes("VERSION = 'tk-v1.12.22'"));
+ assert.ok(app.includes("VERSION = 'tk-v1.12.23'"));
 });

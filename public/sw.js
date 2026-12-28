@@ -1,7 +1,7 @@
 // SabkaSplit service worker. Bump CACHE_VERSION on every deploy that
 // changes the app shell, so phones get the new version (not a stale shell).
-const CACHE_VERSION = 'tk-v1.12.22';
-const SHELL = ['/', '/index.html', '/style.css?v=tk-v1.12.22', '/app.js?v=tk-v1.12.22', '/names.js?v=tk-v1.12.22', '/calc.js?v=tk-v1.12.22', '/photo.js?v=tk-v1.12.22', '/activity.js?v=tk-v1.12.22', '/balances.js?v=tk-v1.12.22', '/category-filter.js?v=tk-v1.12.22', '/entry-detail.js?v=tk-v1.12.22', '/route.js?v=tk-v1.12.22', '/update.js?v=tk-v1.12.22', '/fonts/inter-latin.woff2','/fonts/inter-latin-ext.woff2','/fonts/noto-devanagari.woff2','/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+const CACHE_VERSION = 'tk-v1.12.23';
+const SHELL = ['/', '/index.html', '/style.css?v=tk-v1.12.23', '/app.js?v=tk-v1.12.23', '/names.js?v=tk-v1.12.23', '/calc.js?v=tk-v1.12.23', '/photo.js?v=tk-v1.12.23', '/activity.js?v=tk-v1.12.23', '/balances.js?v=tk-v1.12.23', '/category-filter.js?v=tk-v1.12.23', '/entry-detail.js?v=tk-v1.12.23', '/route.js?v=tk-v1.12.23', '/update.js?v=tk-v1.12.23', '/fonts/inter-latin.woff2','/fonts/inter-latin-ext.woff2','/fonts/noto-devanagari.woff2','/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 // Heavy lazy libs (receipt/autocrop/qrcode/pdf ~141KB) precache NAHI hote:
 // pehle istemal par load hokar staleWhileRevalidate se cache ho jate hain.
 // qrcode.js / receipt.js / autocrop.js are lazy-loaded on demand and cached then.

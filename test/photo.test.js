@@ -171,16 +171,16 @@ test('photo API: attach, member view, non-member blocked, export, delete cascade
   assert.equal(db.prepare('SELECT COUNT(*) c FROM entry_photos').get().c, 1, 'delete entry deletes its photo');
 });
 
-test('photo: UI markers + version tk-v1.12.22', () => {
+test('photo: UI markers + version tk-v1.12.23', () => {
   assert.ok(app.includes('entry-photo-icon'));
   assert.ok(app.includes('Receipt photo attached'));
   assert.ok(app.includes('x.payload?.photo'), 'offline pending photo shows icon');
   assert.ok(app.includes('Upload Bill'));
   assert.ok(app.includes('compressReceiptPhoto'));
   assert.ok(app.includes('detail-photo'));
-  assert.ok(index.includes('/photo.js?v=tk-v1.12.22'));
-  assert.ok(sw.includes("'/photo.js?v=tk-v1.12.22'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.22'"));
+  assert.ok(index.includes('/photo.js?v=tk-v1.12.23'));
+  assert.ok(sw.includes("'/photo.js?v=tk-v1.12.23'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.23'"));
   // Auto crop ke baad sirf crop area upload: moderate confidence quad
   // bhi lagta hai, Full sirf user tap par, margin na ke barabar, aur
   // warped canvas hi compress hota hai.

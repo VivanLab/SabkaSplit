@@ -87,8 +87,8 @@ test('activity UI: timeline markers, nowrap amount/date, tap-to-open', () => {
   assert.match(css, /\.act-amt\{[^}]*white-space:nowrap/);
   assert.match(css, /\.act-dayhead\{[^}]*position:sticky/);
   assert.match(css, /\.act-time\{[^}]*white-space:nowrap/);
-  assert.ok(index.includes('/activity.js?v=tk-v1.12.22'));
-  assert.ok(sw.includes("'/activity.js?v=tk-v1.12.22'"));
+  assert.ok(index.includes('/activity.js?v=tk-v1.12.23'));
+  assert.ok(sw.includes("'/activity.js?v=tk-v1.12.23'"));
 });
 
 // ---- Account profile Edit mode ----
