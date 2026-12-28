@@ -50,7 +50,7 @@ test('login: lists response me hi, kam queries, wrong password 401', async () =>
   assert.equal(login.data.user.email, 'la@test.in');
   assert.equal(login.data.lists.length, 1, 'home lists login ke saath hi');
   assert.equal(login.data.lists[0].name, 'Trip');
-  assert.equal(login.data.version, 'tk-v1.12.8');
+  assert.equal(login.data.version, 'tk-v1.12.9');
   // rate-limit(1) + user(1) + session(1) + lists+members ek query(1)
   assert.ok(count() <= 4, `login queries=${count()}`);
   console.log(`login local: ${ms.toFixed(1)}ms queries=${count()}`);
@@ -66,15 +66,15 @@ test('bootstrap 401 me config, alag /api/config call nahi chahiye', async () => 
   assert.equal(boot.status, 401);
   assert.equal(boot.data.google_login, false);
   assert.equal(boot.data.email_reset, false);
-  assert.equal(boot.data.version, 'tk-v1.12.8');
+  assert.equal(boot.data.version, 'tk-v1.12.9');
 });
 
 test('login UI: instant loading, double-tap guard, visible error, timeout', () => {
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
   const workerSrc = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("VERSION = 'tk-v1.12.8'"));
-  assert.ok(workerSrc.includes("APP_VERSION = 'tk-v1.12.8'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.9'"));
+  assert.ok(workerSrc.includes("APP_VERSION = 'tk-v1.12.9'"));
   assert.ok(app.includes('let authBusy = false'));
   assert.ok(app.includes('if (authBusy) return'));
   assert.ok(app.includes("'Logging in…'"));
@@ -149,7 +149,7 @@ test('logout -> login same session: home render, auth DOM par dedupe nahi', asyn
   assert.equal(wrong.status, 401, 'wrong password login page par hi rakhe');
   const login = await call(env, '/api/login', { method: 'POST', body: { email: 'cycle@test.in', password: 'password123' } });
   assert.equal(login.status, 200);
-  assert.equal(login.data.version, 'tk-v1.12.8');
+  assert.equal(login.data.version, 'tk-v1.12.9');
   const boot = await call(env, '/api/bootstrap', { cookie: login.cookie });
   assert.equal(boot.status, 200, 'naya session turant kaam kare, restart nahi');
   assert.equal(boot.data.user.email, 'cycle@test.in');

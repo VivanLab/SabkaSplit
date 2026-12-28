@@ -5,6 +5,9 @@
 //     Dono set hon tabhi Google button active hota hai; warna frontend
 //     "Google login jald aa raha hai" dikhata hai, toota error kabhi nahi.
 //   TURNSTILE_SECRET (optional) — set ho to signup par bot-check lazmi.
+//   ADMIN_EMAILS — owner-only Admin page ke liye comma-separated login
+//     emails. Secret setting me rakho; code/GitHub me kabhi mat likho.
+//     Set na ho to Admin kisi ko nahi dikhta aur API 403 deti hai.
 //   RESEND_API_KEY + RESEND_FROM — email password-reset link ke liye.
 //     Dono set hon tabhi email reset active; warna UI saaf bolta hai
 //     ki email reset abhi active nahi, recovery code use karo.
@@ -12,7 +15,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'tk-v1.12.8';
+const APP_VERSION = 'tk-v1.12.9';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -215,10 +218,14 @@ async function currentUser(request, env) {
   return row || null;
 }
 
-const publicUser = (u) => ({
+const adminEmails = (env) => new Set(String(env?.ADMIN_EMAILS || '')
+  .split(/[;,\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean));
+const isAdminUser = (env, u) => Boolean(u?.email && adminEmails(env).has(String(u.email).toLowerCase()));
+const publicUser = (u, env) => ({
   id: u.id, name: u.name, email: u.email, upi_id: u.upi_id || null,
   username: u.username || null,
   google: Boolean(u.google_sub),
+  is_admin: isAdminUser(env, u),
 });
 
 async function touchActivity(env, userId) {
@@ -586,7 +593,7 @@ async function listEntries(env, listId) {
      FROM entries e LEFT JOIN entry_splits s ON s.entry_id = e.id
      LEFT JOIN entry_photos p ON p.entry_id = e.id
      WHERE e.list_id = ? AND e.deleted_at IS NULL
-     ORDER BY e.entry_date DESC, e.created_at DESC`)
+     ORDER BY e.entry_date DESC, e.created_at DESC, e.id DESC`)
     .bind(listId).all();
   const byId = new Map();
   for (const row of rows) {
@@ -724,7 +731,7 @@ async function handleApi(request, env, url) {
       .bind(userId, name, email, await hashPassword(password), await hashPassword(recoveryCode), upiId, username, now(), now()).run();
     const cookie = await createSession(env, userId);
     // Recovery code dikhaya jata hai SIRF EK BAAR. Email/SMS nahi hai (₹0 design).
-    return json({ user: { id: userId, name, email, upi_id: upiId, username }, lists: [], ...appConfig(env), recovery_code: recoveryCode }, 201, { 'set-cookie': cookie });
+    return json({ user: { id: userId, name, email, upi_id: upiId, username, google: false, is_admin: isAdminUser(env, { email }) }, lists: [], ...appConfig(env), recovery_code: recoveryCode }, 201, { 'set-cookie': cookie });
   }
 
   if (path === '/api/login' && method === 'POST') {
@@ -757,7 +764,7 @@ async function handleApi(request, env, url) {
       (!user.last_active_at || now() - user.last_active_at > ACTIVITY_TOUCH_MS)
         ? touchActivity(env, user.id) : Promise.resolve(),
     ]);
-    return json({ user: publicUser(fullUser), lists, ...appConfig(env),
+    return json({ user: publicUser(fullUser, env), lists, ...appConfig(env),
       overall_net_paise: lists.reduce((sum, l) => sum + l.my_net_paise, 0) },
       200, { 'set-cookie': cookie });
   }
@@ -779,7 +786,7 @@ async function handleApi(request, env, url) {
       .bind(await hashPassword(newPassword), await hashPassword(newCode), user.id).run();
     await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
     const [cookie, lists] = await Promise.all([createSession(env, user.id), listsWithBalances(env, user.id), touchActivity(env, user.id)]);
-    return json({ user: publicUser(user), lists, ...appConfig(env),
+    return json({ user: publicUser(user, env), lists, ...appConfig(env),
       recovery_code: newCode }, 200, { 'set-cookie': cookie });
   }
 
@@ -852,16 +859,60 @@ async function handleApi(request, env, url) {
     if (match) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256Hex(match[1])).run();
     return json({ ok: true }, 200, { 'set-cookie': 'tk_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0' });
   }
-  if (path === '/api/me' && method === 'GET') return json({ user: publicUser(me) });
+  if (path === '/api/me' && method === 'GET') return json({ user: publicUser(me, env) });
   // One call for app boot: config + user + lists (was 3 sequential calls).
   if (path === '/api/bootstrap' && method === 'GET') {
     const lists = await listsWithBalances(env, me.id);
     return json({ ...appConfig(env),
-      user: publicUser(me), lists,
+      user: publicUser(me, env), lists,
       // Additive (old clients ignore it): viewer's net across all lists.
       // Client still sums merged lists so offline pending entries adjust it.
       overall_net_paise: lists.reduce((sum, l) => sum + l.my_net_paise, 0) });
   }
+  // Owner-only Admin: account counts/details only. Password/hash, recovery,
+  // UPI ID and hisaab amounts kabhi return nahi hote. ADMIN_EMAILS secret
+  // set na ho to koi admin nahi; non-admin ko seedha 403.
+  if (path === '/api/admin/accounts' && method === 'GET') {
+    if (!isAdminUser(env, me)) return bad('Admin access only', 403);
+    if (!(await rateLimit(env, `admin-accounts:${me.id}`, 60, 60 * 60 * 1000))) {
+      return bad('Too many admin requests. Try again in an hour.', 429);
+    }
+    const t = now();
+    const day = 24 * 60 * 60 * 1000;
+    const notDeleted = "email NOT LIKE 'deleted-%@deleted.travelkhata.invalid'";
+    const [stats, accountsRes] = await Promise.all([
+      env.DB.prepare(
+        `SELECT COUNT(*) AS total_accounts,
+           COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS new_today,
+           COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS new_7_days,
+           COALESCE(SUM(CASE WHEN last_active_at >= ? THEN 1 ELSE 0 END), 0) AS active_30_days
+         FROM users WHERE ${notDeleted}`)
+        .bind(t - day, t - 7 * day, t - 30 * day).first(),
+      env.DB.prepare(
+        `SELECT u.id, u.name, u.username, u.email, u.created_at, u.last_active_at,
+           CASE WHEN u.google_sub IS NOT NULL THEN 1 ELSE 0 END AS google,
+           (SELECT COUNT(*) FROM list_members m WHERE m.user_id = u.id) AS lists_count,
+           (SELECT COUNT(*) FROM entries e WHERE e.created_by = u.id AND e.deleted_at IS NULL) AS entries_count
+         FROM users u WHERE u.${notDeleted}
+         ORDER BY u.created_at DESC, u.id DESC LIMIT 500`).all(),
+    ]);
+    return json({
+      stats: {
+        total_accounts: Number(stats?.total_accounts || 0),
+        new_today: Number(stats?.new_today || 0),
+        new_7_days: Number(stats?.new_7_days || 0),
+        active_30_days: Number(stats?.active_30_days || 0),
+      },
+      accounts: accountsRes.results.map((u) => ({
+        id: u.id, name: u.name, username: u.username || null, email: u.email,
+        created_at: u.created_at, last_active_at: u.last_active_at || null,
+        google: Boolean(u.google), lists_count: Number(u.lists_count || 0),
+        entries_count: Number(u.entries_count || 0),
+      })),
+      generated_at: t,
+    });
+  }
+
   if (path === '/api/me' && method === 'PATCH') {
     const name = String(body.name ?? me.name).trim();
     const upiId = body.upi_id === undefined ? me.upi_id : (String(body.upi_id).trim() || null);
@@ -872,7 +923,7 @@ async function handleApi(request, env, url) {
     if (RESERVED_USERNAMES.has(username)) return bad('That username is not available', 409);
     if (await usernameTaken(env, username, me.id)) return bad('That username is taken. Try another one.', 409);
     await env.DB.prepare('UPDATE users SET name = ?, upi_id = ?, username = ? WHERE id = ?').bind(name, upiId, username, me.id).run();
-    return json({ user: { ...publicUser(me), name, upi_id: upiId, username } });
+    return json({ user: { ...publicUser(me, env), name, upi_id: upiId, username } });
   }
 
   if (path === '/api/me/password' && method === 'POST') {
@@ -915,7 +966,7 @@ async function handleApi(request, env, url) {
     }
     const payload = {
       app: 'SabkaSplit', exported_at: new Date().toISOString(),
-      user: publicUser(me), lists: outLists,
+      user: publicUser(me, env), lists: outLists,
     };
     return new Response(JSON.stringify(payload, null, 2), {
       headers: {

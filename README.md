@@ -7,7 +7,7 @@ signup. No ads, no Premium paywall, no payment gateway — UPI settlement via
 QR + `upi://` deep link, money moves bank-to-bank outside the app.
 
 **Status: LIVE at https://travel-khata.wingames.workers.dev
-(live version `tk-v1.12.8`, deployed+verified 2026-12-26 — entry photo icon, expanded categories, Save pill, category-on-save, fast duplicate-safe save, 2-year inactive-account deletion (migration `0009_last_active.sql` + daily cron 04:20 IST, existing users' clock starts at migration), sign-in inactivity warning + iPhone/Android shortcut guide, Android APK Drive-download section (sign-in + Account, `ANDROID_APK_DRIVE_URL` set 2026-12-26 to owner's Drive link for `SabkaSplit.apk` 809KB v1.1.0, verified public with Download shown); migration `0009_last_active.sql` applied live 2026-12-26, cron `50 22 * * *` UTC = 04:20 IST set live; migration `0008_entry_photos.sql` applied live earlier). Google sign-in code is live
+(live version `tk-v1.12.9`, deployed+verified 2026-12-28 — newest entry first within a day, owner-only Admin accounts page (inactive until `ADMIN_EMAILS` Worker secret is set securely); tk-v1.12.8 deployed 2026-12-26 — entry photo icon, expanded categories, Save pill, category-on-save, fast duplicate-safe save, 2-year inactive-account deletion (migration `0009_last_active.sql` + daily cron 04:20 IST, existing users' clock starts at migration), sign-in inactivity warning + iPhone/Android shortcut guide, Android APK Drive-download section (sign-in + Account, `ANDROID_APK_DRIVE_URL` set 2026-12-26 to owner's Drive link for `SabkaSplit.apk` 809KB v1.1.0, verified public with Download shown); migration `0009_last_active.sql` applied live 2026-12-26, cron `50 22 * * *` UTC = 04:20 IST set live; migration `0008_entry_photos.sql` applied live earlier). Google sign-in code is live
 but NOT configured yet (no OAuth client/secrets) — button shows "Google
 login coming soon" until `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` Worker
 secrets are set (steps below).**
@@ -886,3 +886,21 @@ offline par toast aata hai.
   sync in background (online too), reusing one stable `client_uuid` per
   sheet. Server dedupes the same `client_uuid`, so double-tap/retry cannot
   create a duplicate. NOT deployed.
+
+## Update 2026-12-28 (tk-v1.12.9 DEPLOYED LIVE)
+- Entries: day groups newest day first; within a single day newest entry
+  first (client sort by entry_date + created_at; server listEntries same
+  order). Root cause was client sorting same-day rows by random UUID.
+- Owner-only Admin (Account tab, only when `is_admin`): total accounts,
+  new today / 7 days, active 30 days, account list (name, username, email,
+  joined, last active, lists/entries count, Google flag). API
+  `GET /api/admin/accounts`; non-admin 403, logged-out 401, rate-limited.
+  Password/hash, recovery, UPI ID and hisaab amounts are never returned.
+- Admin identity = Worker SECRET `ADMIN_EMAILS` (comma-separated login
+  emails), never in code/Git. Placeholder instructions in wrangler.toml.
+  Until the secret is set at deploy, Admin is hidden for everyone.
+- Tests 169/169 (new test/admin-order.test.js). Deployed live 2026-12-28
+  on user approval ("Git me merze n live karo"), /api/config verified
+  tk-v1.12.9, chess/dehaze 200 untouched. ADMIN_EMAILS secret NOT set yet,
+  so Admin stays hidden/inactive for everyone until the owner email is set
+  securely as a Worker secret. No DB migration.

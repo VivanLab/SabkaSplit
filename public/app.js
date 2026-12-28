@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.8';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, admin: null, adminLoading: false, adminError: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'tk-v1.12.9';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -1491,7 +1491,7 @@ function viewEntries(d, showSearch) {
   const q = showSearch ? (state.searchQ || '').toLowerCase() : '';
   const cat = showSearch ? (state.searchCat || '') : '';
   const entries = [...d.entries]
-    .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.id.localeCompare(a.id))
+    .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || (b.created_at || 0) - (a.created_at || 0) || String(b.id).localeCompare(String(a.id)))
     .filter((e) => (!q || e.description.toLowerCase().includes(q)) && (!cat || e.category === cat));
   const groups = [];
   for (const e of entries) {
@@ -1876,6 +1876,29 @@ function viewActivity() {
     ${activityTimeline(rows, true)}`;
 }
 
+
+function viewAdminSection() {
+  if (!state.me?.is_admin) return '';
+  const a = state.admin;
+  const stat = (label, value) => `<span class="admin-stat"><b>${value}</b><small>${label}</small></span>`;
+  const rows = a?.accounts?.length ? a.accounts.map((u) => `
+    <div class="admin-account">
+      <div class="admin-account-main"><b>${esc(u.name)}</b>
+        <span class="muted">@${esc(u.username || '—')} · ${esc(u.email)}${u.google ? ' · Google' : ''}</span></div>
+      <div class="admin-account-meta muted">Joined ${fmtDateTime(u.created_at)}<br>
+        Last active ${u.last_active_at ? fmtDateTime(u.last_active_at) : '—'}<br>
+        ${u.lists_count} lists · ${u.entries_count} entries</div>
+    </div>`).join('') : '';
+  return `<div class="datehead">Admin</div>
+    <div class="card admin-card">
+      <div class="payrow"><div><b>Accounts</b><div class="muted">Only you can see this. Passwords, UPI IDs and balances are never shown.</div></div>
+        <button type="button" class="btn secondary admin-open" id="admin-accounts" ${state.adminLoading ? 'disabled aria-busy="true"' : ''}>${state.adminLoading ? 'Loading…' : (a ? 'Refresh' : 'View accounts')}</button></div>
+      ${state.adminError ? `<p class="admin-error">${esc(state.adminError)}</p>` : ''}
+      ${a ? `<div class="admin-stats">${stat('Total accounts', a.stats.total_accounts)}${stat('New today', a.stats.new_today)}${stat('New in 7 days', a.stats.new_7_days)}${stat('Active in 30 days', a.stats.active_30_days)}</div>
+        <div class="admin-list">${rows || '<p class="muted">No accounts yet.</p>'}</div>` : ''}
+    </div>`;
+}
+
 function viewAccount() {
   const pref = themePref();
   const themeBtn = (v, label) => `<button type="button" class="chipbtn ${pref === v ? 'primary' : ''}" data-theme-pref="${v}">${label}</button>`;
@@ -1946,6 +1969,8 @@ function viewAccount() {
       <p class="muted" style="text-align:center">Free, no ads, no premium. Money moves bank-to-bank
       by UPI outside the app; the app only keeps the accounts.</p>
     </div>
+
+    ${viewAdminSection()}
 
     <div class="datehead">Danger zone</div>
     <div class="card">
@@ -2090,6 +2115,13 @@ function bindView() {
     document.querySelector('#account-form input[name="name"]')?.focus();
   });
   on('profile-cancel', () => { state.profileEdit = false; render(); });
+  on('admin-accounts', async () => {
+    if (state.adminLoading) return;
+    state.adminLoading = true; state.adminError = ''; render();
+    try { state.admin = await api('/api/admin/accounts'); }
+    catch (err) { state.adminError = err.message || 'Admin accounts could not be loaded'; }
+    finally { state.adminLoading = false; render(); }
+  });
   const acct = document.getElementById('account-form');
   if (acct) acct.onsubmit = async (e) => {
     e.preventDefault();
@@ -2114,7 +2146,7 @@ function bindView() {
   };
   on('logout', async () => {
     await api('/api/logout', { method: 'POST', body: {} }).catch(() => {});
-    state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+    state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.admin = null; state.adminError = ''; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
     renderAuth('login');
   });
   $app.querySelectorAll('[data-theme-pref]').forEach((b) => b.onclick = () => {
@@ -2150,7 +2182,7 @@ function bindView() {
       try {
         await api('/api/me', { method: 'DELETE', body: Object.fromEntries(new FormData(e.target)) });
         closeSheet();
-        state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+        state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.admin = null; state.adminError = ''; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
         renderAuth('login', 'Your account has been deleted.');
       } catch (err) { toast(err.message); }
     };

@@ -48,10 +48,17 @@ def main():
     for t in TABLES:
         print(f"{t}: {len(data['tables'][t])} rows")
     bdir = os.path.join(ROOT, "backups"); os.makedirs(bdir, exist_ok=True)
+    # Validate every table came back before writing anything.
+    missing = [t for t in TABLES if t not in data["tables"]]
+    assert not missing, f"backup missing tables: {missing}"
     path = os.path.join(bdir, f"travel-khata-d1-{stamp}.json")
-    with open(path, "w") as f:
+    # Write to a temp name and rename only when complete, so a run that
+    # dies mid-write never leaves a half-written file that looks like a backup.
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
         json.dump(data, f)
-    os.chmod(path, 0o600)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
     size = os.path.getsize(path)
     assert size > 100, "backup suspiciously small"
     # retention: keep newest 7

@@ -914,7 +914,7 @@ html[data-theme="light"] .sheet .panel{background:var(--bg)}
 @keyframes ptrspin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){#ptr-indicator{transition:none}#ptr-indicator.ptr-busy .ptr-spin{animation:none}}
 
-/* Entry Save pill + category picker (tk-v1.12.8 queued) */
+/* Entry Save pill + category picker (tk-v1.12.9 queued) */
 .sheethead.entry-head{grid-template-columns:44px 1fr auto}
 .save-pill{min-width:76px;height:44px;padding:0 18px;border:0;border-radius:999px;background:var(--brand-grad);color:var(--on-accent);font-size:16px;font-weight:900;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;box-shadow:var(--shadow)}
 .save-pill:disabled{opacity:.72;cursor:wait}
@@ -928,7 +928,7 @@ html[data-theme="light"] .sheet .panel{background:var(--bg)}
 .category-choice:active{background:var(--brand-soft)}
 @media (max-width:420px){.sheethead.entry-head{grid-template-columns:38px 1fr auto}.save-pill{min-width:70px;height:38px;padding:0 15px;font-size:15px}}
 
-/* Sign-in warning + install/Android guide (tk-v1.12.8 queued) */
+/* Sign-in warning + install/Android guide (tk-v1.12.9 queued) */
 .auth-warning{flex:none;text-align:center;color:var(--muted);font-size:12px;line-height:1.45;margin:10px 2px 0}
 .install-guide{flex:none;margin-top:10px;border:1px solid var(--line);border-radius:14px;background:var(--card);padding:10px 12px;font-size:13.5px;line-height:1.5;color:var(--ink)}
 .install-guide summary{font-weight:800;cursor:pointer;list-style:none;text-align:center}
@@ -944,3 +944,20 @@ body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{di
 .android-download{display:flex;width:100%;margin-top:8px;text-decoration:none;justify-content:center}
 .android-app .install-guide{margin-top:8px}
 .card .install-guide{margin:10px 0}
+
+
+/* Owner-only Admin accounts (tk-v1.12.9 local) */
+.admin-card{overflow-x:clip}
+.admin-open{flex:none}
+.admin-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
+.admin-stat{background:var(--brand-soft);border:1px solid var(--line);border-radius:14px;padding:10px 6px;text-align:center;min-width:0}
+.admin-stat b{display:block;font-size:22px;line-height:1.1;color:var(--navy)}
+.admin-stat small{display:block;margin-top:3px;color:var(--muted);font-size:11px;line-height:1.25}
+.admin-list{border-top:1px solid var(--line)}
+.admin-account{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.admin-account:last-child{border-bottom:0}
+.admin-account-main,.admin-account-meta{min-width:0;overflow-wrap:anywhere}
+.admin-account-main b{display:block}
+.admin-account-meta{flex:none;text-align:right;font-size:12.5px;line-height:1.45}
+.admin-error{color:var(--danger,#dc2626);font-weight:700}
+@media (max-width:520px){.admin-stats{grid-template-columns:1fr 1fr}.admin-account{display:block}.admin-account-meta{text-align:left;margin-top:5px}}

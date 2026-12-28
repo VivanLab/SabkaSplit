@@ -24,6 +24,10 @@ migrations_dir = "migrations"
 # (frontend widget jodna baki rahega — README dekho).
 
 [vars]
+# ADMIN_EMAILS is a Worker SECRET (owner login email, comma-separated if
+# more than one). Do not put the real value here or in Git. Set at deploy:
+#   wrangler secret put ADMIN_EMAILS
+# Until set, Admin is hidden for everyone and /api/admin/accounts is 403.
 # Owner uploaded SabkaSplit.apk (809KB, v1.1.0) to Google Drive and shared
 # the link 2026-12-26; verified public (title "SabkaSplit.apk", Download shown).
 ANDROID_APK_DRIVE_URL = "https://drive.google.com/file/d/19sMbE92G5CQdXzqQwTYr9MQ94Cv9g0vY/view?usp=drivesdk"
