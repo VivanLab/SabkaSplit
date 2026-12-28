@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const app = fs.readFileSync('public/app.js', 'utf8');
+const css = fs.readFileSync('public/style.css', 'utf8');
+const slice = (a, b) => app.slice(app.indexOf(a), app.indexOf(b, app.indexOf(a)));
+
+test('p1 friends: clean header, username card+Copy, round search, compact cards, menu Remove, invite', () => {
+  const v = slice('function viewFriends()', 'function openAddFriendToListSheet');
+  for (const x of ['friends-topline', 'id="goto-payments"', 'friend-search-box', 'id="friend-q"',
+    'id="friend-search-btn"', 'username-card', 'id="copy-username"', 'friend-card', 'friend-balance',
+    'friend-settled', 'Settled ✓', 'data-friend-menu=', 'data-friend-menu-panel=',
+    'data-friend-addlist=', 'data-friend-remove=', 'Remove friend', 'invite-card', 'id="invite-friends-btn"',
+    'data-friend-req=', 'data-friend-accept=', 'data-friend-reject=']) assert.ok(v.includes(x), x);
+  // Remove sirf menu ke andar, card par seedha nahi
+  assert.ok(v.indexOf('friend-menu') < v.indexOf('data-friend-remove='));
+  assert.ok(!v.includes('friendactions'));
+  // outside-tap close existing global handler se
+  assert.ok(app.includes("'#menu-btn, #detail-menu-btn, .friend-menu, [data-friend-menu], .admin-menu, [data-admin-menu]'"));
+  assert.ok(app.includes("querySelectorAll('.friend-menu:not([hidden])')"));
+  for (const x of ['.friend-search-box{', '.username-card{', '.friend-card{', '.friend-menu{', '.invite-card{'])
+    assert.ok(css.includes(x), x);
+});
+
+test('p1 payments: blue summary, orange confirm, to-pay avatar flow opens settle, sticky+refresh', () => {
+  const v = slice('function viewPayments()', 'async function loadActivity');
+  for (const x of ['payments-sticky', 'refresh-icon', 'payments-summary', 'Total to pay',
+    'to confirm', 'confirm-card', 'To confirm', 'To pay', 'pay-flow', 'pay-arrow',
+    'data-open-list-settle=']) assert.ok(v.includes(x), x);
+  assert.ok(app.includes("openList(id, { listTab: 'balance' })"));
+  assert.ok(app.includes("state.listTab = 'balance'"));
+  for (const x of ['.payments-summary{', '.confirm-card{', '.pay-card{', '.pay-flow{'])
+    assert.ok(css.includes(x), x);
+  assert.ok(css.includes('border-left:5px solid var(--accent)'));
+});
+
+test('p1 search: one-line header, round box+clear X, chips same filter state, count/total', () => {
+  const list = slice('function viewList()', 'function dateGroupLabel');
+  for (const x of ['search-topline', 'search-title', 'search-list-name', 'id="back-entries"'])
+    assert.ok(list.includes(x), x);
+  const v = slice('function viewEntries(d, showSearch)', '// ---------- Balances');
+  for (const x of ['search-box', 'id="search"', 'id="search-clear"', 'search-chips',
+    'data-search-cat=', 'search-result-line', 'results', 'Total']) assert.ok(v.includes(x), x);
+  assert.ok(!v.includes('<select id="search-cat">'));
+  // chips wahi state likhte hain jo category filter use karta hai
+  assert.ok(app.includes('state.searchCat = b.dataset.searchCat'));
+  assert.ok(app.includes('state.categoryFilter = state.searchCat'));
+  for (const x of ['.search-box{', '.search-clear{', '.search-chips{', '.search-chip.on{', '.search-result-line{'])
+    assert.ok(css.includes(x), x);
+});
+
+test('p1 empty states unified: icon circle + line + orange CTA where action exists', () => {
+  assert.ok(app.includes('function emptyState('));
+  assert.ok((app.match(/emptyState\(/g) || []).length >= 6);
+  for (const x of ['empty-state-ic', 'empty-state-cta', 'id="empty-add-expense"',
+    'id="empty-friend-search"', 'id="empty-goto-lists"', 'data-clear-search-filter'])
+    assert.ok(app.includes(x), x);
+  for (const x of ['.empty-state{', '.empty-state-ic{', 'border-radius:50%'])
+    assert.ok(css.includes(x), x);
+});
+
+test('p1 version tk-v1.12.28, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
+  assert.ok(css.includes('tk-v1.12.26 P1 design batch'));
+  assert.ok(app.includes('openEntrySheet'));
+});

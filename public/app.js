@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.23';
+const VERSION = 'tk-v1.12.28';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -42,16 +42,22 @@ function closeOpenMenus() {
   if (state.menuOpen) { state.menuOpen = false; closed = true; render(); }
   const detailMenu = document.getElementById('detail-menu');
   if (detailMenu && !detailMenu.hidden) { detailMenu.hidden = true; closed = true; }
+  document.querySelectorAll('.friend-menu:not([hidden])').forEach((m) => { m.hidden = true; closed = true; });
+  document.querySelectorAll('[data-friend-menu][aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+  document.querySelectorAll('.admin-menu:not([hidden])').forEach((m) => { m.hidden = true; closed = true; });
+  document.querySelectorAll('[data-admin-menu][aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
   return closed;
 }
 document.addEventListener('click', (e) => {
   const overflow = document.getElementById('overflow-menu');
   const detailMenu = document.getElementById('detail-menu');
   const detailOpen = detailMenu && !detailMenu.hidden;
-  if (!state.menuOpen && !detailOpen) return;
+  const friendOpen = !!document.querySelector('.friend-menu:not([hidden])');
+  const adminOpen = !!document.querySelector('.admin-menu:not([hidden])');
+  if (!state.menuOpen && !detailOpen && !friendOpen && !adminOpen) return;
   const inside = (overflow && overflow.contains(e.target))
     || (detailOpen && detailMenu.contains(e.target))
-    || e.target.closest?.('#menu-btn, #detail-menu-btn');
+    || e.target.closest?.('#menu-btn, #detail-menu-btn, .friend-menu, [data-friend-menu], .admin-menu, [data-admin-menu]');
   if (inside) return;
   e.preventDefault();
   e.stopPropagation();
@@ -124,7 +130,7 @@ function openPhotoViewer(src) {
       const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
       const file = new File([blob], `SabkaSplit-bill.${ext}`, { type: blob.type });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'SabkaSplit bill' });
+        await navigator.share({ files: [file], title: state.list?.list?.name ? `SabkaSplit bill · ${state.list.list.name}` : 'SabkaSplit bill' });
         return;
       }
       const a = document.createElement('a');
@@ -695,6 +701,12 @@ const CAT_WORDS = [
 ];
 const CAT_LABEL = { khana: 'Food & Drink', groceries: 'Groceries', travel: 'Travel', fuel: 'Fuel', stay: 'Stay', shopping: 'Shopping', ghar: 'Home', rent: 'Rent', bills: 'Bills & Utilities', health: 'Health', education: 'Education', fun: 'Fun', gifts: 'Gifts', work: 'Work', fees: 'Fees', other: 'Other' };
 const CAT_ICON = Object.fromEntries([...CAT_WORDS.map(([k, i]) => [k, i]), ['other', '🧾']]);
+// Category filter picker ke rang wale icon circle (sirf filter sheet;
+// entry sheet ka category dropdown/picker isse bilkul alag, locked hai).
+const CAT_TONE = { khana: '#ea580c', groceries: '#16a34a', travel: '#2563eb', fuel: '#b45309',
+  stay: '#7c3aed', shopping: '#db2777', ghar: '#0f766e', rent: '#9333ea', bills: '#ca8a04',
+  health: '#dc2626', education: '#0891b2', fun: '#e11d48', gifts: '#c026d3', work: '#475569',
+  fees: '#65a30d', other: '#1769c2' };
 function suggestCategory(desc) {
   const t = String(desc || '').toLowerCase();
   for (const [key, , words] of CAT_WORDS) {
@@ -710,8 +722,8 @@ const isStandalone = () => window.matchMedia('(display-mode: standalone)').match
 const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
 function installButtonHtml() {
   if (isStandalone()) return '<p class="muted" style="text-align:center">✓ App installed on this phone</p>';
-  if (deferredInstall) return '<button class="btn" id="install-app" style="width:100%">📲 Install app</button>';
-  if (isIos()) return `<button class="btn" id="install-app" style="width:100%">📲 Install app</button>
+  if (deferredInstall) return '<button class="btn" id="install-app" style="width:100%">Install app</button>';
+  if (isIos()) return `<button class="btn" id="install-app" style="width:100%">Install app</button>
     <p class="muted" style="text-align:center">On iPhone: tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</p>`;
   return '<p class="muted" style="text-align:center">To install: open this site in Chrome/Safari and choose <b>Install app</b> / <b>Add to Home Screen</b> from the browser menu.</p>';
 }
@@ -731,12 +743,12 @@ async function doInstall() {
 function androidAppHtml() {
   const url = /^https:\/\/drive\.google\.com\//.test(state.androidDriveUrl || '') ? state.androidDriveUrl : '';
   return `<div class="android-app">
-    <b>📱 Android app</b>
+    <b>Android app</b>
     ${url
-      ? `<a class="btn secondary android-download" href="${esc(url)}" target="_blank" rel="noopener">⬇ Download Android app (Google Drive)</a>`
-      : '<button type="button" class="btn secondary android-download" disabled>⬇ Android app download link coming soon</button>'}
-    <details class="install-guide">
-      <summary>Install warning aaye to kya karein?</summary>
+      ? `<a class="btn secondary android-download" href="${esc(url)}" target="_blank" rel="noopener">Download Android app (Google Drive)</a>`
+      : '<button type="button" class="btn secondary android-download" disabled>Android app download link coming soon</button>'}
+    <details class="install-guide install-guide-compact">
+      <summary><span>Install warning aaye to kya karein?</span><span class="install-guide-chevron" aria-hidden="true">▾</span></summary>
       <ol>
         <li>Download ki hui <b>SabkaSplit.apk</b> file kholo.</li>
         <li>“Install unknown apps” / “Allow from this source” maange to <b>Allow</b> karo (ye sirf browser/Drive ke liye hota hai).</li>
@@ -747,8 +759,8 @@ function androidAppHtml() {
   </div>`;
 }
 function installGuideHtml() {
-  return `<details class="install-guide">
-    <summary>📲 Make SabkaSplit an app on your phone</summary>
+  return `<details class="install-guide install-guide-compact">
+    <summary><span>Make SabkaSplit an app on your phone</span><span class="install-guide-chevron" aria-hidden="true">▾</span></summary>
     <p><b>iPhone (Safari):</b> Share button → <b>Add to Home Screen</b> → Add.</p>
     <p><b>Android (Chrome):</b> ⋮ menu → <b>Install app</b> (ya <b>Add to Home screen</b>) → Install.</p>
     <p>Home screen par SabkaSplit ka icon ban jayega aur app ki tarah khulega.</p>
@@ -1043,7 +1055,7 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
           ? '<div><a href="#" id="to-login">Back to log in</a></div>' + (isForgot ? '<div><a href="#" id="to-recover">Use recovery code instead</a></div>' : '')
           : '<div>New here? <a href="#" id="to-signup">Create account</a></div><div>Forgot password? <a href="#" id="to-forgot">Email reset link</a> <span class="auth-dot">·</span> <a href="#" id="to-recover">Recovery code</a></div>'}
     </nav>
-    <p class="auth-warning">⚠️ Accounts inactive for 2 years are deleted with their data. Log in once in a while to keep your account.</p>
+    <p class="auth-warning auth-warning-compact"><span class="auth-warning-ic" aria-hidden="true">⚠</span><span>Accounts inactive for 2 years are deleted with their data. Log in once in a while to keep your account.</span></p>
     ${installGuideHtml()}
     <p class="auth-foot">Keep the recovery code you get at sign-up safe — it always works.</p>
   </div>`;
@@ -1143,11 +1155,12 @@ function renderRecovery(code) {
     <h1>Save your recovery code 🔑</h1>
     <p class="sub">If you forget your password, this code is the only way back in. No email/SMS is sent (that keeps the app free).
     It is shown <b>only now</b> — take a screenshot or write it down.</p>
-    <div class="recovery">${esc(code)}</div>
-    <div style="height:14px"></div>
-    <button class="btn" style="width:100%" id="copy-code">Copy code</button>
-    <div style="height:10px"></div>
-    <button class="btn secondary" style="width:100%" id="code-done">Saved it, continue</button>
+    <div class="recovery-card">
+      <span class="recovery-card-label">Recovery code</span>
+      <div class="recovery recovery-code-big">${esc(code)}</div>
+      <button class="btn recovery-copy" style="width:100%" id="copy-code">Copy code</button>
+    </div>
+    <button class="btn secondary recovery-done" style="width:100%" id="code-done">Saved it, continue</button>
   </div>`;
   document.getElementById('copy-code').onclick = async () => {
     try { await navigator.clipboard.writeText(code); toast('Code copied'); } catch { toast('Copy failed — please write it down'); }
@@ -1255,9 +1268,12 @@ async function createList() {
   sheet(`
     <div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
       <div class="title">New list</div><span></span></div>
-    <div class="nl-preview"><span class="listbadge big" id="nl-badge">${icon}</span>
-      <input id="nl-name" placeholder="List name — e.g. Manali Trip" maxlength="80"
-        autocomplete="off" enterkeyhint="done"></div>
+    <div class="nl-preview nl-preview-card"><span class="listbadge big" id="nl-badge">${icon}</span>
+      <span class="nl-preview-main">
+        <input id="nl-name" placeholder="List name — e.g. Manali Trip" maxlength="80"
+          autocomplete="off" enterkeyhint="done" aria-label="List name">
+        <small class="nl-preview-meta" id="nl-preview-meta">Only you for now · invite by link later</small>
+      </span></div>
     <label>Icon</label>
     <div class="pickrow" id="nl-icons">
       ${LIST_ICONS.map((i) => `<button type="button" class="pick ${i === icon ? 'on' : ''}" data-icon="${i}" aria-label="Icon ${i}">${i}</button>`).join('')}
@@ -1282,14 +1298,21 @@ async function createList() {
     badge.style.borderColor = color + '55';
   };
   syncBadge();
+  const syncPreviewMeta = () => {
+    const meta = document.getElementById('nl-preview-meta');
+    if (!meta) return;
+    meta.textContent = chosen.size
+      ? `${chosen.size} friend${chosen.size > 1 ? 's' : ''} selected · they join at once`
+      : 'Only you for now · invite by link later';
+  };
   function drawFriends() {
     const box = document.getElementById('nl-friends');
     if (!box) return;
     const friends = state.friends?.friends || [];
     box.innerHTML = friends.length
-      ? `<div class="friendchips">${friends.map((u) => `
-          <button type="button" class="friendchip ${chosen.has(u.id) ? 'on' : ''}" data-friend="${u.id}">
-            ${avatar(u.name)}<span>${esc(u.name)}</span>${chosen.has(u.id) ? '<b>✓</b>' : ''}</button>`).join('')}
+      ? `<div class="friendchips nl-friendchips">${friends.map((u) => `
+          <button type="button" class="friendchip nl-friendchip ${chosen.has(u.id) ? 'on' : ''}" data-friend="${u.id}" aria-pressed="${chosen.has(u.id)}">
+            ${avatar(u.name)}<span class="nl-friend-name">${esc(u.name)}</span><span class="nl-friend-tick" aria-hidden="true">${chosen.has(u.id) ? '✓' : ''}</span></button>`).join('')}
         </div><p class="muted">Chosen friends join at once and see the list in their Lists. You can also invite by link later.</p>`
       : '<p class="muted">No friends yet — create the list and invite people with the link, or add friends from the Friends tab.</p>';
     box.querySelectorAll('[data-friend]').forEach((b) => b.onclick = () => {
@@ -1297,9 +1320,10 @@ async function createList() {
       else chosen.add(b.dataset.friend);
       drawFriends();
     });
+    syncPreviewMeta();
   }
   drawFriends();
-  nameInput.oninput = () => { createBtn.disabled = nameInput.value.trim().length < 2; };
+  nameInput.oninput = () => { createBtn.disabled = nameInput.value.trim().length < 2; syncPreviewMeta(); };
   nameInput.onkeydown = (e) => { if (e.key === 'Enter' && !createBtn.disabled) createBtn.click(); };
   document.querySelectorAll('#nl-icons [data-icon]').forEach((b) => b.onclick = () => {
     icon = b.dataset.icon;
@@ -1345,33 +1369,55 @@ async function refreshAllLists() {
 function viewLists() {
   const lists = mergedLists();
   const totalNet = lists.reduce((sum, l) => sum + l.my_net_paise, 0);
+  const totalSpent = lists.reduce((sum, l) => sum + (l.total_spent_paise || 0), 0);
+  const summaryLabel = totalNet === 0 ? 'All settled ✓' : (totalNet > 0 ? 'You are owed' : 'You owe');
   return `
     <div class="stickyhead home-sticky"><div class="topline home-topline">
-      <img src="/icon-192.png" alt="" class="minilogo"><span class="hello ${greetingClass(state.me.name)}">Hello, ${esc(greetingName(state.me.name))}</span>
-      <span class="home-balance">
-        <span class="net ${balClass(totalNet)}">${totalNet === 0 ? 'All settled ✓' : (totalNet > 0 ? 'You are owed ' : 'You owe ') + rs(totalNet)}</span>
-        ${refreshButtonHtml()}
-      </span>
+      <span class="avatar home-avatar" aria-hidden="true">${esc(nameInitials(state.me.name))}</span>
+      <span class="hello ${greetingClass(state.me.name)}">Hello, ${esc(greetingName(state.me.name))}</span>
+      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
     </div></div>
+    <section class="home-summary ${totalNet < 0 ? 'owe' : totalNet > 0 ? 'owed' : 'settled'}" aria-label="Overall balance">
+      <span class="home-summary-label">Overall balance</span>
+      <strong>${summaryLabel}${totalNet === 0 ? '' : ' ' + rs(totalNet)}</strong>
+      <span>${lists.length} ${lists.length === 1 ? 'list' : 'lists'} · Total spent ${rs(totalSpent)}</span>
+    </section>
     ${lists.length ? lists.map((l) => `
-      <div class="card listdetail" data-open-list="${l.id}">
-        <div class="listdetail-head">
-          <span class="name">${listBadge(l)} ${esc(l.name)}</span>
-          <span class="${balClass(l.my_net_paise)}">${l.my_net_paise === 0 ? 'Settled ✓'
-            : (l.my_net_paise > 0 ? 'You are owed ' + rs(l.my_net_paise) : 'You owe ' + rs(l.my_net_paise))}</span>
+      <div class="card listdetail home-list-card" data-open-list="${l.id}" role="button" tabindex="0" aria-label="Open ${esc(l.name)}">
+        <div class="home-list-top">
+          ${listBadge(l, 'home-list-badge')}
+          <span class="home-list-main">
+            <span class="name">${esc(l.name)}</span>
+            <span class="home-members">
+              <span class="avatars">${(l.member_names || []).slice(0, 4).map((n) => avatar(n)).join('')}${l.member_count > 4 ? `<span class="avatar more">+${l.member_count - 4}</span>` : ''}</span>
+              <span>${l.member_count} ${l.member_count === 1 ? 'person' : 'people'}</span>
+            </span>
+          </span>
+          ${l.my_net_paise === 0
+            ? '<span class="settled-badge">Settled ✓</span>'
+            : `<span class="home-list-balance ${balClass(l.my_net_paise)}"><small>${l.my_net_paise > 0 ? 'You are owed' : 'You owe'}</small><b>${rs(l.my_net_paise)}</b></span>`}
         </div>
-        <div class="detailgrid">
-          <span>👥 ${l.member_count} ${l.member_count === 1 ? 'person' : 'people'}${l.member_names?.length ? ': ' + esc(l.member_names.slice(0, 4).join(', ')) + (l.member_names.length > 4 ? ' +' + (l.member_names.length - 4) : '') : ''}</span>
-          <span>Total spent <b>${rs(l.total_spent_paise)}</b></span>
+        <div class="home-list-stats">
+          <span>Total <b>${rs(l.total_spent_paise)}</b></span>
           <span>Spent by you <b>${rs(l.spent_by_me_paise || 0)}</b></span>
-          <span>${l.entry_count || 0} entries${l.pending_count ? ` · ⏳ ${l.pending_count} waiting to sync` : ''}</span>
+          <span>${l.entry_count || 0} entries${l.pending_count ? ` · ⏳ ${l.pending_count} waiting` : ''}</span>
         </div>
       </div>`).join('')
-      : '<div class="card"><b>No lists yet.</b><p class="muted">Tap the <b>+</b> below to create your first list for a trip, home or friends, then invite people with a link.</p></div>'}`;
+      : emptyState('🧾', 'No lists yet', 'Create your first list for a trip, home or friends, then invite people with a link.',
+          '<button type="button" class="btn empty-state-cta" onclick="createList()">Create a list</button>')}
+    ${lists.length ? `<button type="button" class="home-new-list" onclick="createList()">
+      <span class="home-new-plus" aria-hidden="true">+</span>
+      <span><b>New list</b><small>Trip, home, friends — hisaab yahin se shuru karo</small></span>
+    </button>` : ''}`;
 }
 
 function memberName(id) {
   return state.list?.members.find((m) => m.id === id)?.name || '?';
+}
+
+function emptyState(icon, title, line, cta = '') {
+  return `<div class="card empty-state"><div class="empty-state-ic" aria-hidden="true">${icon}</div>
+    <b>${title}</b><p class="muted">${line}</p>${cta}</div>`;
 }
 
 function avatar(name) {
@@ -1402,6 +1448,15 @@ function viewList() {
         ? '<button data-menu="delete" class="danger-item">🗑️ Delete list</button>'
         : '<button data-menu="leave" class="danger-item">🚪 Leave list</button>'}
     </div>` : '';
+  if (state.listTab === 'balance') {
+    return `
+    <div class="stickyhead list-sticky settle-sticky"><div class="topline settle-topline">
+      <button class="iconcircle" id="back-entries" aria-label="Back to expenses">←</button>
+      <span class="settle-title"><b>Settle up</b><span aria-hidden="true">·</span><span class="settle-list-name">${esc(d.list.name)}</span></span>
+      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
+    </div></div>
+    ${inner}`;
+  }
   return `
     <div class="stickyhead list-sticky"><div class="topline listtop">
       <button class="iconcircle" id="back-lists" aria-label="Back to lists">←</button>
@@ -1410,10 +1465,14 @@ function viewList() {
       <button class="iconcircle" id="menu-btn" aria-label="More options">⋯</button>
     </div>
     ${menu}
-    ${sub ? `<div class="subhead"><button class="chipbtn ghost" id="back-entries">← Expenses</button><b>${sub}</b>${refreshButtonHtml('refresh-right')}</div>` : `
+    ${state.listTab === 'search' ? `<div class="topline search-topline">
+      <button class="iconcircle" id="back-entries" aria-label="Back to expenses">←</button>
+      <span class="search-title"><b>Search</b><span aria-hidden="true">·</span><span class="search-list-name">${esc(d.list.name)}</span></span>
+      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
+    </div>` : sub ? `<div class="subhead"><button class="chipbtn ghost" id="back-entries">← Expenses</button><b>${sub}</b>${refreshButtonHtml('refresh-right')}</div>` : `
     <div class="balanceline">
       <span class="balanceline-text"><span class="${balClass(myNet)}">${myNet === 0 ? 'Settled up ✓' : (myNet > 0 ? 'You are owed ' + rs(myNet) : 'You owe ' + rs(myNet))}</span><span class="muted"> · total spent ${rs(total)}</span></span>
-      ${refreshButtonHtml('refresh-right')}
+      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
     </div>
     ${pendingMine.length ? `<div class="note compact-note">💸 ${pendingMine.length} payment(s) waiting for your confirmation — tap <b>Settle up</b>.</div>` : ''}
     <div class="mainbtns mainbtns-3">
@@ -1466,14 +1525,22 @@ function openCategoryFilterPicker() {
   const wrap = document.createElement('div');
   wrap.id = 'category-filter-picker';
   wrap.className = 'category-picker';
-  wrap.innerHTML = `<div class="category-picker-panel" role="dialog" aria-modal="true" aria-label="Filter by category">
-    <div class="category-picker-head"><b>Filter by category</b>
+  const filterRow = (value, icon, label, count, total, tone) => {
+    const selected = state.categoryFilter === value;
+    return `<button type="button" class="category-filter-row ${selected ? 'selected' : ''}" data-filter-category="${esc(value)}" aria-pressed="${selected}">
+        <span class="cat-filter-ic" style="background:${tone}22" aria-hidden="true">${icon}</span>
+        <span class="cat-filter-main"><b>${esc(label)}</b><small>${count} ${count === 1 ? 'entry' : 'entries'}</small></span>
+        <span class="cat-filter-amt">${rs(total)}</span>
+        <span class="cat-filter-tick" aria-hidden="true">${selected ? '✓' : ''}</span></button>`;
+  };
+  wrap.innerHTML = `<div class="category-picker-panel category-filter-panel" role="dialog" aria-modal="true" aria-label="Filter by category">
+    <div class="category-picker-head"><span class="cat-filter-head-main"><b>Filter by category</b><small class="muted">Only that category's entries will show</small></span>
       <button type="button" class="round" id="category-filter-x" aria-label="Close category filter">✕</button></div>
     <div class="category-filter-list">
-      <button type="button" class="category-filter-row ${!state.categoryFilter ? 'selected' : ''}" data-filter-category="">
-        <span>🧾 All categories</span><span class="muted">${allCount} · ${rs(allTotal)}</span></button>
-      ${stats.map((st) => `<button type="button" class="category-filter-row ${state.categoryFilter === st.category ? 'selected' : ''}" data-filter-category="${esc(st.category)}">
-        <span>${CAT_ICON[st.category] || '🧾'} ${esc(CAT_LABEL[st.category] || st.category)}</span><span class="muted">${st.count} · ${rs(st.total_paise)}</span></button>`).join('')}
+      ${filterRow('', '🧾', 'All categories', allCount, allTotal, CAT_TONE.other)}
+      ${stats.map((st) => filterRow(st.category, CAT_ICON[st.category] || '🧾',
+        CAT_LABEL[st.category] || st.category, st.count, st.total_paise,
+        CAT_TONE[st.category] || CAT_TONE.other)).join('')}
     </div></div>`;
   document.body.appendChild(wrap);
   const close = () => wrap.remove();
@@ -1500,18 +1567,33 @@ function viewEntries(d, showSearch) {
     if (!groups.length || groups[groups.length - 1].label !== label) groups.push({ label, items: [] });
     groups[groups.length - 1].items.push(e);
   }
+  const presentCats = [...new Set(d.entries.map((e) => e.category || 'other'))]
+    .filter((k) => CAT_LABEL[k]);
+  if (cat && CAT_LABEL[cat] && !presentCats.includes(cat)) presentCats.unshift(cat);
+  const resultTotal = entries.filter((e) => e.type === 'expense')
+    .reduce((sum, e) => sum + e.amount_paise, 0);
+  const searchHead = showSearch ? `
+    <div class="search-box">
+      <span class="search-box-ic" aria-hidden="true">🔍</span>
+      <input id="search" placeholder="Search expenses…" value="${esc(state.searchQ || '')}" aria-label="Search expenses">
+      ${state.searchQ ? '<button type="button" class="search-clear" id="search-clear" aria-label="Clear search">✕</button>' : ''}
+    </div>
+    <div class="search-chips" id="search-cat" role="group" aria-label="Filter by category">
+      <button type="button" class="search-chip ${!cat ? 'on' : ''}" data-search-cat="" aria-pressed="${!cat}">All</button>
+      ${presentCats.map((k) => `<button type="button" class="search-chip ${cat === k ? 'on' : ''}" data-search-cat="${k}" aria-pressed="${cat === k}">${CAT_ICON[k] || '🧾'} ${esc(CAT_LABEL[k])}</button>`).join('')}
+    </div>
+    <div class="search-result-line"><span><b>${entries.length}</b> ${entries.length === 1 ? 'result' : 'results'}</span><span>Total <b>${rs(resultTotal)}</b></span></div>` : '';
+  const empty = (showSearch || cat)
+    ? emptyState('🔍', 'No expenses match', 'Try a different word or category.',
+        '<button type="button" class="btn empty-state-cta" data-clear-search-filter>Clear search &amp; filter</button>')
+    : emptyState('🧾', 'No expenses yet', 'Add your first expense, or scan a bill with the camera below.',
+        '<button type="button" class="btn empty-state-cta" id="empty-add-expense">Add expense</button>');
   return `
-    ${showSearch ? `<div class="searchrow">
-      <input id="search" placeholder="🔍 Search expenses…" value="${esc(state.searchQ || '')}">
-      <select id="search-cat">
-        <option value="">All categories</option>
-        ${Object.keys(CAT_LABEL).map((k) => `<option value="${k}" ${cat === k ? 'selected' : ''}>${CAT_ICON[k]} ${CAT_LABEL[k]}</option>`).join('')}
-      </select>
-    </div>` : ''}
+    ${searchHead}
     ${entries.length ? groups.map((g) => `
-      <div class="datehead">${g.label}</div>
+      <div class="datehead day-head"><span>${g.label}</span><span class="day-total">${rs(g.items.filter((e) => e.type === 'expense').reduce((sum, e) => sum + e.amount_paise, 0))}</span></div>
       <div class="card entriescard">${g.items.map(entryRow).join('')}</div>`).join('')
-      : `<div class="card"><p class="muted">${(showSearch || cat) ? 'No expenses match this filter.' : 'No expenses yet. Tap the <b>+</b> below to add an expense, or 📷 to scan a bill.'}</p></div>`}`;
+      : empty}`;
 }
 
 // ---------- Balances / Settle (v1.10.3) ----------
@@ -1524,10 +1606,7 @@ function balPerson(d, id) {
   const m = d.members.find((x) => x.id === id);
   const name = m?.name || '?';
   const isYou = id === state.me.id;
-  return `<span class="bal-person">${avatar(name)}<span class="bal-person-text">
-    <b>${isYou ? 'You' : esc(name)}</b>
-    ${isYou ? `<span class="bal-person-sub">${esc(name)}</span>` : ''}
-  </span></span>`;
+  return `<span class="bal-person" title="${esc(name)}">${avatar(name)}<span class="bal-person-text"><b>${isYou ? 'You' : esc(name)}</b></span></span>`;
 }
 function balAmount(paise, cls = '') {
   const size = window.TKBalances.amountSizeClass(paise);
@@ -1590,21 +1669,12 @@ function viewBalance(d) {
   const entryCount = d.summary?.entry_count ?? d.entries.length;
   // List page wala summary card yahi shift hua hai — ek hi jagah, duplicate
   // nahi: Your balance = hero amount, member chips = Member balances section.
-  const heroHtml = `<div class="card bal-hero ${hero.tone}">
-      <div class="bal-hero-label">${hero.kind === 'settled' ? '🎉 ' : ''}${hero.label}</div>
-      ${hero.amountPaise ? `<div class="bal-hero-amt ${B.amountSizeClass(hero.amountPaise)}">${rs(hero.amountPaise)}</div>` : ''}
-      ${pending.length ? `<div class="bal-hero-sub">⏳ ${pending.length} payment${pending.length === 1 ? '' : 's'} pending confirmation</div>` : ''}
-      <div class="bal-stats">
-        <span class="bal-stat"><span class="bal-stat-label">Total spent</span>
-          <b class="bal-amt ${B.amountSizeClass(totalSpent)}">${rs(totalSpent)}</b></span>
-        <span class="bal-stat"><span class="bal-stat-label">Spent by you</span>
-          <b class="bal-amt ${B.amountSizeClass(spentByMe)}">${rs(spentByMe)}</b></span>
-        <span class="bal-stat"><span class="bal-stat-label">Entries</span>
-          <b class="bal-amt">${entryCount}</b></span>
-        <span class="bal-stat"><span class="bal-stat-label">People</span>
-          <b class="bal-amt">${d.members.length}</b></span>
-      </div>
-    </div>`;
+  const heroHtml = `<section class="settle-summary ${hero.tone}" aria-label="Settle up summary">
+      <span class="settle-summary-label">${hero.kind === 'settled' ? '🎉 ' : ''}${hero.label}</span>
+      ${hero.amountPaise ? `<strong class="settle-summary-amt ${B.amountSizeClass(hero.amountPaise)}">${rs(hero.amountPaise)}</strong>` : ''}
+      ${pending.length ? `<span class="settle-summary-pending">⏳ ${pending.length} payment${pending.length === 1 ? '' : 's'} pending confirmation</span>` : ''}
+      <span class="settle-summary-meta"><span>Total spent <b>${rs(totalSpent)}</b></span><span aria-hidden="true">·</span><span>Spent by you <b>${rs(spentByMe)}</b></span><span aria-hidden="true">·</span><span><b>${entryCount}</b> Entries</span><span aria-hidden="true">·</span><span><b>${d.members.length}</b> People</span></span>
+    </section>`;
 
   const pendingHtml = pending.length ? `
     <div class="datehead">⏳ Waiting for confirmation</div>
@@ -1612,8 +1682,8 @@ function viewBalance(d) {
       const mine = s.to_id === state.me.id ? 'pos' : s.from_id === state.me.id ? 'neg' : '';
       const word = s.to_id === state.me.id ? 'you receive' : s.from_id === state.me.id ? 'you paid' : 'between them';
       return `<div class="card bal-card pending">
-        <div class="bal-flow"><div class="bal-people">${balPerson(d, s.from_id)}<span class="bal-arrow">→</span>${balPerson(d, s.to_id)}</div>
-          <div class="bal-amt-line">${balAmount(s.amount_paise, mine)}<span class="bal-word">${word}</span></div></div>
+        <div class="bal-flow bal-flow-compact"><div class="bal-people">${balPerson(d, s.from_id)}<span class="bal-arrow">→</span>${balPerson(d, s.to_id)}</div>
+          <div class="bal-amt-wrap">${balAmount(s.amount_paise, mine)}<span class="bal-word">${word}</span></div></div>
         <div class="bal-actions">
           <span class="bal-pill wait">⏳ Pending confirmation</span>
           ${s.to_id === state.me.id ? `<span class="bal-btns">
@@ -1639,7 +1709,7 @@ function viewBalance(d) {
     let actionHtml = '';
     if (action.kind === 'pay-upi') {
       actionHtml = `<span class="bal-note muted">Scan QR or open your UPI app — amount stays exact.</span>
-        <span class="bal-btns"><button class="btn bal-btn" data-pay="${p.from_id}|${p.to_id}|${p.amount_paise}">Pay by UPI</button></span>`;
+        <span class="bal-btns"><button class="btn bal-btn pay-cta" data-pay="${p.from_id}|${p.to_id}|${p.amount_paise}">Pay by UPI</button></span>`;
     } else if (action.kind === 'ask-upi') {
       actionHtml = `<span class="bal-note muted"><b>${firstName}</b> ${action.message}, so no QR can be made yet.</span>
         <span class="bal-btns">
@@ -1649,17 +1719,17 @@ function viewBalance(d) {
         </span>`;
     } else if (action.kind === 'show-qr') {
       actionHtml = `<span class="bal-note muted">Show your QR — they scan and pay the exact amount.</span>
-        <span class="bal-btns"><button class="btn bal-btn" data-show-qr="${p.from_id}|${p.to_id}|${p.amount_paise}">Show QR</button></span>`;
+        <span class="bal-btns"><button class="btn bal-btn pay-cta" data-show-qr="${p.from_id}|${p.to_id}|${p.amount_paise}">Show QR</button></span>`;
     } else if (action.kind === 'add-upi') {
       actionHtml = `<span class="bal-note muted">${action.message}</span>
-        <span class="bal-btns"><button class="btn bal-btn" data-add-upi="1">Add your UPI ID</button></span>`;
+        <span class="bal-btns"><button class="btn bal-btn pay-cta" data-add-upi="1">Add your UPI ID</button></span>`;
     } else if (action.kind === 'waiting') {
       actionHtml = `<span class="bal-note muted">${action.message}</span>
         <span class="bal-btns"><button class="btn secondary bal-btn" disabled>${action.label}</button></span>`;
     }
     return `<div class="card bal-card${action.thirdParty ? ' third' : ''}">
-      <div class="bal-flow"><div class="bal-people">${balPerson(d, p.from_id)}<span class="bal-arrow">→</span>${balPerson(d, p.to_id)}</div>
-        <div class="bal-amt-line">${balAmount(p.amount_paise, mineCls)}<span class="bal-word">${word}</span></div></div>
+      <div class="bal-flow bal-flow-compact"><div class="bal-people">${balPerson(d, p.from_id)}<span class="bal-arrow">→</span>${balPerson(d, p.to_id)}</div>
+        <div class="bal-amt-wrap">${balAmount(p.amount_paise, mineCls)}<span class="bal-word">${word}</span></div></div>
       ${pendingPaise ? `<div class="bal-status"><span class="bal-pill wait">⏳ ${rs(pendingPaise)} pending confirmation</span></div>` : ''}
       ${actionHtml ? `<div class="bal-actions">${actionHtml}</div>` : ''}
     </div>`;
@@ -1690,7 +1760,7 @@ function viewBalance(d) {
     : []);
   const categoryItems = categoryRows.map((row, i) => ({
     label: `${CAT_ICON[row.category] || '🧾'} ${CAT_LABEL[row.category] || row.category}`,
-    sub: `${row.count} ${row.count === 1 ? 'entry' : 'entries'} · tap to see`,
+    sub: `${row.count} ${row.count === 1 ? 'entry' : 'entries'}`,
     value: row.total_paise,
     color: DONUT_COLORS[i % DONUT_COLORS.length],
     category: row.category,
@@ -1715,16 +1785,32 @@ function viewBalance(d) {
 
 function viewInsights(d) {
   const cats = Object.entries(d.insights.by_category).sort((a, b) => b[1] - a[1]);
-  const total = cats.reduce((s, [, v]) => s + v, 0) || 1;
+  const totalRaw = cats.reduce((s, [, v]) => s + v, 0);
+  const total = totalRaw || 1;
   const mems = Object.entries(d.insights.by_member).sort((a, b) => b[1] - a[1]);
-  return `<div class="card"><h2 style="margin-top:0">By category</h2>
-    ${cats.length ? cats.map(([k, v]) => `
-      <div style="display:flex;justify-content:space-between"><span>${CAT_ICON[k] || '🧾'} ${esc(CAT_LABEL[k] || k)}</span>
-      <b>${rs(v)} · ${Math.round(v / total * 100)}%</b></div>
-      <div class="bar"><i style="width:${Math.round(v / total * 100)}%"></i></div>`).join('')
+  const maxMember = Math.max(1, ...mems.map(([, v]) => v));
+  const topCat = cats[0];
+  return `<section class="insights-summary" aria-label="Insights summary">
+      <span class="insights-summary-label">Total spent</span>
+      <strong>${rs(totalRaw)}</strong>
+      <span>${topCat ? `Top category: ${CAT_ICON[topCat[0]] || '🧾'} ${esc(CAT_LABEL[topCat[0]] || topCat[0])} · ${rs(topCat[1])}` : 'Add an expense to see insights here.'}</span>
+    </section>
+    <div class="card insights-card"><h2>By category</h2>
+    ${cats.length ? cats.map(([k, v]) => {
+      const pct = Math.round(v / total * 100);
+      return `<div class="insights-row">
+        <span class="insights-cat-ic" style="background:${CAT_TONE[k] || '#1769c2'}22" aria-hidden="true">${CAT_ICON[k] || '🧾'}</span>
+        <span class="insights-row-main"><span class="insights-row-top"><b>${esc(CAT_LABEL[k] || k)}</b><b>${rs(v)} · ${pct}%</b></span>
+        <span class="bar insights-bar" role="img" aria-label="${esc(CAT_LABEL[k] || k)} ${rs(v)}, ${pct} percent"><i style="width:${pct}%;background:${CAT_TONE[k] || 'var(--brand)'}"></i></span></span>
+      </div>`;
+    }).join('')
       : '<p class="muted">No expenses yet.</p>'}</div>
-    <div class="card"><h2 style="margin-top:0">Who spent how much</h2>
-    ${mems.length ? mems.map(([id, v]) => `<div class="payrow"><div>${esc(memberName(id))}</div><b>${rs(v)}</b></div>`).join('')
+    <div class="card insights-card"><h2>Who spent how much</h2>
+    ${mems.length ? mems.map(([id, v]) => `<div class="insights-member">
+        ${avatar(memberName(id))}
+        <span class="insights-row-main"><span class="insights-row-top"><b>${esc(memberName(id))}${id === state.me.id ? ' (you)' : ''}</b><b>${rs(v)}</b></span>
+        <span class="bar insights-bar" role="img" aria-label="${esc(memberName(id))} spent ${rs(v)}"><i style="width:${Math.round(v / maxMember * 100)}%"></i></span></span>
+      </div>`).join('')
       : '<p class="muted">No expenses yet.</p>'}</div>`;
 }
 
@@ -1738,7 +1824,7 @@ function activityRowHtml(h, d, showList) {
   const chips = [
     showList ? `<span class="act-chip list">${listIcon(d.list)} ${esc(d.list.name)}</span>` : '',
     r.category ? `<span class="act-chip">${CAT_ICON[r.category] || '🧾'} ${esc(CAT_LABEL[r.category] || '')}</span>` : '',
-    r.status ? `<span class="act-pill ${r.status === 'confirmed' ? 'ok' : r.status === 'pending' ? 'wait' : 'bad'}">${r.status}</span>` : '',
+    r.status ? `<span class="act-pill act-pill-settle ${r.status === 'confirmed' ? 'ok' : r.status === 'pending' ? 'wait' : 'bad'}">${r.status === 'confirmed' ? '✓ Confirmed' : r.status === 'pending' ? '⏳ To confirm' : '✕ Not received'}</span>` : '',
   ].join('');
   const sub = [chips, r.sub ? `<span class="act-subtext">${esc(r.sub)}</span>` : ''].filter(Boolean).join('');
   return `<button type="button" class="actrow" data-activity-list="${d.list.id}" data-activity-entry="${r.entryId || ''}">
@@ -1755,10 +1841,9 @@ function activityRowHtml(h, d, showList) {
 }
 
 function activityTimeline(rows, showList) {
-  if (!rows.length) return `<div class="card act-empty">
-    <div class="act-empty-ic">🕘</div>
-    <b>Nothing here yet</b>
-    <p class="muted">Add an expense or settle up — every change will show here, newest first.</p></div>`;
+  if (!rows.length) return emptyState('🕘', 'Nothing here yet',
+    'Add an expense or settle up — every change will show here, newest first.',
+    '<button type="button" class="btn empty-state-cta" id="empty-goto-lists">Go to Lists</button>');
   return window.TKActivity.groupByDay(rows).map((g) => `
     <div class="act-dayhead">${esc(g.label)}</div>
     <div class="card act-card">${g.items.map((h) => activityRowHtml(h, h._detail, showList)).join('')}</div>`).join('');
@@ -1767,7 +1852,11 @@ function activityTimeline(rows, showList) {
 function viewHistory(d) {
   const rows = [...d.history].sort((a, b) => b.created_at - a.created_at)
     .map((h) => ({ ...h, _detail: d }));
-  return activityTimeline(rows, false);
+  return `<div class="history-summary" aria-label="History summary">
+      <span class="history-summary-ic" aria-hidden="true">🕘</span>
+      <span><b>History</b><small>${rows.length ? `${rows.length} ${rows.length === 1 ? 'change' : 'changes'} · newest first · tap a row to open it` : 'Every change in this list will show here, newest first.'}</small></span>
+    </div>
+    <div class="history-timeline">${activityTimeline(rows, false)}</div>`;
 }
 
 async function loadFriends() {
@@ -1779,54 +1868,65 @@ async function loadFriends() {
 function viewFriends() {
   const f = state.friends || { friends: [], incoming: [], outgoing: [] };
   const r = state.friendSearch;
-  const balText = (net) => net === 0 ? '<span class="zero">settled</span>'
-    : net > 0 ? `<span class="pos">owes you ${rs(net)}</span>` : `<span class="neg">you owe ${rs(net)}</span>`;
+  const balRight = (net) => net === 0
+    ? '<span class="settled-badge friend-settled">Settled ✓</span>'
+    : `<span class="friend-balance ${balClass(net)}"><small>${net > 0 ? 'owes you' : 'you owe'}</small><b>${rs(net)}</b></span>`;
+  const personMain = (u) => `${avatar(u.name)}<span class="persontext friend-main"><b>${esc(u.name)}</b>
+    <span class="muted">@${esc(u.username)}</span></span>`;
   return `
     <div class="stickyhead friends-sticky">
-    <div class="friendshead">
-      <div class="friendshead-row"><span class="hello">Friends</span>
+      <div class="topline friends-topline"><span class="hello grow">Friends</span>
         <button class="chipbtn ghost" id="goto-payments">💸 Payments</button></div>
-      <div class="usernamebar"><span class="muted">Your username</span>
-        <b class="username" title="@${esc(state.me.username || '')}">@${esc(state.me.username || '')}</b>
-        <button class="chipbtn ghost" id="copy-username">Copy</button></div>
-    </div>
-      <div class="searchrow friend-searchrow" style="grid-template-columns:1fr 92px">
-        <input id="friend-q" placeholder="Search exact username…" autocapitalize="none" value="${esc(state.friendQ || '')}">
-        <button class="btn" id="friend-search-btn">Search</button>
+      <div class="friend-search-box">
+        <span class="search-box-ic" aria-hidden="true">🔍</span>
+        <input id="friend-q" placeholder="Search exact username…" autocapitalize="none" value="${esc(state.friendQ || '')}" aria-label="Search exact username">
+        <button class="btn friend-search-btn" id="friend-search-btn">Search</button>
       </div>
+    </div>
+    <div class="card username-card">
+      <span class="avatar username-avatar" aria-hidden="true">${esc(nameInitials(state.me.name))}</span>
+      <span class="username-card-main"><small>Your username</small>
+        <b class="username" title="@${esc(state.me.username || '')}">@${esc(state.me.username || '')}</b></span>
+      <button class="btn secondary username-copy" id="copy-username">Copy</button>
     </div>
     <div class="card friend-search-note">
       ${r ? (r.error ? `<p class="muted">${esc(r.error)}</p>` : `
-        <div class="payrow personrow"><div class="personinfo">${avatar(r.user.name)}<span class="persontext"><b class="truncate">${esc(r.user.name)}</b>
-          <span class="muted truncate">@${esc(r.user.username)}</span></span></div>
+        <div class="payrow personrow"><div class="personinfo">${personMain(r.user)}</div>
           ${r.relation === 'none' ? `<button class="btn" data-friend-req="${esc(r.user.username)}">Add friend</button>`
-            : r.relation === 'friend' ? '<span class="pos">Friends ✓</span>'
-            : r.relation === 'pending_out' ? '<span class="muted">Request sent</span>'
+            : r.relation === 'friend' ? '<span class="pos nowrap">Friends ✓</span>'
+            : r.relation === 'pending_out' ? '<span class="muted nowrap">Request sent</span>'
             : r.relation === 'pending_in' ? `<button class="btn" data-friend-accept="${r.user.id}">Accept</button>`
-            : '<span class="muted">This is you</span>'}
+            : '<span class="muted nowrap">This is you</span>'}
         </div>`) : '<p class="muted">Ask your friend for their SabkaSplit username and search it exactly.</p>'}
     </div>
-    ${f.incoming.length ? `<div class="datehead">Friend requests</div><div class="card">
-      ${f.incoming.map((u) => `<div class="payrow personrow"><div class="personinfo">${avatar(u.name)}<span class="persontext"><b class="truncate">${esc(u.name)}</b>
-        <span class="muted truncate">@${esc(u.username)}</span></span></div>
+    ${f.incoming.length ? `<div class="datehead">Friend requests</div>
+      ${f.incoming.map((u) => `<div class="card friend-card"><div class="personinfo">${personMain(u)}</div>
         <div class="personactions"><button class="btn" data-friend-accept="${u.id}">Accept</button>
-        <button class="btn danger" data-friend-reject="${u.id}">Reject</button></div></div>`).join('')}
-    </div>` : ''}
+        <button class="btn danger" data-friend-reject="${u.id}">Reject</button></div></div>`).join('')}` : ''}
     <div class="datehead">Your friends (${f.friends.length})</div>
-    <div class="card">
-      ${f.friends.length ? f.friends.map((u) => `
-        <div class="payrow friendrow"><div class="personinfo">${avatar(u.name)}<span class="persontext"><b class="truncate">${esc(u.name)}</b>
-          <span class="muted truncate">@${esc(u.username)}</span>${balText(u.net_paise)}</span></div>
-          <div class="friendactions">
-            <button class="btn secondary" data-friend-addlist="${u.id}" data-friend-name="${esc(u.name)}">Add to list</button>
-            <button class="btn danger" data-friend-remove="${u.id}">Remove</button>
-          </div></div>`).join('')
-        : '<p class="muted">No friends yet. Search a username above, or share a list invite link — people who join become your friends automatically.</p>'}
-    </div>
-    ${f.outgoing.length ? `<div class="datehead">Requests sent</div><div class="card">
-      ${f.outgoing.map((u) => `<div class="payrow personrow"><div class="personinfo">${avatar(u.name)}<span class="persontext"><b class="truncate">${esc(u.name)}</b>
-        <span class="muted truncate">@${esc(u.username)}</span></span></div><span class="muted nowrap">waiting…</span></div>`).join('')}
-    </div>` : ''}`;
+    ${f.friends.length ? f.friends.map((u) => `
+      <div class="card friend-card">
+        <div class="personinfo">${personMain(u)}</div>
+        ${balRight(u.net_paise)}
+        <span class="friend-menu-wrap">
+          <button type="button" class="iconcircle friend-menu-btn" data-friend-menu="${u.id}" aria-haspopup="menu" aria-expanded="false" aria-label="More options for ${esc(u.name)}">⋯</button>
+          <span class="friend-menu" data-friend-menu-panel="${u.id}" role="menu" hidden>
+            <button type="button" data-friend-addlist="${u.id}" data-friend-name="${esc(u.name)}">Add to list</button>
+            <button type="button" class="danger-item" data-friend-remove="${u.id}">Remove friend</button>
+          </span>
+        </span>
+      </div>`).join('')
+      : emptyState('👥', 'No friends yet', 'Search a username above, or share a list invite link — people who join become your friends automatically.',
+          '<button type="button" class="btn empty-state-cta" id="empty-friend-search">Search username</button>')}
+    ${f.outgoing.length ? `<div class="datehead">Requests sent</div>
+      ${f.outgoing.map((u) => `<div class="card friend-card"><div class="personinfo">${personMain(u)}</div>
+        <span class="muted nowrap">waiting…</span></div>`).join('')}` : ''}
+    <div class="card invite-card">
+      <div class="empty-state-ic invite-ic" aria-hidden="true">🎁</div>
+      <div class="invite-main"><b>Invite friends</b>
+        <p class="muted">Share SabkaSplit — split bills, not friendships. They can add you by your username.</p></div>
+      <button type="button" class="btn invite-btn" id="invite-friends-btn">Invite</button>
+    </div>`;
 }
 
 function openAddFriendToListSheet(friendId, friendName) {
@@ -1885,20 +1985,43 @@ function openListMembersSheet() {
 
 function viewPayments() {
   const details = state.allDetails || [];
-  const rows = [];
+  const confirmRows = [], toPayRows = [], pendingRows = [];
   for (const d of details) {
     const nameOf = (id) => d.members.find((m) => m.id === id)?.name || '?';
     for (const s of d.settlements.filter((x) => x.status === 'paid')) {
-      rows.push({ d, cls: s.to_id === state.me.id ? 'pos' : s.from_id === state.me.id ? 'neg' : '', text: `${nameOf(s.from_id)} → ${nameOf(s.to_id)} · ${rs(s.amount_paise)} (${d.list.name})`, s });
+      const row = { d, fromId: s.from_id, toId: s.to_id, fromName: nameOf(s.from_id), toName: nameOf(s.to_id), amount: s.amount_paise };
+      if (s.to_id === state.me.id) confirmRows.push(row); else pendingRows.push(row);
     }
     for (const p of d.payments.filter((x) => x.from_id === state.me.id)) {
-      rows.push({ d, cls: 'neg', text: `You owe ${nameOf(p.to_id)} ${rs(p.amount_paise)} (${d.list.name})`, p });
+      toPayRows.push({ d, fromId: p.from_id, toId: p.to_id, fromName: nameOf(p.from_id), toName: nameOf(p.to_id), amount: p.amount_paise });
     }
   }
-  return `<div class="topline"><span class="hello">Payments</span><span class="muted">owed + pending</span></div>
-    <div class="card">${rows.length ? rows.map((r) => `<div class="payrow"><div class="${r.cls || ''}">${esc(r.text)}</div>
-      <button class="btn secondary" data-open-list="${r.d.list.id}">Open</button></div>`).join('')
-      : '<p class="muted">Nothing to pay, nothing to confirm ✓</p>'}</div>`;
+  const totalToPay = toPayRows.reduce((sum, r) => sum + r.amount, 0);
+  const flow = (r, word) => `
+      <span class="pay-flow">${avatar(r.fromName)}<span class="pay-flow-name">${esc(r.fromId === state.me.id ? 'You' : r.fromName)}</span>
+        <span class="pay-arrow" aria-hidden="true">→</span>${avatar(r.toName)}<span class="pay-flow-name">${esc(r.toId === state.me.id ? 'You' : r.toName)}</span></span>
+      <span class="pay-right"><b>${rs(r.amount)}</b><small>${word} · ${esc(r.d.list.name)}</small></span>`;
+  const nothing = !confirmRows.length && !toPayRows.length && !pendingRows.length;
+  return `
+    <div class="stickyhead payments-sticky"><div class="topline payments-topline">
+      <span class="hello grow">Payments</span>
+      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
+    </div></div>
+    <section class="payments-summary" aria-label="Payments summary">
+      <span class="payments-summary-label">Total to pay</span>
+      <strong>${rs(totalToPay)}</strong>
+      <span>${toPayRows.length} to pay · ${confirmRows.length} to confirm</span>
+    </section>
+    ${nothing ? emptyState('✅', 'Nothing to pay', 'Nothing to pay, nothing to confirm ✓') : ''}
+    ${confirmRows.length ? `<div class="datehead confirm-head">⏳ To confirm (${confirmRows.length})</div>
+      ${confirmRows.map((r) => `<button type="button" class="card pay-card confirm-card" data-open-list-settle="${r.d.list.id}"
+        aria-label="Open ${esc(r.d.list.name)} settle up to confirm ${rs(r.amount)} from ${esc(r.fromName)}">${flow(r, 'confirm receipt')}</button>`).join('')}` : ''}
+    ${toPayRows.length ? `<div class="datehead">To pay (${toPayRows.length})</div>
+      ${toPayRows.map((r) => `<button type="button" class="card pay-card" data-open-list-settle="${r.d.list.id}"
+        aria-label="Open ${esc(r.d.list.name)} settle up to pay ${rs(r.amount)} to ${esc(r.toName)}">${flow(r, 'you pay')}</button>`).join('')}` : ''}
+    ${pendingRows.length ? `<div class="datehead">Pending confirmation</div>
+      ${pendingRows.map((r) => `<button type="button" class="card pay-card" data-open-list-settle="${r.d.list.id}"
+        aria-label="Open ${esc(r.d.list.name)} settle up">${flow(r, 'pending')}</button>`).join('')}` : ''}`;
 }
 
 async function loadActivity() {
@@ -1929,7 +2052,15 @@ function viewActivity() {
     rows = (state.allDetails || []).flatMap((d) => d.history.map((h) => ({ ...h, _detail: d })))
       .sort((a, b) => b.created_at - a.created_at).slice(0, 80);
   }
-  return `<div class="stickyhead activity-sticky"><div class="topline activity-topline"><span class="hello">Activity</span><span class="muted">recent changes</span>${refreshButtonHtml('refresh-right')}</div></div>
+  const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
+  const todayCount = rows.filter((h) => Number(h.created_at) >= startToday.getTime()).length;
+  return `<div class="stickyhead activity-sticky">
+      <div class="topline activity-topline"><span class="hello grow">Activity</span>
+        <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button></div>
+      <div class="activity-today-line"><span class="activity-today-dot" aria-hidden="true"></span>
+        <span>${todayCount ? `Today · <b>${todayCount}</b> ${todayCount === 1 ? 'change' : 'changes'}` : 'Today · no changes yet'}</span>
+        <span class="muted">· recent changes, newest first</span></div>
+    </div>
     ${activityTimeline(rows, true)}`;
 }
 
@@ -1937,24 +2068,40 @@ function viewActivity() {
 function viewAdminSection() {
   if (!state.me?.is_admin) return '';
   const a = state.admin;
-  const stat = (label, value) => `<span class="admin-stat"><b>${value}</b><small>${label}</small></span>`;
-  const rows = a?.accounts?.length ? a.accounts.map((u) => `
-    <div class="admin-account">
+  const stat = (label, value, tone = '') => `<span class="admin-stat ${tone}"><b>${value}</b><small>${label}</small></span>`;
+  const rows = a?.accounts?.length ? a.accounts.map((u) => {
+    const isSelf = u.email.toLowerCase() === state.me.email.toLowerCase();
+    const searchText = `${u.name || ''} ${u.username || ''} ${u.email || ''}`.toLowerCase();
+    return `
+    <div class="admin-account" data-admin-row data-admin-search="${esc(searchText)}">
+      <span class="avatar admin-avatar" aria-hidden="true">${esc(nameInitials(u.name))}</span>
       <div class="admin-account-main"><b>${esc(u.name)}</b>
-        <span class="muted">@${esc(u.username || '—')} · ${esc(u.email)}${u.google ? ' · Google' : ''}</span></div>
-      <div class="admin-account-meta muted">Joined ${fmtDateTime(u.created_at)}<br>
-        Last active ${u.last_active_at ? fmtDateTime(u.last_active_at) : '—'}<br>
-        ${u.lists_count} lists · ${u.entries_count} entries</div>
-      ${u.email.toLowerCase() === state.me.email.toLowerCase() ? '<span class="muted admin-you">You (admin)</span>'
-        : `<button type="button" class="btn danger admin-delete" data-admin-delete="${esc(u.id)}">Delete</button>`}
-    </div>`).join('') : '';
+        <span class="muted">@${esc(u.username || '—')} · ${esc(u.email)}${u.google ? ' · Google' : ''}</span>
+        <span class="admin-account-meta muted">Joined ${fmtDateTime(u.created_at)} · Last active ${u.last_active_at ? fmtDateTime(u.last_active_at) : '—'} · ${u.lists_count} lists · ${u.entries_count} entries</span></div>
+      ${isSelf ? '<span class="admin-you">You (admin)</span>'
+        : `<span class="admin-menu-wrap">
+            <button type="button" class="iconcircle admin-menu-btn" data-admin-menu="${esc(u.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="More options for ${esc(u.name)}">⋯</button>
+            <span class="admin-menu" data-admin-menu-panel="${esc(u.id)}" role="menu" hidden>
+              <button type="button" class="danger-item admin-delete" data-admin-delete="${esc(u.id)}">Delete account</button>
+            </span>
+          </span>`}
+    </div>`;
+  }).join('') : '';
+  const accountCount = a?.accounts?.length || 0;
   return `<div class="datehead">Admin</div>
     <div class="card admin-card">
-      <div class="payrow"><div><b>Accounts</b><div class="muted">Only you can see this. Passwords, UPI IDs and balances are never shown.</div></div>
+      <div class="payrow admin-head"><div><b>Accounts</b><div class="muted">Only you can see this. Passwords, UPI IDs and balances are never shown.</div></div>
         <button type="button" class="btn secondary admin-open" id="admin-accounts" ${state.adminLoading ? 'disabled aria-busy="true"' : ''}>${state.adminLoading ? 'Loading…' : (a ? 'Refresh' : 'View accounts')}</button></div>
       ${state.adminError ? `<p class="admin-error">${esc(state.adminError)}</p>` : ''}
-      ${a ? `<div class="admin-stats">${stat('Total accounts', a.stats.total_accounts)}${stat('New today', a.stats.new_today)}${stat('New in 7 days', a.stats.new_7_days)}${stat('Active in 30 days', a.stats.active_30_days)}</div>
-        <div class="admin-list">${rows || '<p class="muted">No accounts yet.</p>'}</div>` : ''}
+      ${a ? `<div class="admin-stats">${stat('Total accounts', a.stats.total_accounts, 'admin-stat-main')}${stat('New today', a.stats.new_today)}${stat('New in 7 days', a.stats.new_7_days)}${stat('Active in 30 days', a.stats.active_30_days)}</div>
+        <div class="admin-search-box">
+          <span class="search-box-ic" aria-hidden="true">🔍</span>
+          <input id="admin-search" type="search" placeholder="Search name, username or email" aria-label="Search accounts" autocomplete="off">
+        </div>
+        <p class="muted admin-search-count" id="admin-search-count" aria-live="polite">${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}</p>
+        <div class="admin-list" id="admin-list">${rows || '<p class="muted">No accounts yet.</p>'}
+          <p class="muted admin-no-results" id="admin-no-results" hidden>No accounts match this search.</p>
+        </div>` : ''}
     </div>`;
 }
 
@@ -1966,12 +2113,28 @@ function viewAdmin() {
 
 function viewAccount() {
   const pref = themePref();
-  const themeBtn = (v, label) => `<button type="button" class="chipbtn ${pref === v ? 'primary' : ''}" data-theme-pref="${v}">${label}</button>`;
+  // Line icons (emoji ki jagah) — sirf Account menu/subpages ke liye.
+  const lineIcon = (paths) => `<svg class="account-line-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const ICONS = {
+    profile: lineIcon('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/>'),
+    login: lineIcon('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.4"/>'),
+    prefs: lineIcon('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>'),
+    install: lineIcon('<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M12 8v6M9.5 11.5 12 14l2.5-2.5"/>'),
+    export: lineIcon('<path d="M12 4v10M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/>'),
+    info: lineIcon('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".6" fill="currentColor"/>'),
+    chat: lineIcon('<path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h7M8.5 14h4"/>'),
+    bell: lineIcon('<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>'),
+    mail: lineIcon('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
+  };
+  const themeCard = (v, label, note) => `<button type="button" class="theme-card ${pref === v ? 'selected' : ''}" data-theme-pref="${v}" aria-pressed="${pref === v}">
+      <span class="theme-preview theme-preview-${v}" aria-hidden="true"><i></i><i></i><i></i></span>
+      <b>${label}</b><small>${note}</small>
+      <span class="theme-tick" aria-hidden="true">${pref === v ? '✓' : ''}</span></button>`;
   const sub = state.accountView || '';
   const titles = { profile: 'Your profile', login: 'Login details', prefs: 'Preferences', install: 'Install app', export: 'Export data', info: 'Info' };
   const head = sub
-    ? `<div class="stickyhead account-sticky"><div class="topline"><button type="button" class="iconbtn account-back" id="account-back" aria-label="Back to Account">←</button><span class="hello">${titles[sub] || 'Account'}</span></div></div>`
-    : `<div class="stickyhead account-sticky"><div class="topline"><img src="/icon-192.png" alt="" class="minilogo"><span class="hello">Account</span>${state.me.is_admin ? '<button type="button" class="admin-link" id="admin-link">Admin</button>' : ''}</div></div>`;
+    ? `<div class="stickyhead account-sticky"><div class="topline account-topline"><button type="button" class="iconcircle account-back" id="account-back" aria-label="Back to Account">←</button><span class="hello grow">${titles[sub] || 'Account'}</span></div></div>`
+    : `<div class="stickyhead account-sticky"><div class="topline account-topline"><img src="/icon-192.png" alt="" class="minilogo"><span class="hello grow">Account</span>${state.me.is_admin ? '<button type="button" class="admin-link" id="admin-link">Admin</button>' : ''}</div></div>`;
   if (!sub) {
     const row = (view, icon, label, note = '') => `<button type="button" class="account-row" data-account-view="${view}"><span class="account-row-icon" aria-hidden="true">${icon}</span><span class="account-row-main"><b>${label}</b>${note ? `<small>${note}</small>` : ''}</span><span class="account-chevron" aria-hidden="true">›</span></button>`;
     return `${head}
@@ -1981,20 +2144,24 @@ function viewAccount() {
       <span class="account-chevron" aria-hidden="true">›</span>
     </button>
     <div class="card account-menu">
-      ${row('profile', '👤', 'Your profile', 'Name, username and UPI ID')}
-      ${row('login', '🔐', 'Login details', 'Email, password and close account')}
-      ${row('prefs', '🎨', 'Preferences', 'Light, dark or system theme')}
-      ${row('install', '📲', 'Install app', 'Phone shortcut and Android app')}
-      ${row('export', '⬇️', 'Export data', 'Download all your data as JSON')}
-      ${row('info', 'ℹ️', 'Info', 'Version, privacy and terms')}
-      <button type="button" class="account-row" id="tell-friend"><span class="account-row-icon" aria-hidden="true">💬</span><span class="account-row-main"><b>Tell a friend</b><small>Share the free SabkaSplit link</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
+      ${row('profile', ICONS.profile, 'Your profile', 'Name, username and UPI ID')}
+      ${row('login', ICONS.login, 'Login details', 'Email, password and close account')}
+      ${row('prefs', ICONS.prefs, 'Preferences', 'Light, dark or system theme')}
+      ${row('install', ICONS.install, 'Install app', 'Phone shortcut and Android app')}
+      ${row('export', ICONS.export, 'Export data', 'Download all your data as JSON')}
+      ${row('info', ICONS.info, 'Info', 'Version, privacy and terms')}
+      <button type="button" class="account-row" id="tell-friend"><span class="account-row-icon" aria-hidden="true">${ICONS.chat}</span><span class="account-row-main"><b>Tell a friend</b><small>Share the free SabkaSplit link</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
     </div>
     <button class="btn danger account-logout" id="logout">Log out</button>
     <p class="muted account-free-note">Free, no ads, no premium. Money moves bank-to-bank by UPI outside the app; the app only keeps the accounts.</p>`;
   }
   if (sub === 'profile') return `${head}
-    <div class="datehead profile-head"><span>Profile</span>${state.profileEdit ? '' : '<button type="button" class="chipbtn primary profile-edit-btn" id="profile-edit">✎ Edit</button>'}</div>
-    <form id="account-form" class="card${state.profileEdit ? ' editing' : ' viewing'}">
+    <div class="card account-sub-hero">
+      <span class="account-avatar">${esc(nameInitials(state.me.name))}</span>
+      <span class="account-profile-main"><b>${esc(state.me.name)}</b><small>@${esc(state.me.username || '')}</small><small>${esc(state.me.email)}</small></span>
+      ${state.profileEdit ? '' : '<button type="button" class="chipbtn primary profile-edit-btn" id="profile-edit">✎ Edit</button>'}
+    </div>
+    <form id="account-form" class="card account-sub-card${state.profileEdit ? ' editing' : ' viewing'}">
       <label>Name</label><input name="name" value="${esc(state.me.name)}" required ${state.profileEdit ? '' : 'readonly'}>
       <label>Username (friends find you by this)</label>
       <div class="searchrow" style="grid-template-columns:1fr 92px"><input name="username" value="${esc(state.me.username || '')}" pattern="[a-z0-9_]{3,20}" autocapitalize="none" required ${state.profileEdit ? '' : 'readonly'}><button type="button" class="btn secondary" id="copy-username">Copy</button></div>
@@ -2002,14 +2169,55 @@ function viewAccount() {
       ${state.profileEdit ? '<div class="profile-actions"><button type="button" class="btn secondary" id="profile-cancel">Cancel</button><button class="btn" id="profile-save">Save profile</button></div>' : ''}
     </form>`;
   if (sub === 'login') return `${head}
-    <div class="card"><label>Email 🔒 (your login ID)</label><input value="${esc(state.me.email)}" readonly><p class="muted profile-locknote">Email is your login ID, so it stays locked here.</p>
-    <div class="payrow"><div>Google login</div><span class="muted">${state.googleLogin ? 'On' : 'Coming soon'}</span></div></div>
-    <div class="datehead">Change password</div><div class="card">${state.me.google ? '<p class="muted">This account signs in with Google, so there is no SabkaSplit password to change.</p>' : `<form id="password-form">${pwField('current_password', 'Current password', 'current-password')}${pwField('new_password', 'New password (at least 8 characters)', 'new-password')}<div style="height:12px"></div><button class="btn secondary" style="width:100%">Change password</button><p class="muted">Changing it signs you out on other devices.</p></form>`}</div>
-    <div class="datehead">Close account</div><div class="card"><button class="btn danger" id="delete-account" style="width:100%">Delete my account</button><p class="muted">Your name, email, username and UPI ID are erased. Shared lists keep a "Deleted user" placeholder so friends' balances do not change; lists only you are in are deleted.</p></div>`;
-  if (sub === 'prefs') return `${head}<div class="datehead">Appearance</div><div class="card"><div class="chiprow" style="margin:0">${themeBtn('system', 'System')}${themeBtn('light', '☀️ Light')}${themeBtn('dark', '🌙 Dark')}</div><p class="muted">System follows your phone's dark/light setting.</p><div class="payrow"><div>🔔 Payment reminders</div><span class="muted">Coming soon</span></div></div>`;
-  if (sub === 'install') return `${head}<div class="card">${installButtonHtml()}${installGuideHtml()}</div>`;
-  if (sub === 'export') return `${head}<div class="card"><a class="btn secondary" style="width:100%;text-decoration:none" href="/api/me/export.json">⬇ Export my data (JSON)</a><p class="muted">All your lists, entries, settlements and history in one file. A single list can also be opened as a PDF report from its ⋯ menu.</p></div>`;
-  return `${head}<div class="card"><div class="payrow"><div><b>SabkaSplit</b><div class="muted">Split bills, not friendships.</div></div><span class="muted">Free · No ads</span></div><div class="payrow"><div>Version</div><span class="version-refresh"><span class="muted">${VERSION}</span>${refreshButtonHtml()}</span></div><div class="payrow"><div><a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></div><div><a href="/terms.html" target="_blank" rel="noopener">Terms of use</a></div></div></div>`;
+    <div class="card account-sub-card">
+      <div class="account-info-row"><span class="account-row-icon" aria-hidden="true">${ICONS.mail}</span>
+        <span class="account-row-main"><b>Email</b><small>Your login ID</small></span>
+        <span class="account-pill">Locked</span></div>
+      <label class="account-sr-label" for="account-email">Email (your login ID)</label>
+      <input id="account-email" class="account-email-input" value="${esc(state.me.email)}" readonly>
+      <p class="muted profile-locknote">Email is your login ID, so it stays locked here.</p>
+      <div class="account-info-row account-info-row-last"><span class="account-row-icon account-g-icon" aria-hidden="true">G</span>
+        <span class="account-row-main"><b>Google login</b><small>Sign in with your Google account</small></span>
+        <span class="account-pill">${state.googleLogin ? 'On' : 'Coming soon'}</span></div>
+    </div>
+    <div class="datehead">Change password</div><div class="card account-sub-card">${state.me.google ? '<p class="muted">This account signs in with Google, so there is no SabkaSplit password to change.</p>' : `<form id="password-form">${pwField('current_password', 'Current password', 'current-password')}${pwField('new_password', 'New password (at least 8 characters)', 'new-password')}<div style="height:12px"></div><button class="btn secondary" style="width:100%">Change password</button><p class="muted">Changing it signs you out on other devices.</p></form>`}</div>
+    <div class="datehead">Close account</div><div class="card account-sub-card account-danger-card"><button class="btn danger" id="delete-account" style="width:100%">Delete my account</button><p class="muted">Your name, email, username and UPI ID are erased. Shared lists keep a "Deleted user" placeholder so friends' balances do not change; lists only you are in are deleted.</p></div>`;
+  if (sub === 'prefs') return `${head}
+    <div class="datehead">Appearance</div>
+    <div class="card account-sub-card">
+      <div class="theme-cards">${themeCard('light', 'Light', 'Bright, blue-white')}${themeCard('dark', 'Dark', 'Graphite, easy at night')}${themeCard('system', 'System', "Follows your phone")}</div>
+      <p class="muted">System follows your phone's dark/light setting.</p>
+      <div class="account-info-row account-info-row-last"><span class="account-row-icon" aria-hidden="true">${ICONS.bell}</span>
+        <span class="account-row-main"><b>Payment reminders</b><small>A gentle nudge before you forget</small></span>
+        <span class="account-pill">Coming soon</span></div>
+    </div>`;
+  if (sub === 'install') return `${head}
+    <div class="card account-sub-card">
+      <div class="account-info-row"><img src="/icon-192.png" alt="" class="account-info-logo">
+        <span class="account-row-main"><b>Install SabkaSplit</b><small>Home-screen shortcut and Android app</small></span></div>
+      ${installButtonHtml()}${installGuideHtml()}
+    </div>`;
+  if (sub === 'export') return `${head}
+    <div class="card account-sub-card">
+      <div class="account-info-row"><span class="account-row-icon" aria-hidden="true">${ICONS.export}</span>
+        <span class="account-row-main"><b>Export data</b><small>All your lists, entries, settlements and history in one file.</small></span></div>
+      <a class="btn account-export-btn" href="/api/me/export.json">${ICONS.export} Export my data (JSON)</a>
+      <p class="muted">A single list can also be opened as a PDF report from its ⋯ menu.</p>
+    </div>`;
+  return `${head}
+    <div class="card account-info-hero">
+      <img src="/icon-192.png" alt="" class="account-info-logo-lg">
+      <b>SabkaSplit</b>
+      <span class="muted">Split bills, not friendships.</span>
+      <span class="account-pill account-free-pill">Free · No ads</span>
+    </div>
+    <div class="card account-menu account-sub-menu">
+      <div class="account-info-row"><span class="account-row-icon" aria-hidden="true">${ICONS.info}</span>
+        <span class="account-row-main"><b>Version</b><small>${VERSION}</small></span>
+        <span class="version-refresh">${refreshButtonHtml()}</span></div>
+      <a class="account-row account-link-row" href="/privacy.html" target="_blank" rel="noopener"><span class="account-row-icon" aria-hidden="true">${ICONS.login}</span><span class="account-row-main"><b>Privacy policy</b><small>How your data is handled</small></span><span class="account-chevron" aria-hidden="true">›</span></a>
+      <a class="account-row account-link-row" href="/terms.html" target="_blank" rel="noopener"><span class="account-row-icon" aria-hidden="true">${ICONS.info}</span><span class="account-row-main"><b>Terms of use</b><small>The simple rules of the app</small></span><span class="account-chevron" aria-hidden="true">›</span></a>
+    </div>`;
 }
 
 async function adminDeleteAccount(id) {
@@ -2099,8 +2307,32 @@ function bindView() {
     const again = document.getElementById('search');
     again.focus(); again.setSelectionRange(pos, pos);
   };
-  const searchCat = document.getElementById('search-cat');
-  if (searchCat) searchCat.onchange = () => { state.searchCat = searchCat.value; state.categoryFilter = searchCat.value; render(); };
+  $app.querySelectorAll('[data-search-cat]').forEach((b) => b.onclick = () => {
+    state.searchCat = b.dataset.searchCat || ''; state.categoryFilter = state.searchCat; render();
+  });
+  on('search-clear', () => { state.searchQ = ''; render(); document.getElementById('search')?.focus(); });
+  $app.querySelectorAll('[data-clear-search-filter]').forEach((b) => b.onclick = () => {
+    state.searchQ = ''; state.searchCat = ''; state.categoryFilter = ''; render();
+    if (state.listTab === 'search') document.getElementById('search')?.focus();
+  });
+  on('empty-add-expense', () => openEntrySheet());
+  on('empty-goto-lists', () => { state.tab = 'lists'; render(); });
+  $app.querySelectorAll('[data-open-list-settle]').forEach((el) => el.onclick = async () => {
+    const id = el.dataset.openListSettle;
+    const cached = state.listCache[id] || (state.list?.list.id === id ? state.list : null);
+    if (cached) {
+      state.list = cached; state.tab = 'list'; state.listTab = 'balance'; state.menuOpen = false; state.categoryFilter = ''; state.searchCat = '';
+      render();
+      if (!isGetCacheFresh(`/api/lists/${id}`)) {
+        openList(id, { listTab: 'balance' }).then(() => { if (state.tab === 'list' && state.list?.list.id === id) render(); }).catch(() => {});
+      }
+      return;
+    }
+    $app.innerHTML = '<div class="wrap"><p class="boot">Loading list…</p></div>';
+    lastRenderedHtml = '';
+    try { await openList(id, { listTab: 'balance' }); render(); }
+    catch { state.tab = 'payments'; render(); toast('Offline — this list was not loaded on this phone yet'); }
+  });
   $app.querySelectorAll('[data-entry]').forEach((el) => el.onclick = () => {
     const entry = mergedListDetail(state.list).entries.find((e) => e.id === el.dataset.entry);
     if (entry) openEntryDetail(entry);
@@ -2117,7 +2349,7 @@ function bindView() {
   $app.querySelectorAll('[data-remind-upi]').forEach((b) => b.onclick = async () => {
     const [, to, amt] = b.dataset.remindUpi.split('|');
     const toName = memberName(to);
-    const text = `Hi ${displayFirstName(toName)}, please add your UPI ID in SabkaSplit (Account tab) so I can pay you ${rs(Number(amt))} for ${state.list.list.name}.`;
+    const text = `Hi ${displayFirstName(toName)}, please add your UPI ID in SabkaSplit (Account tab) so I can pay you. List: "${state.list.list.name}" · Balance to settle: ${rs(Number(amt))}.`;
     try { await navigator.clipboard.writeText(text); toast('Reminder copied — paste it to ' + displayFirstName(toName)); }
     catch { toast(text); }
   });
@@ -2139,6 +2371,22 @@ function bindView() {
     catch { toast('Your username: @' + state.me.username); }
   });
   on('goto-payments', () => { state.tab = 'payments'; render(); refreshAllLists().then(render).catch(() => {}); });
+  $app.querySelectorAll('[data-friend-menu]').forEach((b) => b.onclick = () => {
+    const panel = $app.querySelector(`[data-friend-menu-panel="${b.dataset.friendMenu}"]`);
+    const willOpen = panel && panel.hidden;
+    closeOpenMenus();
+    if (willOpen) { panel.hidden = false; b.setAttribute('aria-expanded', 'true'); }
+  });
+  on('empty-friend-search', () => {
+    const q = document.getElementById('friend-q');
+    if (q) { q.focus(); q.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  });
+  on('invite-friends-btn', async () => {
+    const url = 'https://travel-khata.wingames.workers.dev';
+    const text = 'SabkaSplit — split bills, not friendships. Group kharcha, bill scan aur UPI settle, bilkul free: ' + url;
+    try { if (navigator.share) await navigator.share({ title: 'SabkaSplit', text, url }); else { await navigator.clipboard.writeText(text); toast('App link copied — paste it to your friend'); } }
+    catch { /* share sheet band karna error nahi */ }
+  });
   const friendSearch = async () => {
     const q = document.getElementById('friend-q')?.value.trim();
     if (!q) return;
@@ -2167,11 +2415,13 @@ function bindView() {
   $app.querySelectorAll('[data-friend-reject]').forEach((b) => b.onclick = () =>
     friendAction(() => api(`/api/friends/${b.dataset.friendReject}/reject`, { method: 'POST', body: {} }), 'Request rejected'));
   $app.querySelectorAll('[data-friend-remove]').forEach((b) => b.onclick = async () => {
+    closeOpenMenus();
     if (!await confirmDialog({ title: 'Remove this friend?',
       body: 'List memberships and history will stay.', confirmLabel: 'Remove', danger: true })) return;
     friendAction(() => api(`/api/friends/${b.dataset.friendRemove}`, { method: 'DELETE' }), 'Friend removed');
   });
   $app.querySelectorAll('[data-friend-addlist]').forEach((b) => b.onclick = async () => {
+    closeOpenMenus();
     await loadLists().catch(() => {});
     openAddFriendToListSheet(b.dataset.friendAddlist, b.dataset.friendName);
   });
@@ -2199,7 +2449,34 @@ function bindView() {
   });
   on('admin-link', () => { if (!state.me?.is_admin) return; state.tab = 'admin'; render(); if (!state.admin) loadAdminAccounts(); });
   on('admin-accounts', () => loadAdminAccounts());
-  $app.querySelectorAll('[data-admin-delete]').forEach((btn) => btn.onclick = () => adminDeleteAccount(btn.dataset.adminDelete));
+  $app.querySelectorAll('[data-admin-menu]').forEach((b) => b.onclick = () => {
+    const panel = $app.querySelector(`[data-admin-menu-panel="${b.dataset.adminMenu}"]`);
+    const willOpen = panel && panel.hidden;
+    closeOpenMenus();
+    if (willOpen) { panel.hidden = false; b.setAttribute('aria-expanded', 'true'); }
+  });
+  const adminSearch = document.getElementById('admin-search');
+  if (adminSearch) adminSearch.oninput = () => {
+    closeOpenMenus();
+    const q = adminSearch.value.trim().toLowerCase();
+    const rows = [...$app.querySelectorAll('[data-admin-row]')];
+    let shown = 0;
+    rows.forEach((row) => {
+      const match = !q || (row.dataset.adminSearch || '').includes(q);
+      row.hidden = !match;
+      if (match) shown++;
+    });
+    const count = document.getElementById('admin-search-count');
+    if (count) count.textContent = q
+      ? `${shown} of ${rows.length} ${rows.length === 1 ? 'account' : 'accounts'}`
+      : `${rows.length} ${rows.length === 1 ? 'account' : 'accounts'}`;
+    const none = document.getElementById('admin-no-results');
+    if (none) none.hidden = shown !== 0;
+  };
+  $app.querySelectorAll('[data-admin-delete]').forEach((btn) => btn.onclick = () => {
+    closeOpenMenus();
+    adminDeleteAccount(btn.dataset.adminDelete);
+  });
   const acct = document.getElementById('account-form');
   if (acct) acct.onsubmit = async (e) => {
     e.preventDefault();
@@ -2374,7 +2651,7 @@ function openEntryDetail(entry) {
         <button data-detail-action="delete" class="danger-item" role="menuitem">🗑 Delete</button>
       </div>
     </div>
-    <div class="detail-card">
+    <div class="detail-card detail-hero">
       <div class="detail-cat"><span class="detail-cat-icon">${CAT_ICON[entry.category] || '🧾'}</span>
         <span>${esc(CAT_LABEL[entry.category] || 'Other')}</span>
         <span class="muted">· ${ED.typeLabel(entry.type)} · ${esc(d.list.name)}</span>
@@ -2384,7 +2661,7 @@ function openEntryDetail(entry) {
       <div class="detail-amount">${rsExact(entry.amount_paise)}</div>
       <p class="detail-paid">${payerVerb} <b>${esc(payerName)}</b> on ${fmtDate(entry.entry_date)}</p>
       <div class="detail-viewer ${viewer.tone}">${viewer.label}${viewer.amount_paise ? ' ' + rsExact(viewer.amount_paise) : ''}</div>
-      ${entry.has_photo || entry.photo_data_url ? `<button type="button" class="detail-photo" onclick="openPhotoViewer('${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}')"><img src="${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}" alt="Receipt photo" loading="lazy"><span>🧾 Receipt photo · tap to open</span></button>` : ''}
+      ${entry.has_photo || entry.photo_data_url ? `<button type="button" class="detail-photo" onclick="openPhotoViewer('${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}')"><img src="${entry.photo_data_url || `/api/lists/${d.list.id}/entries/${entry.id}/photo`}" alt="Receipt photo" loading="lazy"><span class="detail-photo-cap">Receipt photo · tap to open</span></button>` : ''}
     </div>
     <div class="detail-split-head">
       <b>Participants (${people.length})</b>
@@ -2588,19 +2865,29 @@ async function openPdfReport() {
 function openInviteSheet() {
   const d = state.list;
   const link = `${location.origin}/join/${d.list.invite_token}`;
+  const myNet = mergedListDetail(d).balances?.find((b) => b.member_id === state.me.id)?.net_paise || 0;
+  const balanceText = myNet === 0 ? 'My balance in this list is settled.'
+    : myNet > 0 ? `My balance in this list: I am owed ${rs(myNet)}.`
+      : `My balance in this list: I owe ${rs(myNet)}.`;
+  const shareText = `Join "${d.list.name}" on SabkaSplit. ${balanceText} Invite link: ${link}`;
   sheet(`
     <div class="sheethead"><button class="round" id="sheet-x">✕</button>
       <div class="title">Invite people</div><span></span></div>
-    <p class="sub">Anyone with this link or QR can create an account and join "${esc(d.list.name)}".
-    Share it only with your people.</p>
-    <div class="qrbox" data-qr="${esc(link)}">${qrSvg(link)}</div>
-    <input readonly value="${esc(link)}" id="invite-link">
-    <div style="height:12px"></div>
-    <button class="btn" id="copy-invite" style="width:100%">Copy link</button>
-    <div style="height:10px"></div>
-    <a class="btn secondary" style="width:100%;text-decoration:none" target="_blank" rel="noopener"
-       href="https://wa.me/?text=${encodeURIComponent('Join "' + d.list.name + '" on SabkaSplit: ' + link)}">Send on WhatsApp</a>
-    ${d.list.owner_id === state.me.id ? '<div style="height:10px"></div><button class="btn danger" id="rotate-invite" style="width:100%">Disable old link, make a new one</button>' : ''}
+    <div class="invite-hero">${listBadge(d.list, 'invite-list-badge')}
+      <span class="invite-hero-main"><b>${esc(d.list.name)}</b>
+      <small>Anyone with this link or QR can create an account and join this list.</small></span></div>
+    <div class="qrbox invite-qr" data-qr="${esc(link)}">${qrSvg(link)}</div>
+    <div class="invite-link-strip">
+      <svg class="invite-link-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11 5.9"/><path d="M14 10a5 5 0 0 0-7.1 0L4.5 12.4a5 5 0 0 0 7.1 7.1L13 18.1"/></svg>
+      <input readonly value="${esc(link)}" id="invite-link" aria-label="Invite link">
+    </div>
+    <div class="invite-actions">
+      <button class="btn invite-copy-btn" id="copy-invite">Copy link</button>
+      <a class="btn secondary invite-whatsapp-btn" target="_blank" rel="noopener"
+         href="https://wa.me/?text=${encodeURIComponent(shareText)}">WhatsApp</a>
+    </div>
+    <p class="muted invite-note">Share it only with your people.</p>
+    ${d.list.owner_id === state.me.id ? '<button type="button" class="invite-rotate" id="rotate-invite">Disable old link, make a new one</button>' : ''}
   `);
   document.getElementById('sheet-x').onclick = closeSheet;
   document.getElementById('copy-invite').onclick = async () => {
@@ -2637,28 +2924,47 @@ function openPaySheet(fromId, toId, remainingPaise) {
   let payPaise = remainingPaise;
   const renderSheet = () => {
     const upiLink = upiPayLink(to?.upi_id, to?.name, payPaise, `SabkaSplit: ${d.list.name} settlement`);
+    const partOpen = payPaise !== remainingPaise;
     sheet(`
     <div class="sheethead"><button class="round" id="sheet-x">✕</button>
       <div class="title">Settle up</div><span></span></div>
-    <p class="sub" style="text-align:center">Remaining to pay <b>${esc(to?.name || '')}</b>:
-      <b class="neg" style="font-size:20px">${rs(remainingPaise)}</b><br>
-      Money goes by UPI straight to their bank — the app never holds money.</p>
+    <div class="upi-hero">
+      <span class="upi-hero-label">Remaining to pay</span>
+      <div class="upi-hero-amt">${rs(remainingPaise)}</div>
+      <div class="upi-hero-to">${avatar(to?.name || '?')}<span>to <b>${esc(to?.name || '')}</b></span></div>
+      <small>Money goes by UPI straight to their bank — the app never holds money.</small>
+    </div>
     ${upiLink ? `
-      <p class="neg" style="text-align:center;font-size:18px;margin:6px 0 0">Scan to pay ${rs(payPaise)} to ${esc(to.name)}</p>
-      <div class="qrbox" data-qr="${esc(upiLink)}">${qrSvg(upiLink)}</div>
-      <p class="muted" style="text-align:center">Amount is prefilled in the QR — check it in your UPI app before entering PIN.<br>UPI ID: ${esc(to.upi_id)}</p>
-      <a class="btn" style="width:100%;text-decoration:none" href="${upiLink}">📱 Pay ${rs(payPaise)} with UPI app</a>`
+      <div class="qrbox upi-qr-card" data-qr="${esc(upiLink)}">${qrSvg(upiLink)}</div>
+      <p class="upi-pin-line">
+        <svg class="upi-lock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        <span>Scan to pay <b>${rs(payPaise)}</b> to ${esc(to.name)}. Amount is prefilled in the QR — check it in your UPI app before entering PIN.<br><span class="muted">UPI ID: ${esc(to.upi_id)}</span></span></p>
+      <a class="btn upi-pay-btn" href="${upiLink}">Pay ${rs(payPaise)} with UPI app</a>`
       : `<div class="note"><b>${esc(to?.name || 'They')} has not added a UPI ID yet</b>, so no QR can be made.
          Ask them to add it in the Account tab. You can still pay another way:
          <button class="btn secondary" id="copy-amount" style="margin-top:8px">Copy amount ${rs(payPaise)}</button></div>`}
-    <label>Paying a different (part) amount? Change it — QR updates.</label>
-    <input id="pay-amount" type="number" inputmode="decimal" min="1" step="0.01"
-      max="${(remainingPaise / 100).toFixed(2)}" value="${(payPaise / 100).toFixed(2)}">
-    <div style="height:12px"></div>
-    <button class="btn secondary" id="mark-paid" style="width:100%">✓ I have paid ${rs(payPaise)} — mark it</button>
-    <p class="muted" style="text-align:center">After marking, ${esc(to?.name || 'the receiver')} confirms receipt.
+    <div class="upi-part">
+      <button type="button" class="upi-part-toggle" id="pay-amount-toggle" aria-expanded="${partOpen}" aria-controls="pay-amount-wrap">Amount badlo <span>part payment ke liye ${partOpen ? '▴' : '▾'}</span></button>
+      <div id="pay-amount-wrap" ${partOpen ? '' : 'hidden'}>
+        <label for="pay-amount">Paying a different (part) amount? Change it — QR updates.</label>
+        <input id="pay-amount" type="number" inputmode="decimal" min="1" step="0.01"
+          max="${(remainingPaise / 100).toFixed(2)}" value="${(payPaise / 100).toFixed(2)}">
+      </div>
+    </div>
+    <div class="upi-mark-head"><span>Paid already?</span></div>
+    <button class="btn secondary upi-mark-paid" id="mark-paid">✓ I have paid ${rs(payPaise)} — mark it</button>
+    <p class="muted upi-after-note">After marking, ${esc(to?.name || 'the receiver')} confirms receipt.
       Any remaining amount stays here with a fresh QR.</p>`);
     document.getElementById('sheet-x').onclick = closeSheet;
+    const partToggle = document.getElementById('pay-amount-toggle');
+    const partWrap = document.getElementById('pay-amount-wrap');
+    partToggle.onclick = () => {
+      const open = partWrap.hidden;
+      partWrap.hidden = !open;
+      partToggle.setAttribute('aria-expanded', String(open));
+      partToggle.querySelector('span').textContent = `part payment ke liye ${open ? '▴' : '▾'}`;
+      if (open) document.getElementById('pay-amount')?.focus();
+    };
     const amt = document.getElementById('pay-amount');
     amt.onchange = () => {
       const v = Math.round(Number(amt.value) * 100);
@@ -2699,7 +3005,7 @@ function openReceiveQrSheet(fromId, toId, amountPaise) {
     <p class="sub" style="text-align:center"><b>${esc(from?.name || 'They')}</b> pays you
       <b class="pos" style="font-size:20px">${rs(amountPaise)}</b><br>
       Ask them to scan this QR — amount is prefilled exactly.</p>
-    ${link ? `<div class="qrbox" data-qr="${esc(link)}">${qrSvg(link)}</div>
+    ${link ? `<div class="qrbox upi-qr-card" data-qr="${esc(link)}">${qrSvg(link)}</div>
       <p class="muted" style="text-align:center">UPI ID: ${esc(state.me.upi_id)}<br>
       After they pay and mark it, confirm receipt on the Settle up screen.</p>
       <div class="btnrow">
@@ -2732,14 +3038,19 @@ function chooseScanSource(onFile, title = 'Scan bill') {
   document.getElementById('scan-source')?.remove();
   const div = document.createElement('div');
   div.className = 'sheet scansource'; div.id = 'scan-source';
-  div.innerHTML = `<div class="panel" role="dialog" aria-label="${title}">
+  div.innerHTML = `<div class="panel scan-source-panel" role="dialog" aria-label="${title}">
     <div class="sheethead"><span></span><div class="title">${title}</div>
       <button class="round" id="scan-src-x" aria-label="Close">✕</button></div>
-    <button class="btn" id="scan-src-camera" style="width:100%;margin-bottom:8px">📷 Take photo</button>
-    <button class="btn secondary" id="scan-src-gallery" style="width:100%">🖼 Choose from gallery</button>
+    <p class="scan-source-sub">${title === 'Upload Bill'
+      ? 'Crop the bill first — only the cropped photo is compressed and saved with the entry.'
+      : 'Crop the bill first — items and total are then read on your phone.'}</p>
+    <div class="scan-source-actions">
+      <button class="btn scan-source-btn" id="scan-src-camera"><span class="scan-source-ic" aria-hidden="true">📷</span><span>Take photo</span></button>
+      <button class="btn secondary scan-source-btn" id="scan-src-gallery"><span class="scan-source-ic" aria-hidden="true">🖼</span><span>Choose from gallery</span></button>
+    </div>
     <input type="file" id="scan-src-camera-file" accept="image/*" capture="environment" hidden>
     <input type="file" id="scan-src-gallery-file" accept="image/*" hidden>
-    <p class="muted" style="text-align:center">Photo is compressed on your phone and saved with the entry.</p>
+    <p class="muted scan-source-note">Photo is compressed on your phone and saved with the entry.</p>
   </div>`;
   const close = () => div.remove();
   div.onclick = (e) => { if (e.target === div) close(); };
@@ -2795,7 +3106,7 @@ function openReceiptCrop(file, onDone, onCancel, opts = {}) {
   let userTouched = false;  // user ne drag/Full kiya to detection override na kare
   const div = document.createElement('div');
   div.className = 'cropwrap'; div.id = 'receipt-crop';
-  div.innerHTML = `<div class="crop-panel" role="dialog" aria-label="Crop receipt">
+  div.innerHTML = `<div class="crop-panel crop-panel-polish" role="dialog" aria-label="Crop receipt">
     <div class="crop-head">
       <button class="round" id="crop-x" aria-label="Cancel crop">✕</button>
       <div class="crop-toggle" role="group" aria-label="Crop mode">
@@ -3291,9 +3602,9 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
     </div>
     <div class="scanstatus ${scan.state !== 'idle' ? 'show' : ''} ${scan.state === 'error' ? 'error' : ''}" id="scan-status">
       ${scan.state === 'scanning'
-        ? `<span id="scan-text">${esc(scan.message || 'Reading bill…')}</span>
-           <div class="bar"><i id="scan-bar" style="width:${scan.progress}%"></i></div>
-           <button class="btn ghost" id="scan-cancel" style="min-height:36px;padding:6px 12px">Cancel scan</button>`
+        ? `<span class="scan-progress-head"><span class="scan-progress-dot" aria-hidden="true"></span><span id="scan-text">${esc(scan.message || 'Reading bill…')}</span></span>
+           <div class="bar scan-progress"><i id="scan-bar" style="width:${scan.progress}%"></i><span class="scan-line" aria-hidden="true"></span></div>
+           <button class="btn ghost scan-cancel-btn" id="scan-cancel">Cancel scan</button>`
         : esc(scan.message) + (scan.state === 'done' && scan.candidates.length > 1
           ? `<div class="candrow"><span>Other totals?</span>${scan.candidates
               .filter((c) => Math.abs(c.amount_paise - calcPaise(draft.amount)) > 100)
@@ -3588,7 +3899,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
           return `<span class="memberbal">${esc(member?.name || '')}${m.member_id === state.me.id ? ' (you)' : ''} <b>${rs(m.total_paise)}</b></span>`;
         }).join('')}
       </div>
-      <p class="muted">${selectedCount}/${receiptSplit.items.length} items selected · taxes/tip split by items · unselected items are borne by the payer</p>`;
+      <p class="muted receipt-totals-note">${selectedCount}/${receiptSplit.items.length} items selected · taxes/tip split by items · unselected items are borne by the payer</p>`;
   }
   function drawSplitReceipt() {
     if (!receiptSplit) return draw();
@@ -3600,45 +3911,46 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       <div class="title">Split receipt</div>
       <button class="receipt-editbtn" id="receipt-edit" aria-label="${receiptEdit ? 'Done editing items' : 'Edit items'}">${receiptEdit ? '✓ Done' : '✎ Edit items'}</button>
     </div>
-    <div class="receipt-merchant">
-      <span>${CAT_ICON[receiptSplit.category] || '🧾'}</span>
+    <div class="receipt-merchant receipt-summary-card">
+      <span class="receipt-summary-ic" aria-hidden="true">${CAT_ICON[receiptSplit.category] || '🧾'}</span>
       <div class="grow">
+        <span class="receipt-summary-label">Merchant</span>
         ${receiptEdit
-          ? `<input id="receipt-merchant" value="${esc(receiptSplit.merchant)}" aria-label="Merchant">`
-          : `<b>${esc(receiptSplit.merchant)}</b>`}
-        <div class="muted">Paid by
+          ? `<input id="receipt-merchant" class="receipt-editable" value="${esc(receiptSplit.merchant)}" aria-label="Merchant" title="Tap to edit merchant">`
+          : `<b class="receipt-merchant-name">${esc(receiptSplit.merchant)}</b>`}
+        <div class="muted receipt-summary-meta">Paid by
           <select id="receipt-payer" aria-label="Paid by">
             ${members.map((m) => `<option value="${m.id}" ${m.id === receiptSplit.payer_id ? 'selected' : ''}>${m.id === state.me.id ? 'You' : esc(m.name)}</option>`).join('')}
           </select>
           <input id="receipt-date" type="date" value="${receiptSplit.date}" aria-label="Receipt date"> · INR
         </div>
       </div>
-      <b class="receipt-total-head">${rs(receiptSplit.total_paise)}</b>
+      <span class="receipt-summary-total"><small>Receipt total</small><b class="receipt-total-head">${rs(receiptSplit.total_paise)}</b></span>
     </div>
     <div id="receipt-totals">${receiptTotalsHtml()}</div>
     <h3 class="receipt-h">Select items to split</h3>
-    <p class="muted receipt-edit-hint">Tap any name, qty or ₹ amount to edit it.</p>
+    <p class="muted receipt-edit-hint"><span aria-hidden="true">✎</span> Tap any name, qty or ₹ amount to edit it.</p>
     <label class="receipt-selectall">
       <input type="checkbox" id="receipt-select-all" ${selectedCount === receiptSplit.items.length ? 'checked' : ''}>
       <span>Select all (${selectedCount}/${receiptSplit.items.length})</span>
     </label>
     <div class="receipt-items">
       ${receiptSplit.items.map((item, i) => `
-      <div class="receipt-item ${item.selected ? '' : 'off'}">
+      <div class="receipt-item receipt-item-card ${item.selected ? 'selected' : 'off'}">
         <div class="receipt-item-main">
           <input type="checkbox" data-receipt-select="${i}" ${item.selected ? 'checked' : ''} aria-label="Select ${esc(item.name)}">
-          <input class="receipt-qty" data-receipt-field="qty" data-receipt-item="${i}" inputmode="decimal" value="${item.qty}" aria-label="Quantity">
-          <input class="receipt-name" data-receipt-field="name" data-receipt-item="${i}" value="${esc(item.name)}" aria-label="Item name">
-          <span class="amtbox receipt-amt"><span>₹</span><input data-receipt-field="amount" data-receipt-item="${i}" data-calc inputmode="decimal" autocomplete="off" value="${(item.amount_paise/100).toFixed(2)}" aria-label="Item amount"></span>
+          <input class="receipt-qty receipt-editable" data-receipt-field="qty" data-receipt-item="${i}" inputmode="decimal" value="${item.qty}" aria-label="Quantity" title="Tap to edit quantity">
+          <input class="receipt-name receipt-editable" data-receipt-field="name" data-receipt-item="${i}" value="${esc(item.name)}" aria-label="Item name" title="Tap to edit item name">
+          <span class="amtbox receipt-amt"><span>₹</span><input class="receipt-editable" data-receipt-field="amount" data-receipt-item="${i}" data-calc inputmode="decimal" autocomplete="off" value="${(item.amount_paise/100).toFixed(2)}" aria-label="Item amount" title="Tap to edit amount"></span>
           ${receiptEdit ? `<button class="iconbtn receipt-del" data-receipt-delete="${i}" aria-label="Delete item">🗑</button>` : ''}
         </div>
         ${receiptExpanded === i ? `
         <div class="receipt-assign">
           <span class="muted">Who shares this?</span>
           <div class="friendchips">
-            ${members.map((m) => `<button class="friendchip ${item.assigned_member_ids.includes(m.id) ? 'on' : ''}"
-              data-receipt-assign="${i}" data-member="${m.id}">
-              <span class="avatar">${esc(initials(m.name))}</span><span>${esc(m.name)}${m.id === state.me.id ? ' (you)' : ''}</span>
+            ${members.map((m) => `<button class="friendchip receipt-assign-chip ${item.assigned_member_ids.includes(m.id) ? 'on' : ''}"
+              data-receipt-assign="${i}" data-member="${m.id}" aria-pressed="${item.assigned_member_ids.includes(m.id)}">
+              <span class="avatar">${esc(initials(m.name))}</span><span>${esc(m.name)}${m.id === state.me.id ? ' (you)' : ''}</span>${item.assigned_member_ids.includes(m.id) ? '<span class="receipt-assign-tick" aria-hidden="true">✓</span>' : ''}
             </button>`).join('')}
           </div>
         </div>` : ''}
@@ -3648,7 +3960,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
     <button class="btn secondary" id="receipt-add-item" style="width:100%;margin:8px 0">+ Add item</button>
     <div class="receipt-charges">
       ${receiptSplit.charges.map((charge, i) => `
-      <div class="receipt-charge">
+      <div class="receipt-charge receipt-charge-card">
         <div class="grow"><b>${receiptEdit ? `<input data-receipt-charge-label="${i}" value="${esc(charge.label)}" aria-label="Charge label">` : esc(charge.label)}</b>
           <div class="muted">Split by items</div></div>
         <span class="amtbox receipt-amt"><span>₹</span><input data-receipt-charge="${i}" data-calc inputmode="decimal" autocomplete="off"
@@ -3661,7 +3973,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       <button class="btn" id="receipt-continue">Continue</button>
     </div>
     <div id="receipt-warn-bottom">${receiptWarnHtml()}</div>
-    <div class="receipt-footer">
+    <div class="receipt-footer receipt-footer-card">
       <span>Total</span>
       <span class="amtbox receipt-amt"><span>₹</span><input id="receipt-total" data-calc inputmode="decimal" autocomplete="off"
         value="${(receiptSplit.total_paise/100).toFixed(2)}" aria-label="Receipt total"></span>

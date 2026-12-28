@@ -17,8 +17,8 @@ test('update: version compare tk-v format me sahi hai', () => {
   assert.equal(TKUpdate.compareVersions('tk-v1.10.10', 'tk-v1.10.6'), 1);
   assert.equal(TKUpdate.compareVersions('tk-v1.10.6', 'tk-v1.10.10'), -1);
   assert.equal(TKUpdate.compareVersions('tk-v2.0.0', 'tk-v1.99.99'), 1);
-  assert.equal(TKUpdate.compareVersions('tk-v1.12.23', 'tk-v1.12.23'), 0);
-  assert.equal(TKUpdate.compareVersions('tk-v1.12.23', 'tk-v1.10.10'), 1);
+  assert.equal(TKUpdate.compareVersions('tk-v1.12.28', 'tk-v1.12.28'), 0);
+  assert.equal(TKUpdate.compareVersions('tk-v1.12.28', 'tk-v1.10.10'), 1);
   assert.equal(TKUpdate.isNewerVersion('garbage', 'tk-v1.10.10'), false);
 });
 
@@ -30,13 +30,12 @@ test('update: auto-refresh sirf safe moment par', () => {
 });
 
 test('refresh: home amount ke neeche labelled button, account version par bhi', () => {
-  assert.ok(app.includes('class="home-balance"'));
+  assert.ok(app.includes('refresh-icon'));
   assert.ok(app.includes('class="refresh-app-btn${extraClass')); // shared helper
   assert.ok(app.includes('aria-label="Refresh app"'));
   assert.ok(app.includes("'⟳ Refresh'"));
   assert.ok(app.includes("'⟳ Refreshing…'"));
   assert.ok(app.includes('class="version-refresh"'));
-  assert.match(css, /\.home-balance\{[^}]*flex-direction:column;align-items:flex-end/);
   assert.match(css, /\.refresh-app-btn\{[^}]*border-radius:999px/);
   assert.match(css, /\.refresh-app-btn:disabled/);
 });
@@ -72,7 +71,7 @@ test('sw: skipWaiting, claim, old cache cleanup, HTML network-first, assets SWR'
   assert.ok(sw.includes('async function staleWhileRevalidate(event)'));
   assert.ok(sw.includes("e.request.mode === 'navigate'"));
   assert.ok(sw.includes("url.pathname.startsWith('/api/')"));
-  assert.ok(sw.includes("'/update.js?v=tk-v1.12.23'"));
+  assert.ok(sw.includes("'/update.js?v=tk-v1.12.28'"));
 });
 
 test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', () => {
@@ -81,28 +80,28 @@ test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', (
   assert.ok(worker.includes("'service-worker-allowed', '/'"));
   assert.ok(worker.includes("'no-cache, must-revalidate'"));
   assert.ok(worker.includes("'public, max-age=31536000, immutable'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.23'"));
-  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.23'"));
-  assert.ok(index.includes('/update.js?v=tk-v1.12.23'));
-  assert.ok(index.includes('/app.js?v=tk-v1.12.23'));
-  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.23'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
+  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.28'"));
+  assert.ok(index.includes('/update.js?v=tk-v1.12.28'));
+  assert.ok(index.includes('/app.js?v=tk-v1.12.28'));
+  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.28'"));
 });
 
 test('refresh: list ke andar + Activity header par bhi pill, shared helper', () => {
   // Ek hi helper, home/account/list/activity sab wahi use karte hain.
   assert.ok(app.includes('function refreshButtonHtml(extraClass'));
-  assert.equal((app.match(/refreshButtonHtml\(/g) || []).length, 7); // def + home + list x2 + activity + account + admin
+  assert.equal((app.match(/refreshButtonHtml\(/g) || []).length, 4); // def + list subview + account info + admin (Activity ab circle refresh-icon, P2)
   // List entries view: balance line ke right.
   assert.ok(app.includes('class="balanceline-text"'));
   const bal = app.slice(app.indexOf('class="balanceline"'), app.indexOf('pendingMine.length'));
-  assert.ok(bal.includes("refreshButtonHtml('refresh-right')"));
+  assert.ok(bal.includes("refresh-icon"));
   // List subviews (Balances/Insights/History/Search): subhead ke right.
   const sub = app.slice(app.indexOf('class="subhead"'), app.indexOf('class="balanceline"'));
   assert.ok(sub.includes("refreshButtonHtml('refresh-right')"));
   // Activity header right.
   const act = app.slice(app.indexOf('function viewActivity'), app.indexOf('function viewAccount'));
   assert.ok(act.includes('activity-topline'));
-  assert.ok(act.includes("refreshButtonHtml('refresh-right')"));
+  assert.ok(act.includes('refresh-app-btn refresh-icon')); // P2 circle, wahi refresh handler
   // CSS: right-aligned, flex none, balance text shrink hota hai button nahi.
   assert.match(css, /\.refresh-app-btn\.refresh-right\{flex:none;margin-left:auto\}/);
   assert.match(css, /\.balanceline\{display:flex;align-items:center;gap:8px/);

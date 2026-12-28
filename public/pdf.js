@@ -172,6 +172,40 @@
       10, { color: balColor(myNet), bold: myNet !== 0 });
     y += 8;
 
+    // Category mini chart (expenses only, top 5 + Other). Purely a visual
+    // summary of the same entries below — totals above stay authoritative.
+    var catTotals = {};
+    entries.forEach(function (e) {
+      if (e.type !== 'expense') return;
+      var key = e.category || 'other';
+      catTotals[key] = (catTotals[key] || 0) + e.amount_paise;
+    });
+    var catRows = Object.keys(catTotals).map(function (k) {
+      return { key: k, label: catLabel(k), value: catTotals[k] };
+    }).sort(function (a, b) { return b.value - a.value; });
+    if (catRows.length > 5) {
+      var otherValue = catRows.slice(5).reduce(function (s, r) { return s + r.value; }, 0);
+      catRows = catRows.slice(0, 5).concat([{ key: '_other', label: 'Other categories', value: otherValue }]);
+    }
+    if (catRows.length && totalSpent > 0) {
+      heading('Category summary');
+      var chartColors = [BRAND, [0.93, 0.35, 0.05], GREEN, [0.58, 0.20, 0.92], RED, GREY];
+      var labelW = 132, amountW = 118;
+      var trackX = M + labelW, trackW = PAGE_W - 2 * M - labelW - amountW;
+      catRows.forEach(function (row, i) {
+        ensure(22);
+        var pct = Math.round(row.value / totalSpent * 100);
+        text(M + 2, y + 3, row.label, 9.5, { maxW: labelW - 8 });
+        rect(trackX, y - 6, trackW, 9, SOFT);
+        rect(trackX, y - 6, Math.max(3, trackW * row.value / totalSpent), 9,
+          chartColors[i % chartColors.length]);
+        text(PAGE_W - M, y + 3, money(row.value) + '  ' + pct + '%', 9.5,
+          { bold: true, align: 'right', maxW: amountW });
+        y += 19;
+      });
+      y += 2;
+    }
+
     heading('Member balances');
     balances.slice().sort(function (a, b) { return b.net_paise - a.net_paise; }).forEach(function (b) {
       ensure(20);

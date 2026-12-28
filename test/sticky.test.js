@@ -9,7 +9,7 @@ test('sticky: har screen ka header wrapper hai', () => {
     assert.ok(app.includes(`stickyhead ${cls}`), cls);
 });
 test('sticky: list me Settle/Balances header ke andar, entries bahar', () => {
-  const i = app.indexOf('list-sticky'), j = app.indexOf('id="settle-btn"'), k = app.indexOf('${inner}`;');
+  const i = app.indexOf('list-sticky'), j = app.indexOf('id="settle-btn"'), k = app.lastIndexOf('${inner}`;');
   assert.ok(i < j && j < k);
   assert.ok(app.indexOf('id="balances-btn"') < k);
   assert.ok(app.indexOf("refreshButtonHtml('refresh-right')", i) < k);
@@ -29,8 +29,8 @@ test('sticky: css position/top/safe-area/z-index sheets-footer ke neeche', () =>
   assert.ok(css.includes('backdrop-filter:blur(14px)'));
   assert.ok(css.includes('.list-sticky .menu{top:calc(100% + 4px)'));
 });
-test('sticky: version tk-v1.12.23', () => {
-  assert.ok(app.includes("VERSION = 'tk-v1.12.23'"));
+test('sticky: version tk-v1.12.28', () => {
+  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
 });
 test('sticky shell: page band, sirf beech ka content scroll', () => {
   assert.ok(css.includes('html,body{height:100%;overflow:hidden}'));

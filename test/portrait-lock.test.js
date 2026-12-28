@@ -14,6 +14,6 @@ test('portrait lock manifest + counter-rotate shell + fixed inside + version',()
  assert.doesNotMatch(css,/\.scanfab/);
  assert.match(app,/screen\.orientation\.lock\('portrait'\)/);
  assert.match(app,/dataset\.deviceAngle/);
- assert.match(app,/VERSION = 'tk-v1\.12\.23'/);
+ assert.match(app,/VERSION = 'tk-v1\.12\.28'/);
  const twa=JSON.parse(read('android/twa-manifest.json'));assert.equal(twa.orientation,'portrait');
 });

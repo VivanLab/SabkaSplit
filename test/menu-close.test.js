@@ -6,7 +6,7 @@ test('menu close: outside tap capture stops underlying tap',()=>{
  assert.ok(app.includes("document.addEventListener('click'"));
  assert.ok(app.includes('e.stopImmediatePropagation()'));
  assert.ok(app.includes("overflow.contains(e.target)"));
- assert.ok(app.includes("closest?.('#menu-btn, #detail-menu-btn')"));
+ assert.ok(app.includes("closest?.('#menu-btn, #detail-menu-btn, .friend-menu, [data-friend-menu], .admin-menu, [data-admin-menu]')"));
  assert.ok(app.includes('closeOpenMenus()'));
 });
 test('menu close: detail menu and Escape/pickers',()=>{
@@ -14,5 +14,5 @@ test('menu close: detail menu and Escape/pickers',()=>{
  assert.ok(app.includes("e.key !== 'Escape'"));
  assert.ok(app.includes("getElementById('category-filter-picker')"));
  assert.ok(app.includes("getElementById('category-picker')"));
- assert.ok(app.includes("VERSION = 'tk-v1.12.23'"));
+ assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
 });

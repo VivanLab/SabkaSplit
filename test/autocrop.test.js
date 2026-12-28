@@ -114,7 +114,7 @@ test('detect: fallback — poora safed frame / andhera / chhoti image = null', (
 test('UI wiring: auto-detect on load, Auto re-run, Full reset, version', async () => {
   const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("VERSION = 'tk-v1.12.23'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
   assert.ok(app.includes('loadAutoCrop'));
   assert.ok(app.includes('detectReceiptCorners'));
   assert.ok(app.includes('Receipt detected — drag the corners to adjust'));

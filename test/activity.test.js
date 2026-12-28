@@ -80,15 +80,15 @@ test('activity UI: timeline markers, nowrap amount/date, tap-to-open', () => {
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   for (const marker of ['activityTimeline', 'activityRowHtml', 'data-activity-list',
-    'data-activity-entry', 'act-dayhead', 'act-empty', 'TKActivity']) {
+    'data-activity-entry', 'act-dayhead', 'empty-state', 'TKActivity']) {
     assert.ok(app.includes(marker), `app.js me ${marker}`);
   }
   assert.ok(!app.includes('englishHistory'), 'purani plain-text history gayi');
   assert.match(css, /\.act-amt\{[^}]*white-space:nowrap/);
   assert.match(css, /\.act-dayhead\{[^}]*position:sticky/);
   assert.match(css, /\.act-time\{[^}]*white-space:nowrap/);
-  assert.ok(index.includes('/activity.js?v=tk-v1.12.23'));
-  assert.ok(sw.includes("'/activity.js?v=tk-v1.12.23'"));
+  assert.ok(index.includes('/activity.js?v=tk-v1.12.28'));
+  assert.ok(sw.includes("'/activity.js?v=tk-v1.12.28'"));
 });
 
 // ---- Account profile Edit mode ----

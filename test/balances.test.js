@@ -86,10 +86,10 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-  for (const marker of ['bal-hero', 'bal-card', 'bal-flow', 'bal-person', 'bal-arrow',
+  for (const marker of ['settle-summary', 'bal-card', 'bal-flow', 'bal-person', 'bal-arrow',
     'donutChart', 'donutSegments', 'Category balance', 'data-category-donut', 'bal-pill wait', 'Waiting for confirmation', 'data-remind-upi',
     'data-copy-amount', 'data-show-qr', 'data-add-upi', 'openReceiveQrSheet',
-    'TKBalances', 'All settled ✓', 'Mark paid another way', 'bal-stats',
+    'TKBalances', 'All settled ✓', 'Mark paid another way', 'settle-summary-meta',
     'Spent by you', 'Total spent']) {
     assert.ok(app.includes(marker), `app.js me ${marker}`);
   }
@@ -112,25 +112,25 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   assert.match(css, /\.bal-amt\{[^}]*white-space:nowrap/);
   assert.match(css, /\.bal-amt\{[^}]*font-variant-numeric:tabular-nums/);
   assert.match(css, /\.bal-amt\.amt-lg\{/);
-  assert.match(css, /\.bal-hero-amt\{[^}]*white-space:nowrap/);
+  assert.match(css, /\.settle-summary-amt\{[^}]*white-space:nowrap/);
   assert.match(css, /\.donut-wrap\{[^}]*grid-template-columns:150px/);
   assert.match(css, /\.mainbtns-2\{[^}]*grid-template-columns/);
   // v1.10.6 screenshot fixes: names wrap (Rajat.../Ashi... nahi), amount
   // apni line par, hero stats neutral, camera FAB Balances par nahi.
-  for (const marker of ['bal-people', 'bal-amt-line']) {
+  for (const marker of ['bal-people', 'bal-flow-compact', 'bal-amt-wrap']) {
     assert.ok(app.includes(marker), `app.js me ${marker}`);
     assert.ok(css.includes('.' + marker), `style.css me .${marker}`);
   }
   const balPerson = app.slice(app.indexOf('function balPerson'), app.indexOf('function balAmount'));
   assert.ok(!balPerson.includes('truncate'), 'balance naam truncate nahi');
-  assert.match(css, /\.bal-person-text b\{[^}]*white-space:normal/);
-  assert.match(css, /\.bal-stats\{[^}]*grid-template-columns:1\.3fr 1\.3fr/);
-  assert.match(css, /\.bal-stat \.bal-amt\{[^}]*color:var\(--brand-dark\)/);
+  assert.match(css, /\.bal-flow-compact \.bal-person-text b\{[^}]*white-space:nowrap/);
+  assert.match(css, /\.settle-summary-meta\{[^}]*flex-wrap:wrap/);
+  assert.match(css, /\.settle-summary\{[^}]*linear-gradient/);
   assert.ok(app.includes("state.listTab === 'entries'"), 'scan FAB sirf entries par');
   assert.match(css, /\.bal-btns\{[^}]*grid-template-columns:repeat\(2/);
-  assert.ok(index.includes('/balances.js?v=tk-v1.12.23'));
-  assert.ok(sw.includes("'/balances.js?v=tk-v1.12.23'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.23'"));
+  assert.ok(index.includes('/balances.js?v=tk-v1.12.28'));
+  assert.ok(sw.includes("'/balances.js?v=tk-v1.12.28'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.28'"));
 });
 
 
