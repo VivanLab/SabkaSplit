@@ -9,5 +9,5 @@ test('account redesign: profile card + menu rows + logout, no fake rows', () => 
   assert.ok(!app.includes("navItem('admin'"), 'no Admin footer tab');
   assert.ok(app.includes('class="admin-link"'), 'Admin pill in Account header');
   assert.ok(css.includes('.account-row') && css.includes('var(--card)'), 'theme-aware rows');
-  assert.ok(app.includes("VERSION = 'tk-v1.12.18'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.22'"));
 });

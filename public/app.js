@@ -4,7 +4,59 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.18';
+const VERSION = 'tk-v1.12.22';
+// Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
+// Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
+let portraitLockTried=false;
+function tryPortraitLock(){
+  if(portraitLockTried)return;portraitLockTried=true;
+  try{
+    const standalone=window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches;
+    if((standalone||document.fullscreenElement)&&screen.orientation&&screen.orientation.lock){
+      const p=screen.orientation.lock('portrait');if(p&&p.catch)p.catch(()=>{});
+    }
+  }catch(e){}
+}
+window.addEventListener('pointerdown',tryPortraitLock,{once:true,passive:true});
+window.addEventListener('keydown',tryPortraitLock,{once:true});
+document.addEventListener('fullscreenchange',()=>{portraitLockTried=false;tryPortraitLock();});
+
+
+// Popover/menu band karna: bahar kahin bhi tap = sirf menu band, neeche
+// wali cheez par wohi tap nahi lagega. Menu ke andar aur use kholne wale
+// button par tap normal chalega.
+function closeOpenMenus() {
+  let closed = false;
+  if (state.menuOpen) { state.menuOpen = false; closed = true; render(); }
+  const detailMenu = document.getElementById('detail-menu');
+  if (detailMenu && !detailMenu.hidden) { detailMenu.hidden = true; closed = true; }
+  return closed;
+}
+document.addEventListener('click', (e) => {
+  const overflow = document.getElementById('overflow-menu');
+  const detailMenu = document.getElementById('detail-menu');
+  const detailOpen = detailMenu && !detailMenu.hidden;
+  if (!state.menuOpen && !detailOpen) return;
+  const inside = (overflow && overflow.contains(e.target))
+    || (detailOpen && detailMenu.contains(e.target))
+    || e.target.closest?.('#menu-btn, #detail-menu-btn');
+  if (inside) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+  closeOpenMenus();
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const picker = document.getElementById('category-filter-picker')
+    || document.getElementById('category-picker');
+  if (picker) { picker.remove(); return; }
+  if (closeOpenMenus()) return;
+  // Sheet/confirm ke bahar tap pehle se band karta hai; Escape bhi wahi kare.
+  const confirm = document.getElementById('confirmwrap');
+  if (confirm) { confirm.click(); return; }
+  if (document.getElementById('sheet')) closeSheet();
+});
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -372,115 +424,6 @@ async function fullAppRefresh() {
   location.reload();
 }
 
-// ---------- PULL TO REFRESH (v1.12.5) ----------
-// Lists home aur list ke andar, scroll bilkul upar ho tab neeche
-// kheenchne par sirf data fresh aata hai — full reload nahi, wahi
-// screen/subview rehta hai. Sheet khuli ho, scroll neeche ho ya
-// dusri tab ho to haath nahi lagta; entry tap/scroll nahi rukta.
-const PTR_THRESHOLD = 72;
-let ptrRefreshing = false;
-let ptrSuppressClickUntil = 0;
-function ptrEligible() {
-  return !!state.me && !ptrRefreshing && !state.refreshing && !sheetIsOpen()
-    && appScrollY() <= 0
-    && (state.tab === 'lists' || (state.tab === 'list' && !!state.list));
-}
-function ptrIndicator() {
-  let el = document.getElementById('ptr-indicator');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'ptr-indicator';
-    el.setAttribute('role', 'status');
-    el.innerHTML = '<span class="ptr-spin">⟳</span><span class="ptr-text">Pull to refresh</span>';
-    document.body.appendChild(el);
-  }
-  return el;
-}
-function ptrShow(pullPx, mode) {
-  const el = ptrIndicator();
-  const y = Math.min(pullPx, 92);
-  el.style.transform = `translate(-50%, ${y - 52}px)`;
-  el.style.opacity = pullPx > 6 ? '1' : '0';
-  el.classList.toggle('ptr-ready', mode === 'ready');
-  el.classList.toggle('ptr-busy', mode === 'busy');
-  el.querySelector('.ptr-text').textContent =
-    mode === 'busy' ? 'Refreshing…' : mode === 'ready' ? 'Release to refresh' : 'Pull to refresh';
-  el.querySelector('.ptr-spin').style.transform =
-    mode === 'busy' ? '' : `rotate(${Math.min(pullPx * 3, 270)}deg)`;
-}
-function ptrHide() {
-  const el = document.getElementById('ptr-indicator');
-  if (!el) return;
-  el.style.transform = 'translate(-50%, -60px)';
-  el.style.opacity = '0';
-  el.classList.remove('ptr-ready', 'ptr-busy');
-}
-async function pullRefreshData() {
-  if (ptrRefreshing) return;
-  if (!isOnline()) { toast('No internet — pull refresh needs connection'); return; }
-  ptrRefreshing = true;
-  ptrShow(76, 'busy');
-  const tab = state.tab;
-  const listId = state.list?.list.id;
-  const listTab = state.listTab;
-  try {
-    if (tab === 'lists') await loadLists(true);
-    else if (tab === 'list' && listId) await openList(listId, { listTab, fresh: true });
-    // User beech me dusri screen par gaya ho to use wapas nahi kheenchna.
-    if (state.tab === tab && (tab === 'lists' || state.list?.list.id === listId)) {
-      render();
-      saveRoute(0);
-    }
-  } catch (e) {
-    toast(e.message || 'Refresh failed — please try again');
-  } finally {
-    ptrRefreshing = false;
-    ptrHide();
-  }
-}
-function bindPullToRefresh() {
-  if (bindPullToRefresh._done) return;
-  bindPullToRefresh._done = true;
-  let startX = 0, startY = 0, tracking = false, pulling = false;
-  document.addEventListener('touchstart', (e) => {
-    tracking = false; pulling = false;
-    if (e.touches.length !== 1 || !ptrEligible()) return;
-    if (e.target.closest('input, select, textarea, .bottombar, .addbar')) return;
-    startX = e.touches[0].clientX;
-    startY = e.touches[0].clientY;
-    tracking = true;
-  }, { passive: true });
-  document.addEventListener('touchmove', (e) => {
-    if (!tracking || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - startX;
-    const dy = e.touches[0].clientY - startY;
-    if (!pulling) {
-      if (dy < 8) { if (dy < -8 || Math.abs(dx) > 24) tracking = false; return; }
-      if (Math.abs(dx) > dy || appScrollY() > 0 || !ptrEligible()) { tracking = false; return; }
-      pulling = true;
-    }
-    if (dy <= 0) { ptrHide(); return; }
-    e.preventDefault(); // native bounce/roka, page scroll nahi hoga
-    const visual = Math.min(dy * 0.55, 96);
-    ptrShow(visual, dy >= PTR_THRESHOLD ? 'ready' : 'pull');
-  }, { passive: false });
-  const end = (e) => {
-    if (!tracking) return;
-    const wasPulling = pulling;
-    tracking = false; pulling = false;
-    if (!wasPulling) return;
-    ptrSuppressClickUntil = Date.now() + 350; // kheenchna tap na ban jaye
-    const dy = (e.changedTouches?.[0]?.clientY ?? startY) - startY;
-    if (dy >= PTR_THRESHOLD && ptrEligible()) pullRefreshData();
-    else ptrHide();
-  };
-  document.addEventListener('touchend', end, { passive: true });
-  document.addEventListener('touchcancel', () => { tracking = false; pulling = false; ptrHide(); }, { passive: true });
-  document.addEventListener('click', (e) => {
-    if (Date.now() < ptrSuppressClickUntil) { e.preventDefault(); e.stopPropagation(); }
-  }, true);
-}
-
 function noteServerVersion(serverVersion, { auto = true } = {}) {
   if (!isNewerVersion(serverVersion)) return false;
   state.updateVersion = serverVersion;
@@ -838,7 +781,6 @@ function applyRoute(route, { fromSnapshot = false } = {}) {
 }
 
 async function boot() {
-  bindPullToRefresh();
   const join = location.pathname.match(/^\/join\/([A-Za-z0-9_-]+)$/);
   if (join) state.joinToken = join[1];
   const authError = new URLSearchParams(location.search).get('auth_error');
@@ -1442,7 +1384,6 @@ function viewList() {
       <button data-menu="invite">🔗 Invite link / QR</button>
       <button data-menu="insights">📊 Insights</button>
       <button data-menu="history">🕘 History</button>
-      <button data-menu="search">🔍 Search expenses</button>
       <button data-menu="pdf">📄 PDF report</button>
       <button data-menu="members">👥 Members · add friend (${d.members.length})</button>
       ${d.list.owner_id === state.me.id
@@ -1463,7 +1404,8 @@ function viewList() {
       ${refreshButtonHtml('refresh-right')}
     </div>
     ${pendingMine.length ? `<div class="note compact-note">💸 ${pendingMine.length} payment(s) waiting for your confirmation — tap <b>Settle up</b>.</div>` : ''}
-    <div class="mainbtns mainbtns-2">
+    <div class="mainbtns mainbtns-3">
+      <button class="btn secondary" id="search-btn">🔍 Search</button>
       <button class="btn" id="settle-btn">Settle up</button>
       <button class="btn secondary category-filter-btn ${state.categoryFilter ? 'active' : ''}" id="category-filter-btn" aria-haspopup="dialog">${state.categoryFilter ? `${CAT_ICON[state.categoryFilter] || '🧾'} ${esc(CAT_LABEL[state.categoryFilter] || state.categoryFilter)}` : 'Category'} <span aria-hidden="true">▾</span></button>
     </div>
@@ -2116,6 +2058,7 @@ function bindView() {
   });
   on('back-lists', () => { state.tab = 'lists'; state.list = null; render(); loadLists().then(render).catch(() => {}); });
   on('scan-btn', () => chooseScanSource((file) => openEntrySheet(null, file)));
+  on('search-btn', () => { state.listTab = 'search'; render(); document.getElementById('search')?.focus(); });
   on('settle-btn', () => { state.listTab = 'balance'; render(); });
   on('category-filter-btn', openCategoryFilterPicker);
   on('clear-category-filter', () => { state.categoryFilter = ''; state.searchCat = ''; render(); });

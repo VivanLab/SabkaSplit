@@ -918,17 +918,6 @@ html[data-theme="light"] .sheet .panel{background:var(--bg)}
 .photoview-stage img.zoomed{transform:scale(2)}
 .danger-text{color:var(--red)}
 
-/* Pull to refresh (v1.12.5): sticky header ke upar, sheet ke neeche */
-#ptr-indicator{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 6px);z-index:45;
-  transform:translate(-50%,-60px);opacity:0;pointer-events:none;display:flex;align-items:center;gap:7px;
-  background:var(--card);color:var(--brand-dark);border:1px solid var(--line);border-radius:999px;
-  padding:8px 14px;font-size:13.5px;font-weight:800;box-shadow:var(--shadow);
-  transition:transform .18s ease,opacity .18s ease}
-#ptr-indicator .ptr-spin{display:inline-block;font-size:16px;line-height:1}
-#ptr-indicator.ptr-busy .ptr-spin{animation:ptrspin .8s linear infinite}
-@keyframes ptrspin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){#ptr-indicator{transition:none}#ptr-indicator.ptr-busy .ptr-spin{animation:none}}
-
 /* Entry Save pill + category picker (tk-v1.12.9 queued) */
 .sheethead.entry-head{grid-template-columns:44px 1fr auto}
 .save-pill{min-width:76px;height:44px;padding:0 18px;border:0;border-radius:999px;background:var(--cta-grad);color:var(--on-accent);font-size:16px;font-weight:900;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;box-shadow:var(--shadow)}
@@ -982,7 +971,7 @@ body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{di
 .admin-link:active{transform:scale(.97)}
 
 /* Category filter: Settle/Balances ke saath compact teesra tab (tk-v1.12.14 local) */
-.mainbtns-3{grid-template-columns:1.08fr 1fr 1.08fr;gap:6px}
+.mainbtns-3{grid-template-columns:.88fr 1.08fr 1.12fr;gap:6px}
 .mainbtns-3 .btn{min-height:40px;padding:7px 4px;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .category-filter-btn.active{background:var(--brand-grad);color:var(--on-accent);border-color:transparent}
 .filter-chip-row{display:flex;margin-top:7px}
@@ -1115,7 +1104,7 @@ body:not(.auth-mode) #app>.wrap{height:100vh;height:100dvh;overflow-y:auto;overf
   bottom:calc(10px + env(safe-area-inset-bottom));z-index:40}
 @media (max-width:360px){.bottombar.floating-nav{left:8px;right:8px}}
 
-/* tk-v1.12.18 header flush-top fix: scroll container ki padding-top sticky
+/* tk-v1.12.19 header flush-top fix: scroll container ki padding-top sticky
    header ke upar khali patti chhodti thi, jisme scrolled content jhaankta
    tha. Padding-top 0 + header margin-top 0 + poora opaque background =
    header bilkul upar chipka, upar kuch nahi dikhega. */
@@ -1123,3 +1112,17 @@ body:not(.auth-mode) #app>.wrap{padding-top:0}
 .stickyhead{top:0;margin-top:0;background:var(--bg);
   -webkit-backdrop-filter:none;backdrop-filter:none;
   padding-top:calc(8px + env(safe-area-inset-top))}
+
+/* tk-v1.12.19 portrait lock (local, no deploy): manifest portrait hai, par
+   browser tab/iOS Safari use ignore kar sakta hai. Phone landscape ho jaye to
+   app portrait-width column me centre rahegi, horizontal layout nahi banega. */
+@media (orientation:landscape) and (max-height:600px) and (pointer:coarse){
+  body{background:var(--field)}
+  #app{width:min(480px,100dvh);max-width:100dvw;margin-inline:auto;background:var(--bg);
+    box-shadow:0 0 0 1px var(--line),0 0 36px rgba(15,76,156,.16)}
+  .bottombar.floating-nav{left:50%;right:auto;width:calc(min(480px,100dvh) - 24px);
+    transform:translateX(-50%)}
+  .sheet,.category-picker{left:50%;right:auto;width:min(480px,100dvh);transform:translateX(-50%)}
+  .calcbar{left:50%;right:auto;width:min(480px,100dvh);transform:translateX(-50%)}
+  .scanfab{right:calc(50% - min(480px,100dvh)/2 + 16px)}
+}

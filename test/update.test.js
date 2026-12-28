@@ -17,8 +17,8 @@ test('update: version compare tk-v format me sahi hai', () => {
   assert.equal(TKUpdate.compareVersions('tk-v1.10.10', 'tk-v1.10.6'), 1);
   assert.equal(TKUpdate.compareVersions('tk-v1.10.6', 'tk-v1.10.10'), -1);
   assert.equal(TKUpdate.compareVersions('tk-v2.0.0', 'tk-v1.99.99'), 1);
-  assert.equal(TKUpdate.compareVersions('tk-v1.12.18', 'tk-v1.12.18'), 0);
-  assert.equal(TKUpdate.compareVersions('tk-v1.12.18', 'tk-v1.10.10'), 1);
+  assert.equal(TKUpdate.compareVersions('tk-v1.12.22', 'tk-v1.12.22'), 0);
+  assert.equal(TKUpdate.compareVersions('tk-v1.12.22', 'tk-v1.10.10'), 1);
   assert.equal(TKUpdate.isNewerVersion('garbage', 'tk-v1.10.10'), false);
 });
 
@@ -72,7 +72,7 @@ test('sw: skipWaiting, claim, old cache cleanup, HTML network-first, assets SWR'
   assert.ok(sw.includes('async function staleWhileRevalidate(event)'));
   assert.ok(sw.includes("e.request.mode === 'navigate'"));
   assert.ok(sw.includes("url.pathname.startsWith('/api/')"));
-  assert.ok(sw.includes("'/update.js?v=tk-v1.12.18'"));
+  assert.ok(sw.includes("'/update.js?v=tk-v1.12.22'"));
 });
 
 test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', () => {
@@ -81,11 +81,11 @@ test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', (
   assert.ok(worker.includes("'service-worker-allowed', '/'"));
   assert.ok(worker.includes("'no-cache, must-revalidate'"));
   assert.ok(worker.includes("'public, max-age=31536000, immutable'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.18'"));
-  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.18'"));
-  assert.ok(index.includes('/update.js?v=tk-v1.12.18'));
-  assert.ok(index.includes('/app.js?v=tk-v1.12.18'));
-  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.18'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.22'"));
+  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.22'"));
+  assert.ok(index.includes('/update.js?v=tk-v1.12.22'));
+  assert.ok(index.includes('/app.js?v=tk-v1.12.22'));
+  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.22'"));
 });
 
 test('refresh: list ke andar + Activity header par bhi pill, shared helper', () => {
@@ -115,27 +115,11 @@ test('refresh: list ke andar + Activity header par bhi pill, shared helper', () 
   assert.ok(app.includes("toast('No internet — refresh needs connection')"));
 });
 
-test('pull-to-refresh: lists + list andar, top par hi, data refresh bina reload', () => {
-  assert.ok(app.includes('const PTR_THRESHOLD = 72'));
-  assert.ok(app.includes('bindPullToRefresh();'));
-  // Sirf Lists home aur list ke andar, scroll bilkul upar, sheet band.
-  assert.ok(app.includes("state.tab === 'lists' || (state.tab === 'list' && !!state.list)"));
-  assert.ok(app.includes('appScrollY() <= 0'));
-  assert.ok(app.includes('!sheetIsOpen()'));
-  // Indicator + teen haalat.
-  assert.ok(app.includes("el.id = 'ptr-indicator'"));
-  assert.ok(app.includes("'Release to refresh'"));
-  assert.ok(app.includes("'Refreshing…'"));
-  assert.match(css, /#ptr-indicator\{position:fixed/);
-  // Data fresh (GET cache bypass), wahi screen/subview, full reload nahi.
-  assert.ok(app.includes('await loadLists(true)'));
-  assert.ok(app.includes('await openList(listId, { listTab, fresh: true })'));
-  const ptr = app.slice(app.indexOf('async function pullRefreshData'), app.indexOf('function bindPullToRefresh'));
-  assert.ok(!ptr.includes('location.reload'));
-  assert.ok(ptr.includes('render();'));
-  // Offline toast, tap-suppress taaki kheenchna entry tap na ban jaye.
-  assert.ok(app.includes("toast('No internet — pull refresh needs connection')"));
-  assert.ok(app.includes('ptrSuppressClickUntil'));
-  // Horizontal/ulta scroll pull nahi banta.
-  assert.ok(app.includes('Math.abs(dx) > dy'));
+test('pull-to-refresh hata diya: scroll normal, Refresh button rehta hai', () => {
+  assert.ok(!app.includes('bindPullToRefresh'));
+  assert.ok(!app.includes('pullRefreshData'));
+  assert.ok(!app.includes('ptr-indicator'));
+  assert.ok(!css.includes('#ptr-indicator'));
+  assert.ok(app.includes('function refreshButtonHtml(extraClass'));
+  assert.ok(app.includes('⟳ Refresh'));
 });
