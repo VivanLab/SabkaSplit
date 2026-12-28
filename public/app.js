@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, admin: null, adminLoading: false, adminError: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'tk-v1.12.9';
+const VERSION = 'tk-v1.12.10';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = (paise) => '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -914,6 +914,7 @@ async function boot() {
         if (route.tab === 'friends') loadFriends().then(() => { if (state.tab === 'friends') render(); }).catch(() => {});
         if (route.tab === 'activity') loadActivity().then(() => { if (state.tab === 'activity') render(); }).catch(() => {});
         if (route.tab === 'payments') refreshAllLists().then(() => { if (state.tab === 'payments') render(); }).catch(() => {});
+        if (route.tab === 'admin') loadAdminAccounts();
       }
     }
     routeRestoring = false;
@@ -1201,6 +1202,7 @@ function renderRecovery(code) {
 let lastRenderedHtml = '';
 function render() {
   if (!state.me) return renderAuth('login');
+  if (state.tab === 'admin' && !state.me.is_admin) state.tab = 'lists';
   setAuthMode(false);
   let body = '';
   if (state.tab === 'lists') body = viewLists();
@@ -1208,6 +1210,7 @@ function render() {
   else if (state.tab === 'friends') body = viewFriends();
   else if (state.tab === 'payments') body = viewPayments();
   else if (state.tab === 'activity') body = viewActivity();
+  else if (state.tab === 'admin' && state.me.is_admin) body = viewAdmin();
   else if (state.tab === 'account') body = viewAccount();
   const on = (t) => (state.tab === t || (t === 'lists' && state.tab === 'list') ? 'on' : '');
   // ONE Add button only: the centre + is context-aware (see nav-plus below).
@@ -1217,6 +1220,7 @@ function render() {
     lists: navIcon('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none"/>'),
     friends: navIcon('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.7-3 2.8-4.5 5.5-4.5S13.8 16 14.5 19"/><path d="M15.5 5.4a3.2 3.2 0 0 1 0 5.9M17.8 14.8c1.5.7 2.4 2 2.8 4.2"/>'),
     activity: navIcon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+    admin: navIcon('<path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/>'),
     account: navIcon('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.4-5.4 7-5.4s6.2 1.8 7 5.4"/>'),
     plus: navIcon('<path d="M12 5v14M5 12h14"/>'),
     camera: navIcon('<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h1.2l1.5-2h7.6l1.5 2h1.2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/>'),
@@ -1242,10 +1246,10 @@ function render() {
   const updateBar = state.updateVersion
     ? `<div class="updatebar"><span>✨ New version available</span><button type="button" id="update-refresh-btn" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>${state.refreshing ? '⟳ Refreshing…' : '⟳ Refresh'}</button></div>` : '';
   const html = `<div class="wrap">${offlineBar}${updateBar}${pendingBar}${body}</div>${addBar}
-    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists')}${navItem('friends', 'Friends', state.friends?.incoming?.length || 0)}
+    <nav class="bottombar floating-nav${state.me.is_admin ? ' has-admin' : ''}" aria-label="Primary">${navItem('lists', 'Lists')}${navItem('friends', 'Friends', state.friends?.incoming?.length || 0)}
       <button class="plus" id="nav-plus" aria-label="${plusContext.title}" title="${plusContext.title}">
         <span class="pluscircle">${NAV_ICONS.plus}</span><span class="pluslabel">${plusContext.label}</span>
-      </button>${navItem('activity', 'Activity')}${navItem('account', 'Account')}
+      </button>${navItem('activity', 'Activity')}${state.me.is_admin ? navItem('admin', 'Admin') : ''}${navItem('account', 'Account')}
     </nav>`;
   // Wahi screen dobara render ho to poora DOM todna/focus khona band.
   if (html === lastRenderedHtml && $app.firstElementChild && !$app.querySelector('.auth-wrap')) { persistRouteOnRender(); return; }
@@ -1257,7 +1261,8 @@ function render() {
     const refresh = state.tab === 'lists' ? (isGetCacheFresh('/api/lists') ? null : loadLists())
       : state.tab === 'friends' ? (isGetCacheFresh('/api/friends') ? null : loadFriends())
       : state.tab === 'activity' ? (isGetCacheFresh('/api/activity') ? null : loadActivity())
-      : state.tab === 'payments' ? refreshAllLists() : null;
+      : state.tab === 'payments' ? refreshAllLists()
+      : state.tab === 'admin' && !state.admin ? loadAdminAccounts() : null;
     if (refresh) refresh.then(() => { if (state.tab === b.dataset.nav) render(); }).catch(() => {});
   });
   document.getElementById('nav-plus').onclick = () => {
@@ -1888,6 +1893,8 @@ function viewAdminSection() {
       <div class="admin-account-meta muted">Joined ${fmtDateTime(u.created_at)}<br>
         Last active ${u.last_active_at ? fmtDateTime(u.last_active_at) : '—'}<br>
         ${u.lists_count} lists · ${u.entries_count} entries</div>
+      ${u.email.toLowerCase() === state.me.email.toLowerCase() ? '<span class="muted admin-you">You (admin)</span>'
+        : `<button type="button" class="btn danger admin-delete" data-admin-delete="${esc(u.id)}">Delete</button>`}
     </div>`).join('') : '';
   return `<div class="datehead">Admin</div>
     <div class="card admin-card">
@@ -1897,6 +1904,12 @@ function viewAdminSection() {
       ${a ? `<div class="admin-stats">${stat('Total accounts', a.stats.total_accounts)}${stat('New today', a.stats.new_today)}${stat('New in 7 days', a.stats.new_7_days)}${stat('Active in 30 days', a.stats.active_30_days)}</div>
         <div class="admin-list">${rows || '<p class="muted">No accounts yet.</p>'}</div>` : ''}
     </div>`;
+}
+
+function viewAdmin() {
+  return `<div class="stickyhead account-sticky"><div class="topline"><img src="/icon-192.png" alt="" class="minilogo">
+      <span class="hello">Admin</span>${refreshButtonHtml('refresh-right')}</div></div>
+    ${viewAdminSection()}`;
 }
 
 function viewAccount() {
@@ -1970,14 +1983,46 @@ function viewAccount() {
       by UPI outside the app; the app only keeps the accounts.</p>
     </div>
 
-    ${viewAdminSection()}
-
     <div class="datehead">Danger zone</div>
     <div class="card">
       <button class="btn danger" id="delete-account" style="width:100%">Delete my account</button>
       <p class="muted">Your name, email, username and UPI ID are erased. Shared lists keep a
       "Deleted user" placeholder so friends' balances do not change; lists only you are in are deleted.</p>
     </div>`;
+}
+
+async function adminDeleteAccount(id) {
+  const u = state.admin?.accounts?.find((x) => String(x.id) === String(id));
+  if (!u) return;
+  const warn1 = await confirmDialog({
+    title: `Delete ${u.name}'s account?`,
+    body: `${u.email} · ${u.lists_count} lists · ${u.entries_count} entries. Their name, email, username, UPI ID and login will be erased forever. Shared lists keep a "Deleted user" placeholder so balances do not change; lists only they are in will be deleted. This cannot be undone.`,
+    confirmLabel: 'Continue', danger: true,
+  });
+  if (!warn1) return;
+  const typed = await promptSheet({
+    title: 'Final warning',
+    body: `Type the exact email to delete this account forever: ${u.email}`,
+    placeholder: u.email, confirmLabel: 'Delete forever', danger: true,
+  });
+  if (!typed || typed.trim().toLowerCase() !== u.email.toLowerCase()) {
+    if (typed) toast('Email did not match — account not deleted');
+    return;
+  }
+  try {
+    await api(`/api/admin/accounts/${encodeURIComponent(u.id)}`, { method: 'DELETE', body: { confirm_email: typed.trim() } });
+    toast('Account deleted');
+    state.admin = null;
+    await loadAdminAccounts();
+  } catch (err) { toast(err.message || 'Delete failed'); }
+}
+
+async function loadAdminAccounts() {
+  if (state.adminLoading || !state.me?.is_admin) return;
+  state.adminLoading = true; state.adminError = ''; render();
+  try { state.admin = await api('/api/admin/accounts'); }
+  catch (err) { state.adminError = err.message || 'Admin accounts could not be loaded'; }
+  finally { state.adminLoading = false; render(); }
 }
 
 // ---------- view bindings ----------
@@ -2115,13 +2160,8 @@ function bindView() {
     document.querySelector('#account-form input[name="name"]')?.focus();
   });
   on('profile-cancel', () => { state.profileEdit = false; render(); });
-  on('admin-accounts', async () => {
-    if (state.adminLoading) return;
-    state.adminLoading = true; state.adminError = ''; render();
-    try { state.admin = await api('/api/admin/accounts'); }
-    catch (err) { state.adminError = err.message || 'Admin accounts could not be loaded'; }
-    finally { state.adminLoading = false; render(); }
-  });
+  on('admin-accounts', () => loadAdminAccounts());
+  $app.querySelectorAll('[data-admin-delete]').forEach((btn) => btn.onclick = () => adminDeleteAccount(btn.dataset.adminDelete));
   const acct = document.getElementById('account-form');
   if (acct) acct.onsubmit = async (e) => {
     e.preventDefault();
@@ -2233,6 +2273,31 @@ function confirmDialog({ title, body = '', confirmLabel = 'Confirm', cancelLabel
   });
 }
 
+
+function promptSheet({ title, body = '', placeholder = '', confirmLabel = 'Confirm', danger = false }) {
+  return new Promise((resolve) => {
+    document.getElementById('confirmwrap')?.remove();
+    const div = document.createElement('div');
+    div.className = 'sheet confirmwrap'; div.id = 'confirmwrap';
+    div.innerHTML = `<div class="panel confirm-panel" role="alertdialog" aria-label="${esc(title)}">
+      <div class="confirm-title">${esc(title)}</div>
+      ${body ? `<p class="sub">${esc(body)}</p>` : ''}
+      <input id="prompt-input" placeholder="${esc(placeholder)}" autocapitalize="none" autocomplete="off" style="width:100%">
+      <div class="confirm-btns">
+        <button class="btn secondary" id="confirm-no">Cancel</button>
+        <button class="btn ${danger ? 'danger-solid' : ''}" id="confirm-yes" disabled>${esc(confirmLabel)}</button>
+      </div></div>`;
+    const input = div.querySelector('#prompt-input');
+    const yes = div.querySelector('#confirm-yes');
+    input.oninput = () => { yes.disabled = input.value.trim().toLowerCase() !== placeholder.toLowerCase(); };
+    const done = (v) => { div.remove(); resolve(v); };
+    div.onclick = (e) => { if (e.target === div) done(null); };
+    div.querySelector('#confirm-no').onclick = () => done(null);
+    yes.onclick = () => done(input.value);
+    document.body.appendChild(div);
+    input.focus();
+  });
+}
 
 // ---------- ENTRY DETAIL (v1.10.10, LOCAL ONLY) ----------
 // Purani entry par click = saved sab kuch read-only, reference jaisa:

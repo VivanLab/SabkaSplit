@@ -17,8 +17,8 @@ test('update: version compare tk-v format me sahi hai', () => {
   assert.equal(TKUpdate.compareVersions('tk-v1.10.10', 'tk-v1.10.6'), 1);
   assert.equal(TKUpdate.compareVersions('tk-v1.10.6', 'tk-v1.10.10'), -1);
   assert.equal(TKUpdate.compareVersions('tk-v2.0.0', 'tk-v1.99.99'), 1);
-  assert.equal(TKUpdate.compareVersions('tk-v1.12.9', 'tk-v1.12.9'), 0);
-  assert.equal(TKUpdate.compareVersions('tk-v1.12.9', 'tk-v1.10.10'), 1);
+  assert.equal(TKUpdate.compareVersions('tk-v1.12.10', 'tk-v1.12.10'), 0);
+  assert.equal(TKUpdate.compareVersions('tk-v1.12.10', 'tk-v1.10.10'), 1);
   assert.equal(TKUpdate.isNewerVersion('garbage', 'tk-v1.10.10'), false);
 });
 
@@ -72,7 +72,7 @@ test('sw: skipWaiting, claim, old cache cleanup, HTML network-first, assets SWR'
   assert.ok(sw.includes('async function staleWhileRevalidate(event)'));
   assert.ok(sw.includes("e.request.mode === 'navigate'"));
   assert.ok(sw.includes("url.pathname.startsWith('/api/')"));
-  assert.ok(sw.includes("'/update.js?v=tk-v1.12.9'"));
+  assert.ok(sw.includes("'/update.js?v=tk-v1.12.10'"));
 });
 
 test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', () => {
@@ -81,17 +81,17 @@ test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', (
   assert.ok(worker.includes("'service-worker-allowed', '/'"));
   assert.ok(worker.includes("'no-cache, must-revalidate'"));
   assert.ok(worker.includes("'public, max-age=31536000, immutable'"));
-  assert.ok(app.includes("VERSION = 'tk-v1.12.9'"));
-  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.9'"));
-  assert.ok(index.includes('/update.js?v=tk-v1.12.9'));
-  assert.ok(index.includes('/app.js?v=tk-v1.12.9'));
-  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.9'"));
+  assert.ok(app.includes("VERSION = 'tk-v1.12.10'"));
+  assert.ok(worker.includes("APP_VERSION = 'tk-v1.12.10'"));
+  assert.ok(index.includes('/update.js?v=tk-v1.12.10'));
+  assert.ok(index.includes('/app.js?v=tk-v1.12.10'));
+  assert.ok(sw.includes("CACHE_VERSION = 'tk-v1.12.10'"));
 });
 
 test('refresh: list ke andar + Activity header par bhi pill, shared helper', () => {
   // Ek hi helper, home/account/list/activity sab wahi use karte hain.
   assert.ok(app.includes('function refreshButtonHtml(extraClass'));
-  assert.equal((app.match(/refreshButtonHtml\(/g) || []).length, 6); // def + home + list x2 + activity + account
+  assert.equal((app.match(/refreshButtonHtml\(/g) || []).length, 7); // def + home + list x2 + activity + account + admin
   // List entries view: balance line ke right.
   assert.ok(app.includes('class="balanceline-text"'));
   const bal = app.slice(app.indexOf('class="balanceline"'), app.indexOf('pendingMine.length'));

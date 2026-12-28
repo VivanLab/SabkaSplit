@@ -10,7 +10,7 @@
 })(typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
   'use strict';
 
-  const TABS = ['lists', 'list', 'friends', 'payments', 'activity', 'account'];
+  const TABS = ['lists', 'list', 'friends', 'payments', 'activity', 'admin', 'account'];
   const LIST_TABS = ['entries', 'balance', 'insights', 'history', 'search'];
   const DEFAULT_ROUTE = { tab: 'lists', listId: null, listTab: 'entries', scrollY: 0 };
 

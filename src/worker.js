@@ -15,7 +15,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'tk-v1.12.9';
+const APP_VERSION = 'tk-v1.12.10';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -911,6 +911,31 @@ async function handleApi(request, env, url) {
       })),
       generated_at: t,
     });
+  }
+
+  const adminDeleteMatch = path.match(/^\/api\/admin\/accounts\/([^/]+)$/);
+  if (adminDeleteMatch && method === 'DELETE') {
+    if (!isAdminUser(env, me)) return bad('Admin access only', 403);
+    if (!(await rateLimit(env, `admin-delete:${me.id}`, 20, 60 * 60 * 1000))) {
+      return bad('Too many admin deletes. Try again in an hour.', 429);
+    }
+    const targetId = decodeURIComponent(adminDeleteMatch[1]);
+    const target = await env.DB.prepare('SELECT id, name, email FROM users WHERE id = ?').bind(targetId).first();
+    if (!target || target.email.startsWith('deleted-')) return bad('Account not found', 404);
+    if (target.id === me.id) return bad('You cannot delete your own admin account', 400);
+    if (isAdminUser(env, target)) return bad('Admin accounts cannot be deleted here', 400);
+    if (String(body.confirm_email || '').trim().toLowerCase() !== target.email.toLowerCase()) {
+      return bad('Type the exact email to confirm deletion', 400);
+    }
+    // Audit: shared lists me history row (solo lists erase ke saath jayengi).
+    const { results: shared } = await env.DB.prepare(
+      `SELECT m.list_id FROM list_members m WHERE m.user_id = ?
+       AND (SELECT COUNT(*) FROM list_members x WHERE x.list_id = m.list_id) > 1`).bind(target.id).all();
+    for (const m of shared) {
+      await logHistory(env, m.list_id, me.id, 'member', `Admin deleted account ${target.name}`);
+    }
+    await eraseAccount(env, target.id);
+    return json({ ok: true, deleted: target.id });
   }
 
   if (path === '/api/me' && method === 'PATCH') {

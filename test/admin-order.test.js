@@ -86,7 +86,7 @@ test('admin: only ADMIN_EMAILS owner sees stats + accounts, no secrets/UPI/hisaa
   }
   const boot = await call(env, '/api/bootstrap', { cookie: owner.cookie });
   assert.equal(boot.data.user.is_admin, true);
-  assert.equal(boot.data.version, 'tk-v1.12.9');
+  assert.equal(boot.data.version, 'tk-v1.12.10');
 });
 
 test('admin: unset ADMIN_EMAILS means nobody is admin', async () => {
@@ -97,5 +97,24 @@ test('admin: unset ADMIN_EMAILS means nobody is admin', async () => {
   assert.equal(denied.status, 403);
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(app.includes("if (!state.me?.is_admin) return '';"), 'Admin UI hidden for non-admin');
+  assert.ok(app.includes("state.me.is_admin ? navItem('admin', 'Admin') : ''"), 'Admin bottom tab only for admin');
+  assert.ok(app.includes('has-admin'), 'compact 6-item footer for admin');
+  assert.ok(app.includes('function viewAdmin()'), 'separate Admin tab page');
   assert.ok(app.includes('View accounts'));
+});
+
+test('admin delete: 2-step confirm, no self/admin, non-admin blocked', async () => {
+  const { env } = makeEnv({ ADMIN_EMAILS: 'owner@test.in,second@test.in' });
+  const owner = await signup(env, 'Owner', 'owner@test.in');
+  const second = await signup(env, 'Second', 'second@test.in');
+  const victim = await signup(env, 'Victim', 'victim@test.in');
+  const member = await signup(env, 'Member', 'member@test.in');
+  const del = (who, id, email) => call(env, `/api/admin/accounts/${id}`, { method: 'DELETE', cookie: who.cookie, body: { confirm_email: email } });
+  assert.equal((await del(member, victim.data.user.id, 'victim@test.in')).status, 403);
+  assert.equal((await del(owner, owner.data.user.id, 'owner@test.in')).status, 400);
+  assert.equal((await del(owner, second.data.user.id, 'second@test.in')).status, 400);
+  assert.equal((await del(owner, victim.data.user.id, 'wrong@test.in')).status, 400);
+  assert.equal((await del(owner, victim.data.user.id, 'Victim@Test.in')).status, 200);
+  const list = await call(env, '/api/admin/accounts', { cookie: owner.cookie });
+  assert.ok(!list.data.accounts.some((u) => u.email === 'victim@test.in'));
 });

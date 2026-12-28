@@ -54,7 +54,11 @@ def execute(code: str) -> dict:
         raise SystemExit(out.returncode)
     payload = json.loads(out.stdout)
     text = payload["content"][0]["text"]
-    return json.loads(text)
+    try:
+        return json.loads(text)
+    except Exception:
+        print("connector reply:", text[:2000], file=sys.stderr)
+        raise
 
 
 def main() -> int:
@@ -151,9 +155,9 @@ async () => {
   let keep=[];
   try{const cur=await cloudflare.request({method:'GET',
     path:`/accounts/${accountId}/workers/scripts/travel-khata/settings`});
-    keep=(cur.result.bindings||[]).filter(b=>b.type==='secret_text'||(b.type==='plain_text'&&!(b.name in PLAIN_VARS)));
+    keep=(cur.result.bindings||[]).filter(b=>b.type==='plain_text'&&!(b.name in PLAIN_VARS));
   }catch(e){keep=[];}
-  const metadata={main_module:'worker.js',compatibility_date:'2026-12-01',
+  const metadata={main_module:'worker.js',compatibility_date:'2026-12-01',keep_bindings:['secret_text'],
     bindings:[{type:'d1',name:'DB',id:DB_ID},{type:'assets',name:'ASSETS'},...keep,...Object.entries(PLAIN_VARS).map(([name,text])=>({type:'plain_text',name,text}))],
     assets:{jwt:completion,config:{not_found_handling:'single-page-application',
       run_worker_first:true}}};

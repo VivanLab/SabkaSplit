@@ -29,6 +29,6 @@ test('sticky: css position/top/safe-area/z-index sheets-footer ke neeche', () =>
   assert.ok(css.includes('backdrop-filter:blur(14px)'));
   assert.ok(css.includes('.list-sticky .menu{top:calc(100% + 4px)'));
 });
-test('sticky: version tk-v1.12.9', () => {
-  assert.ok(app.includes("VERSION = 'tk-v1.12.9'"));
+test('sticky: version tk-v1.12.10', () => {
+  assert.ok(app.includes("VERSION = 'tk-v1.12.10'"));
 });
