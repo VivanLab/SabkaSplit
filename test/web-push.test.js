@@ -116,8 +116,10 @@ test('list message pushes encrypted payload; mute and deleted chat stay silent',
   assert.match(sent[0].opts.headers.authorization, /^vapid t=/);
   assert.equal(sent[0].opts.headers['content-encoding'], 'aes128gcm');
   const payload = await decrypt(new Uint8Array(sent[0].opts.body));
-  assert.equal(payload.body, 'Hotel booked');
-  assert.match(payload.title, /Push Trip/);
+  assert.equal(payload.title, 'Push Trip');
+  assert.equal(payload.body, 'A Push: Hotel booked');
+  assert.equal(payload.tag, `list-${listId}`);
+  assert.equal(payload.renotify, true);
   assert.equal(payload.url, `/?chat=list&list=${listId}`);
 
   await call(`${base}/mute`, { method: 'POST', cookie: B.cookie, body: { muted: true } });
@@ -149,6 +151,8 @@ test('DM push, gone subscription cleanup, unsubscribe', async () => {
     body: { body: 'DM again' } });
   assert.equal(sent.length, 3);
   const payload = await decrypt(new Uint8Array(sent[2].opts.body));
+  assert.equal(payload.title, 'B Push');
+  assert.equal(payload.body, 'DM again');
   assert.equal(payload.url, `/?chat=dm&friend=${B.data.user.id}`);
   assert.equal(env.db.prepare(
     "SELECT COUNT(*) n FROM push_subscriptions WHERE endpoint LIKE '%gone'").get().n, 0);
@@ -158,13 +162,25 @@ test('DM push, gone subscription cleanup, unsubscribe', async () => {
   assert.equal(env.db.prepare('SELECT COUNT(*) n FROM push_subscriptions').get().n, 0);
 });
 
+test('push test endpoint sends to own subscriptions only', async () => {
+  globalThis.fetch = async (url, opts) => { sent.push({ url, opts }); return new Response(null, { status: 201 }); };
+  await call('/api/push/subscriptions', { method: 'POST', cookie: B.cookie, body: subKeys.subscription });
+  const before = sent.length;
+  const r = await call('/api/push/test', { method: 'POST', cookie: B.cookie, body: {} });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.sent, 1);
+  assert.equal(sent.length, before + 1);
+  const payload = await decrypt(new Uint8Array(sent[sent.length - 1].opts.body));
+  assert.match(payload.body, /working/);
+});
+
 test('push UI, SW handler, slow polling and fallback markers', () => {
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   for (const marker of ['Phone notifications', 'push-enable', 'push-disable',
     'Notification.requestPermission', 'pushManager.subscribe',
     'add SabkaSplit to the Home Screen', 'state.pushSubscribed ? 180000',
-    'state.pushSubscribed ? 15000', 'openPushTarget']) {
+    'state.pushSubscribed ? 15000', 'openPushTarget', 'pushResyncDone', 'push-test', 'Send test', 'sameVapidKey', 'maybeAutoAskPushPermission', 'PUSH_ASKED_KEY', 'showPushPermissionBanner', "Notification.permission !== 'default'"]) {
     assert.ok(app.includes(marker), marker);
   }
   for (const marker of ["addEventListener('push'", "addEventListener('notificationclick'",

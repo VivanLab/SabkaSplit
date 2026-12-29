@@ -138,11 +138,23 @@ test('Safe Chat Phase 1 UI markers', () => {
   const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
   for (const marker of ['Share an expense', 'Request payment', 'Split this amount',
     'Split an amount', 'chat-reply-bar', 'chat-react-row', 'Search messages',
-    'Edit message', 'chat-mute-btn', 'expense-card', 'payment-card',
+    'Edit message', 'chat-act-search', 'chat-act-mute', 'Mute chat', 'Unmute chat',
+    'chat-act-expense', 'chat-act-payment', 'chat-act-split', 'expense-card', 'payment-card',
     'Share in chat', 'amountFromChatText', 'openChatActions']) {
     assert.ok(app.includes(marker), marker);
   }
-  for (const marker of ['.chat-toolbar', '.chat-card', '.chat-quote', '.chat-reaction', '.chat-reply-bar']) {
+  for (const marker of ['.chat-pinned', '.chat-card', '.chat-quote', '.chat-reaction', '.chat-reply-bar']) {
     assert.ok(css.includes(marker), marker);
   }
+});
+
+test('chat toolbar options live only in composer + menu, pinned bar stays', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  for (const gone of ['chat-toolbar', 'chat-search-btn', 'chat-mute-btn', 'chat-actions-btn', 'Expense / Payment']) {
+    assert.ok(!app.includes(gone), gone);
+    assert.ok(!css.includes(gone), gone);
+  }
+  assert.ok(app.includes('id="chat-pinned"'));
+  assert.ok(app.includes('aria-label="Chat options"'));
 });

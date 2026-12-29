@@ -17,11 +17,11 @@ test('update: version compare ss-v format me sahi hai', () => {
   assert.equal(TKUpdate.compareVersions('ss-v1.10.10', 'ss-v1.10.6'), 1);
   assert.equal(TKUpdate.compareVersions('ss-v1.10.6', 'ss-v1.10.10'), -1);
   assert.equal(TKUpdate.compareVersions('ss-v2.0.0', 'ss-v1.99.99'), 1);
-  assert.equal(TKUpdate.compareVersions('ss-v1.12.39', 'ss-v1.12.39'), 0);
-  assert.equal(TKUpdate.compareVersions('ss-v1.12.39', 'ss-v1.10.10'), 1);
+  assert.equal(TKUpdate.compareVersions('ss-v1.12.41', 'ss-v1.12.41'), 0);
+  assert.equal(TKUpdate.compareVersions('ss-v1.12.41', 'ss-v1.10.10'), 1);
   assert.equal(TKUpdate.isNewerVersion('garbage', 'ss-v1.10.10'), false);
-  assert.equal(TKUpdate.compareVersions('ss-v1.12.39', 'tk-v1.12.28'), 1);
-  assert.equal(TKUpdate.isNewerVersion('ss-v1.12.39', 'tk-v1.12.28'), true);
+  assert.equal(TKUpdate.compareVersions('ss-v1.12.41', 'tk-v1.12.28'), 1);
+  assert.equal(TKUpdate.isNewerVersion('ss-v1.12.41', 'tk-v1.12.28'), true);
   assert.equal(globalThis.TKUpdate, TKUpdate);
 });
 
@@ -78,7 +78,7 @@ test('sw: skipWaiting, claim, old cache cleanup, HTML network-first, assets SWR'
   assert.ok(sw.includes('async function staleWhileRevalidate(event)'));
   assert.ok(sw.includes("e.request.mode === 'navigate'"));
   assert.ok(sw.includes("url.pathname.startsWith('/api/')"));
-  assert.ok(sw.includes("'/update.js?v=ss-v1.12.39'"));
+  assert.ok(sw.includes("'/update.js?v=ss-v1.12.41'"));
 });
 
 test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', () => {
@@ -87,11 +87,11 @@ test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', (
   assert.ok(worker.includes("'service-worker-allowed', '/'"));
   assert.ok(worker.includes("'no-cache, must-revalidate'"));
   assert.ok(worker.includes("'public, max-age=31536000, immutable'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.39'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.39'"));
-  assert.ok(index.includes('/update.js?v=ss-v1.12.39'));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.39'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.39'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.41'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.41'"));
+  assert.ok(index.includes('/update.js?v=ss-v1.12.41'));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.41'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.41'"));
 });
 
 test('refresh: list ke andar + Activity header par bhi pill, shared helper', () => {

@@ -37,7 +37,7 @@ test('category filter: compact second header tab, picker, clear chip, sticky', (
   assert.ok(app.indexOf('id="category-filter-btn"') < app.lastIndexOf('${inner}`;'));
   assert.ok(css.includes('.mainbtns-2{grid-template-columns:'));
   assert.ok(css.includes('.filter-chip{'));
-  assert.ok(index.includes('/category-filter.js?v=ss-v1.12.39'));
-  assert.ok(sw.includes("'/category-filter.js?v=ss-v1.12.39'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.39'"));
+  assert.ok(index.includes('/category-filter.js?v=ss-v1.12.41'));
+  assert.ok(sw.includes("'/category-filter.js?v=ss-v1.12.41'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.41'"));
 });

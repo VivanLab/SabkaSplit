@@ -19,7 +19,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'ss-v1.12.39';
+const APP_VERSION = 'ss-v1.12.41';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -1148,25 +1148,41 @@ async function listsWithBalances(env, userId) {
 
 
 // ---------- Web Push ----------
-const pushPreview = (row) => {
-  if (row.kind === 'expense_card') return 'Shared an expense';
-  if (row.kind === 'payment_request') return 'Sent a payment request';
-  const text = String(row.body || 'New message').replace(/\s+/g, ' ').trim();
-  return text.length > 120 ? text.slice(0, 117) + '…' : text;
+const pushText = (value, max = 120) => {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? text.slice(0, max - 3) + '…' : text;
+};
+const pushPreview = (row, senderName = '', { inList = false } = {}) => {
+  const card = parseChatPayload(row) || {};
+  let text;
+  if (row.kind === 'expense') {
+    const detail = [pushText(card.description || 'Expense', 70),
+      card.amount_paise ? rupeesText(card.amount_paise) : ''].filter(Boolean).join(' · ');
+    text = inList ? `${senderName} shared an expense: ${detail}` : `Shared an expense: ${detail}`;
+  } else if (row.kind === 'payment_request') {
+    const detail = [card.amount_paise ? rupeesText(card.amount_paise) : '',
+      pushText(card.note || '', 60)].filter(Boolean).join(' · ');
+    text = inList ? `${senderName} requested payment: ${detail}` : `Payment request: ${detail}`;
+  } else {
+    text = inList ? `${senderName}: ${pushText(row.body || 'New message')}` : pushText(row.body || 'New message');
+  }
+  return pushText(text, 140);
 };
 async function deliverPush(env, userIds, payload) {
-  if (!vapidConfigured(env) || !userIds.length) return;
+  if (!vapidConfigured(env) || !userIds.length) return 0;
   const marks = userIds.map(() => '?').join(',');
   const { results } = await env.DB.prepare(
     `SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IN (${marks})`)
     .bind(...userIds).all();
-  await Promise.allSettled(results.map(async (sub) => {
+  const outcomes = await Promise.allSettled(results.map(async (sub) => {
     const sent = await sendWebPush(env,
       { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
     if (sent.gone) {
       await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id).run();
     }
+    return sent.status >= 200 && sent.status < 300 ? 1 : 0;
   }));
+  return outcomes.reduce((n, o) => n + (o.status === 'fulfilled' ? o.value : 0), 0);
 }
 async function pushListMessage(env, listId, sender, row) {
   const { results } = await env.DB.prepare(
@@ -1180,8 +1196,8 @@ async function pushListMessage(env, listId, sender, row) {
     .bind(listId, sender.id).all();
   if (!results.length) return;
   await deliverPush(env, results.map((r) => r.user_id), {
-    title: `${sender.name} · ${results[0].list_name}`,
-    body: pushPreview(row), tag: 'list-' + listId,
+    title: results[0].list_name,
+    body: pushPreview(row, sender.name, { inList: true }), tag: 'list-' + listId, renotify: true,
     url: `/?chat=list&list=${encodeURIComponent(listId)}`,
   });
 }
@@ -1203,7 +1219,7 @@ async function pushDmMessage(env, friendId, sender, row) {
       friendId, sender.id, friendId, sender.id).first();
   if (!allowed) return;
   await deliverPush(env, [friendId], {
-    title: sender.name, body: pushPreview(row), tag: 'dm-' + sender.id,
+    title: sender.name, body: pushPreview(row, sender.name), tag: 'dm-' + sender.id, renotify: true,
     url: `/?chat=dm&friend=${encodeURIComponent(sender.id)}`,
   });
 }
@@ -1587,6 +1603,18 @@ async function handleApi(request, env, url, ctx) {
       { 'set-cookie': 'tk_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0' });
   }
 
+
+  if (path === '/api/push/test' && method === 'POST') {
+    if (!vapidConfigured(env)) return bad('Phone notifications are not active yet', 503);
+    if (!(await rateLimit(env, `push-test:${me.id}`, 10, 60 * 60 * 1000))) {
+      return bad('Too many test notifications. Try again later.', 429);
+    }
+    const sent = await deliverPush(env, [me.id], {
+      title: 'SabkaSplit', body: 'Phone notifications are working ✓',
+      tag: 'sabkasplit-test', url: '/',
+    });
+    return json({ ok: true, sent });
+  }
 
   // ----- Web Push subscriptions -----
   if (path === '/api/push/subscriptions' && ['POST', 'DELETE'].includes(method)) {

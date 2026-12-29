@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.39';
+const VERSION = 'ss-v1.12.41';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -759,7 +759,7 @@ const requireOnline = (what) => {
 };
 
 
-// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.39 local) ----------
+// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.41 local) ----------
 // Polling adaptive: chat khuli + visible = 5s; warna badge 30s (unread ho)
 // ya 60s (na ho), sirf app visible + online. Background me poll band.
 let chatPollTimer = null;
@@ -1071,20 +1071,14 @@ function chatMessagesHtml(d) {
     }).join('')}`;
 }
 function viewChat(d) {
-  const muted = Boolean(state.chat.muted);
   const reply = state.chat.replyTo;
   return `<section class="chat-screen" aria-label="${d.isDm ? 'Direct messages' : 'List chat'}">
-    <div class="chat-toolbar">
-      <button type="button" id="chat-search-btn">🔍 Search</button>
-      <button type="button" id="chat-mute-btn" aria-pressed="${muted}">${muted ? '🔕 Muted' : '🔔 Mute'}</button>
-      <button type="button" id="chat-actions-btn">＋ Expense / Payment</button>
-    </div>
     ${state.chat.pinned ? `<button type="button" class="chat-pinned" id="chat-pinned">
       <span>📌</span><span><b>Pinned · ${esc(state.chat.pinned.sender_name || 'Member')}</b><small>${esc(state.chat.pinned.body)}</small></span><span>›</span></button>` : ''}
     <div id="chat-messages" class="chat-messages">${chatMessagesHtml(d)}</div>
     ${reply ? `<div class="chat-reply-bar"><span><b>Reply to ${esc(reply.sender_name || 'Member')}</b><small>${esc(reply.body)}</small></span><button type="button" id="chat-reply-cancel" aria-label="Cancel reply">✕</button></div>` : ''}
     <div class="chat-composer">
-      <button type="button" class="chat-plus" id="chat-plus" aria-label="Share expense or request payment">＋</button>
+      <button type="button" class="chat-plus" id="chat-plus" aria-label="Chat options">＋</button>
       <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Message…"
         enterkeyhint="enter" aria-label="Write a message"></textarea>
       <span class="chat-count" id="chat-count">0/1000</span>
@@ -1340,6 +1334,8 @@ function openChatActions() {
   sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
       <div class="title">Safe Chat</div><span></span></div>
     <div class="chat-menu-actions">
+      <button class="btn secondary" id="chat-act-search">🔍 Search messages</button>
+      <button class="btn secondary" id="chat-act-mute" aria-pressed="${Boolean(state.chat.muted)}">${state.chat.muted ? '🔕 Unmute chat' : '🔔 Mute chat'}</button>
       <button class="btn secondary" id="chat-act-expense">🧾 Share an expense</button>
       <button class="btn secondary" id="chat-act-payment">💸 Request payment</button>
       <button class="btn secondary" id="chat-act-split">➗ Split an amount</button>
@@ -1347,6 +1343,8 @@ function openChatActions() {
       <button class="btn danger" id="chat-act-delete">🗑 Delete chat</button>
     </div>`);
   document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('chat-act-search').onclick = openChatSearch;
+  document.getElementById('chat-act-mute').onclick = (e) => toggleChatMute(e.currentTarget);
   document.getElementById('chat-act-expense').onclick = () => openChatExpensePicker();
   document.getElementById('chat-act-payment').onclick = openChatPaymentRequest;
   document.getElementById('chat-act-split').onclick = openChatSplitAmount;
@@ -1415,7 +1413,7 @@ async function toggleChatMute(btn) {
     const data = await api(`${chatApiBase()}/mute`,
       { method: 'POST', body: { muted: !state.chat.muted } });
     if (data.dm) applyDmSummary(data.dm); else applyChatSummary(state.chat.listId, data.chat);
-    render(); updateChatBadgesDom();
+    closeSheet(); render(); updateChatBadgesDom();
     toast(state.chat.muted ? 'Chat muted — no banner or badge' : 'Chat unmuted');
   } catch (e) { restore(); toast(e.message); }
 }
@@ -1513,10 +1511,31 @@ function bindChatComposer() {
     input.style.height = Math.min(120, input.scrollHeight) + 'px';
   };
   input.oninput = sync; sync();
-  input.onfocus = () => { syncChatViewport(); setTimeout(() => {
-    syncChatViewport(); drawChatMessages({ scrollBottom: true });
-  }, 80); };
-  input.onblur = () => setTimeout(syncChatViewport, 80);
+  const hideFooterForKeyboard = () => {
+    // Touch/focus hote hi, keyboard animation se pehle, footer synchronously
+    // hide — warna footer 1 second keyboard ke upar flash karta hai.
+    clearTimeout(chatBlurTimer);
+    chatComposerFocused = true;
+    document.body.classList.add('chat-keyboard');
+    syncChatViewport();
+  };
+  input.addEventListener('touchstart', hideFooterForKeyboard, { passive: true });
+  input.addEventListener('pointerdown', hideFooterForKeyboard);
+  input.onfocus = () => {
+    hideFooterForKeyboard();
+    setTimeout(() => {
+      syncChatViewport(); drawChatMessages({ scrollBottom: true });
+    }, 80);
+  };
+  input.onblur = () => {
+    clearTimeout(chatBlurTimer);
+    chatBlurTimer = setTimeout(() => {
+      // Send/reply render ke baad focus turant wapas aa sakta hai; tab footer
+      // ek pal ke liye keyboard ke upar flash nahi karega.
+      if (document.activeElement?.id !== 'chat-input') chatComposerFocused = false;
+      syncChatViewport();
+    }, 350);
+  };
   // Enter sirf nayi line banayega; message sirf send button se jayega.
   send.onclick = () => sendChatMessage(input.value, send);
   document.getElementById('chat-plus').onclick = openChatActions;
@@ -1526,9 +1545,6 @@ function bindChatComposer() {
     if (row && box) box.scrollTo({ top: Math.max(0, row.offsetTop - box.clientHeight / 2), behavior: 'smooth' });
     else if (state.chat.pinned) openChatMessageMenu(state.chat.pinned.id);
   });
-  document.getElementById('chat-actions-btn').onclick = openChatActions;
-  document.getElementById('chat-search-btn').onclick = openChatSearch;
-  document.getElementById('chat-mute-btn').onclick = (e) => toggleChatMute(e.currentTarget);
   document.getElementById('chat-reply-cancel')?.addEventListener('click', () => {
     state.chat.replyTo = null; render(); document.getElementById('chat-input')?.focus();
   });
@@ -1617,17 +1633,78 @@ function vapidKeyBytes(text) {
   const pad = text + '='.repeat((4 - text.length % 4) % 4);
   return Uint8Array.from(atob(pad.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 }
+let pushResyncDone = false;
 async function refreshPushState() {
   if (!pushSupported()) { state.pushSubscribed = false; return false; }
   try {
     const reg = swRegistration || await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
     state.pushSubscribed = Boolean(sub && Notification.permission === 'granted');
+    // Browser me subscription ho par server par na ho (pehla POST fail /
+    // purana build) to UI "On" dikhata tha aur push kabhi nahi aata tha.
+    // Har session ek baar server par dobara register karo (idempotent).
+    if (state.pushSubscribed && state.me && !pushResyncDone) {
+      pushResyncDone = true;
+      await api('/api/push/subscriptions', { method: 'POST', body: sub.toJSON() })
+        .catch(() => { pushResyncDone = false; });
+    }
   } catch { state.pushSubscribed = false; }
   return state.pushSubscribed;
 }
+const PUSH_ASKED_KEY = 'ss-push-permission-asked';
+let pushAutoAskDone = false;
+function showPushPermissionBanner() {
+  if (document.getElementById('push-permission-banner')) return;
+  const el = document.createElement('div');
+  el.id = 'push-permission-banner'; el.className = 'chat-banner push-permission-banner';
+  el.innerHTML = `<span class="chat-banner-main"><b>Turn on phone notifications?</b>
+    <small>Get Safe Chat messages even when SabkaSplit is closed.</small></span>
+    <button type="button" class="chipbtn" id="push-permission-later">Later</button>
+    <button type="button" class="chipbtn primary" id="push-permission-enable">Enable</button>`;
+  document.body.appendChild(el);
+  el.querySelector('#push-permission-later').onclick = () => {
+    try { localStorage.setItem(PUSH_ASKED_KEY, '1'); } catch {}
+    el.remove();
+  };
+  el.querySelector('#push-permission-enable').onclick = async (e) => {
+    try { localStorage.setItem(PUSH_ASKED_KEY, '1'); } catch {}
+    el.remove();
+    await enablePushNotifications(e.currentTarget);
+  };
+}
+// Login ke baad ek baar khud permission maango. Denied/default-asked par
+// dobara nag nahi; browser apna jawab yaad rakhta hai. iOS bina tap ke
+// prompt rok de to ek baar chhota banner aayega, Enable tap hi gesture hai.
+async function maybeAutoAskPushPermission() {
+  if (pushAutoAskDone || !state.me || !state.webPush || !state.vapidPublicKey) return;
+  if (!pushSupported() || Notification.permission !== 'default') return;
+  if (isIos() && !isStandaloneApp()) return;
+  let asked = false;
+  try { asked = localStorage.getItem(PUSH_ASKED_KEY) === '1'; } catch {}
+  if (asked) return;
+  pushAutoAskDone = true;
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission === 'granted') {
+      try { localStorage.setItem(PUSH_ASKED_KEY, '1'); } catch {}
+      await enablePushNotifications(null);
+    } else if (permission === 'denied') {
+      try { localStorage.setItem(PUSH_ASKED_KEY, '1'); } catch {}
+    } else {
+      showPushPermissionBanner();
+    }
+  } catch { showPushPermissionBanner(); }
+}
+const sameVapidKey = (sub) => {
+  try {
+    const current = sub.options?.applicationServerKey;
+    if (!current || !state.vapidPublicKey) return true;
+    const a = new Uint8Array(current); const b = vapidKeyBytes(state.vapidPublicKey);
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  } catch { return true; }
+};
 async function enablePushNotifications(btn) {
-  const restore = setButtonBusy(btn, 'Enabling…');
+  const restore = btn ? setButtonBusy(btn, 'Enabling…') : () => {};
   if (!restore) return;
   try {
     if (!state.webPush || !state.vapidPublicKey) throw new Error('Phone notifications are not active yet');
@@ -1636,6 +1713,7 @@ async function enablePushNotifications(btn) {
     if (permission !== 'granted') throw new Error('Notification permission was not allowed');
     const reg = swRegistration || await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
+    if (sub && !sameVapidKey(sub)) { await sub.unsubscribe().catch(() => {}); sub = null; }
     if (!sub) sub = await reg.pushManager.subscribe({
       userVisibleOnly: true, applicationServerKey: vapidKeyBytes(state.vapidPublicKey),
     });
@@ -1644,6 +1722,16 @@ async function enablePushNotifications(btn) {
     toast('Phone notifications are on');
     scheduleChatPolling(); render();
   } catch (e) { toast(e.message || 'Could not enable notifications'); }
+  finally { restore(); }
+}
+async function sendTestPush(btn) {
+  const restore = setButtonBusy(btn, 'Sending…');
+  if (!restore) return;
+  try {
+    await refreshPushState();
+    const r = await api('/api/push/test', { method: 'POST', body: {} });
+    toast(r.sent ? 'Test notification sent — check your phone' : 'No phone registered yet — tap Enable first');
+  } catch (e) { toast(e.message || 'Could not send test notification'); }
   finally { restore(); }
 }
 async function disablePushNotifications(btn) {
@@ -1682,7 +1770,7 @@ function pushSettingsHtml() {
     action = '<span class="account-pill">Blocked</span>';
   } else if (on) {
     note = 'On for this phone. Muted and deleted chats stay silent.';
-    action = '<button type="button" class="chipbtn" id="push-disable">Turn off</button>';
+    action = '<span class="push-actions"><button type="button" class="chipbtn" id="push-test">Send test</button><button type="button" class="chipbtn" id="push-disable">Turn off</button></span>';
   } else {
     if (isIos() && !isStandaloneApp()) {
       note = 'On iPhone, add SabkaSplit to the Home Screen and open it from there first.';
@@ -2042,7 +2130,7 @@ async function boot() {
     render(); saveSnapshot();
     restoreScrollIfPending();
     syncPending(); scheduleChatPolling();
-    refreshPushState().then(() => scheduleChatPolling()).catch(() => {});
+    refreshPushState().then(async () => { scheduleChatPolling(); await maybeAutoAskPushPermission(); scheduleChatPolling(); }).catch(() => {});
     if (new URLSearchParams(location.search).has('chat')) {
       openPushTarget(location.href).catch(() => {});
       history.replaceState({}, '', '/');
@@ -2155,14 +2243,28 @@ function syncAuthViewport() {
   document.documentElement.style.setProperty('--auth-vh', `${Math.round(h)}px`);
   document.body.classList.toggle('auth-keyboard', h < window.innerHeight * 0.82);
 }
+let chatComposerFocused = false;
+let chatBlurTimer = 0;
+let chatFullViewportHeight = 0;
 function syncChatViewport() {
   const vv = window.visualViewport;
   const h = vv?.height || window.innerHeight;
-  const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+  const offsetTop = vv?.offsetTop || 0;
+  // iOS keyboard khulte hi kabhi innerHeight bhi visual height ke barabar
+  // sikud jata hai, isliye sirf innerHeight - vv.height se keyboard 0
+  // dikhta tha aur fixed footer keyboard ke upar uth aata tha. Keyboard
+  // band hote hue dekhi gayi sabse badi height ko baseline rakho.
+  if (!chatComposerFocused) {
+    chatFullViewportHeight = Math.max(chatFullViewportHeight, window.innerHeight, h + offsetTop);
+  }
+  const fullHeight = Math.max(chatFullViewportHeight, window.innerHeight);
+  const kb = vv ? Math.max(0, fullHeight - h - offsetTop) : 0;
+  const touchKeyboard = chatComposerFocused &&
+    (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
   document.documentElement.style.setProperty('--chat-vh', `${Math.round(h)}px`);
-  document.documentElement.style.setProperty('--chat-top', `${Math.round(vv?.offsetTop || 0)}px`);
+  document.documentElement.style.setProperty('--chat-top', `${Math.round(offsetTop)}px`);
   document.documentElement.style.setProperty('--kb', `${Math.round(kb)}px`);
-  document.body.classList.toggle('chat-keyboard', kb > 80);
+  document.body.classList.toggle('chat-keyboard', kb > 80 || touchKeyboard);
 }
 try {
   window.visualViewport?.addEventListener('resize', () => {
@@ -2351,8 +2453,10 @@ function render() {
   setAuthMode(false);
   const chatOpen = state.tab === 'dm' || (state.tab === 'list' && state.listTab === 'chat');
   document.body.classList.toggle('chat-mode', chatOpen);
-  if (!chatOpen) document.body.classList.remove('chat-keyboard');
-  else syncChatViewport();
+  if (!chatOpen) {
+    chatComposerFocused = false;
+    document.body.classList.remove('chat-keyboard');
+  } else syncChatViewport();
   let body = '';
   if (state.tab === 'lists') body = viewLists();
   else if (state.tab === 'list' && state.list) body = viewList();
@@ -3734,6 +3838,7 @@ function bindView() {
     catch { toast('Your username: @' + state.me.username); }
   });
   on('push-enable', (e) => enablePushNotifications(e.currentTarget));
+  on('push-test', (e) => sendTestPush(e.currentTarget));
   on('push-disable', (e) => disablePushNotifications(e.currentTarget));
   on('goto-payments', () => { state.tab = 'payments'; render(); refreshAllLists().then(render).catch(() => {}); });
   $app.querySelectorAll('[data-friend-dm]').forEach((card) => {
