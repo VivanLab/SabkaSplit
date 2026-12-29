@@ -86,7 +86,7 @@ test('admin: only ADMIN_EMAILS owner sees stats + accounts, no secrets/UPI/hisaa
   }
   const boot = await call(env, '/api/bootstrap', { cookie: owner.cookie });
   assert.equal(boot.data.user.is_admin, true);
-  assert.equal(boot.data.version, 'ss-v1.12.41');
+  assert.equal(boot.data.version, 'ss-v1.12.42');
 });
 
 test('admin: unset ADMIN_EMAILS means nobody is admin', async () => {

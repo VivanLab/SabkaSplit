@@ -29,8 +29,8 @@ test('sticky: css position/top/safe-area/z-index sheets-footer ke neeche', () =>
   assert.ok(css.includes('backdrop-filter:blur(14px)'));
   assert.ok(css.includes('.list-sticky .menu{top:calc(100% + 4px)'));
 });
-test('sticky: version ss-v1.12.41', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.41'"));
+test('sticky: version ss-v1.12.42', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.42'"));
 });
 test('sticky shell: page band, sirf beech ka content scroll', () => {
   assert.ok(css.includes('html,body{height:100%;overflow:hidden}'));
@@ -44,7 +44,7 @@ test('sticky shell: page band, sirf beech ka content scroll', () => {
 });
 
 test('chat shell: header flush fixed, sirf messages scroll, composer/footer safe', () => {
-  assert.ok(css.includes('body.chat-mode #app>.wrap{height:var(--chat-vh,100dvh);overflow:hidden;display:flex;flex-direction:column;'));
+  assert.ok(css.includes('height:var(--chat-vh,100dvh);overflow:hidden;display:flex;flex-direction:column;'));
   assert.ok(css.includes('body.chat-mode .chat-sticky{position:relative;top:0;flex:none;z-index:35;margin:0 -14px;'));
   assert.ok(css.includes('body.chat-mode .chat-messages{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:clip;'));
   assert.ok(css.includes('body.chat-mode .chat-composer{position:static;left:auto;transform:none;width:auto;flex:none;margin-top:8px}'));

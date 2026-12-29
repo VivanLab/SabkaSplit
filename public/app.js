@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.41';
+const VERSION = 'ss-v1.12.42';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -759,7 +759,7 @@ const requireOnline = (what) => {
 };
 
 
-// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.41 local) ----------
+// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.42 local) ----------
 // Polling adaptive: chat khuli + visible = 5s; warna badge 30s (unread ho)
 // ya 60s (na ho), sirf app visible + online. Background me poll band.
 let chatPollTimer = null;
@@ -1517,15 +1517,15 @@ function bindChatComposer() {
     clearTimeout(chatBlurTimer);
     chatComposerFocused = true;
     document.body.classList.add('chat-keyboard');
-    syncChatViewport();
+    // Touch par layout/viewport mat badlo: textarea ungli ke neeche se
+    // hat jata tha aur iOS keyboard band kar deta tha. Sirf footer hide;
+    // asli height visualViewport resize par sync hogi.
   };
   input.addEventListener('touchstart', hideFooterForKeyboard, { passive: true });
   input.addEventListener('pointerdown', hideFooterForKeyboard);
   input.onfocus = () => {
     hideFooterForKeyboard();
-    setTimeout(() => {
-      syncChatViewport(); drawChatMessages({ scrollBottom: true });
-    }, 80);
+    setTimeout(() => drawChatMessages({ scrollBottom: true }), 80);
   };
   input.onblur = () => {
     clearTimeout(chatBlurTimer);
