@@ -15,7 +15,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'ss-v1.12.34';
+const APP_VERSION = 'ss-v1.12.36';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -265,6 +265,9 @@ async function eraseAccount(env, userId) {
     env.DB.prepare(`UPDATE chat_messages SET body = '', deleted_at = COALESCE(deleted_at, ?),
       deleted_by = COALESCE(deleted_by, ?) WHERE sender_id = ?`).bind(now(), userId, userId),
     env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM dm_messages WHERE user_a = ? OR user_b = ?').bind(userId, userId),
+    env.DB.prepare('DELETE FROM dm_reads WHERE user_id = ? OR friend_id = ?').bind(userId, userId),
+    env.DB.prepare('DELETE FROM user_blocks WHERE blocker_id = ? OR blocked_id = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').bind(userId),
@@ -333,8 +336,16 @@ async function ensureUsername(env, user) {
 
 // Make two users friends (accepted). Used by invite-link join and
 // add-friend-to-list: sharing a list means you know each other.
+async function isBlockedEither(env, a, b) {
+  const row = await env.DB.prepare(
+    `SELECT 1 AS x FROM user_blocks
+     WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)`)
+    .bind(a, b, b, a).first();
+  return Boolean(row);
+}
 async function makeFriends(env, a, b) {
   if (!a || !b || a === b) return;
+  if (await isBlockedEither(env, a, b)) return;
   const t = now();
   const existing = await env.DB.prepare(
     `SELECT requester_id, status FROM friendships
@@ -693,6 +704,92 @@ async function markChatRead(env, listId, userId, messageId = null) {
        updated_at = excluded.updated_at`)
     .bind(listId, userId, createdAt, id, now()).run();
   return chatSummary(env, listId, userId);
+}
+
+
+// ---------- friend 1-on-1 DM ----------
+const dmPair = (a, b) => (a < b ? [a, b] : [b, a]);
+const dmMessageShape = (m) => ({
+  id: m.id, sender_id: m.sender_id,
+  sender_name: m.sender_name || 'Deleted user', sender_username: m.sender_username || null,
+  client_uuid: m.client_uuid || null,
+  body: m.deleted_at ? '' : m.body,
+  deleted: Boolean(m.deleted_at), deleted_at: m.deleted_at || null,
+  created_at: m.created_at,
+});
+async function dmSummary(env, meId, friendId) {
+  const [a, b] = dmPair(meId, friendId);
+  const row = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM dm_messages dm
+         LEFT JOIN dm_reads dr ON dr.user_id = ? AND dr.friend_id = ?
+         WHERE dm.user_a = ? AND dm.user_b = ? AND dm.deleted_at IS NULL AND dm.sender_id <> ?
+           AND (dm.created_at > COALESCE(dr.last_read_created_at, 0)
+             OR (dm.created_at = COALESCE(dr.last_read_created_at, 0)
+               AND dm.id > COALESCE(dr.last_read_message_id, '')))) AS unread_count,
+       (SELECT dr2.last_read_created_at FROM dm_reads dr2
+         WHERE dr2.user_id = ? AND dr2.friend_id = ?) AS last_read_created_at,
+       lm.id AS last_message_id, lm.body AS last_message_body,
+       lm.sender_id AS last_message_sender_id, lm.created_at AS last_message_at,
+       lu.name AS last_message_sender_name
+     FROM users u
+     LEFT JOIN dm_messages lm ON lm.id = (
+       SELECT id FROM dm_messages WHERE user_a = ? AND user_b = ? AND deleted_at IS NULL
+       ORDER BY created_at DESC, id DESC LIMIT 1)
+     LEFT JOIN users lu ON lu.id = lm.sender_id
+     WHERE u.id = ?`)
+    .bind(meId, friendId, a, b, meId, meId, friendId, a, b, friendId).first();
+  return {
+    friend_id: friendId,
+    unread_count: Number(row?.unread_count || 0),
+    last_read_created_at: Number(row?.last_read_created_at || 0),
+    last_message: row?.last_message_id ? {
+      id: row.last_message_id, body: row.last_message_body,
+      sender_id: row.last_message_sender_id,
+      sender_name: row.last_message_sender_name || 'Deleted user',
+      created_at: row.last_message_at,
+    } : null,
+  };
+}
+async function markDmRead(env, meId, friendId, messageId = null) {
+  const [a, b] = dmPair(meId, friendId);
+  const target = messageId
+    ? await env.DB.prepare('SELECT id, created_at FROM dm_messages WHERE id = ? AND user_a = ? AND user_b = ?')
+      .bind(messageId, a, b).first()
+    : await env.DB.prepare(`SELECT id, created_at FROM dm_messages WHERE user_a = ? AND user_b = ?
+        ORDER BY created_at DESC, id DESC LIMIT 1`).bind(a, b).first();
+  const createdAt = target?.created_at || now();
+  await env.DB.prepare(
+    `INSERT INTO dm_reads (user_id, friend_id, last_read_created_at, last_read_message_id, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, friend_id) DO UPDATE SET
+       last_read_created_at = MAX(last_read_created_at, excluded.last_read_created_at),
+       last_read_message_id = CASE
+         WHEN excluded.last_read_created_at > last_read_created_at THEN excluded.last_read_message_id
+         WHEN excluded.last_read_created_at = last_read_created_at
+           AND COALESCE(excluded.last_read_message_id, '') > COALESCE(last_read_message_id, '')
+           THEN excluded.last_read_message_id
+         ELSE last_read_message_id END,
+       updated_at = excluded.updated_at`)
+    .bind(meId, friendId, createdAt, target?.id || null, now()).run();
+  return dmSummary(env, meId, friendId);
+}
+async function dmAccess(env, meId, friendId) {
+  if (!friendId || friendId === meId) return null;
+  const friend = await env.DB.prepare('SELECT id, name, username FROM users WHERE id = ?').bind(friendId).first();
+  if (!friend) return null;
+  const [f, blocked] = await Promise.all([
+    friendshipBetween(env, meId, friendId), isBlockedEither(env, meId, friendId)]);
+  if (!f || f.status !== 'accepted' || blocked) return null;
+  return friend;
+}
+async function deleteDmBetween(env, a, b) {
+  const [x, y] = dmPair(a, b);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM dm_messages WHERE user_a = ? AND user_b = ?').bind(x, y),
+    env.DB.prepare(`DELETE FROM dm_reads
+      WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)`).bind(a, b, b, a),
+  ]);
 }
 
 // All of a user's lists + balances via SQL aggregates (v1.11.3): the home
@@ -1107,9 +1204,16 @@ async function handleApi(request, env, url) {
       for (const e of entries) if (photoByEntry.has(e.id)) e.photo = photoByEntry.get(e.id);
       outLists.push({ ...l, members, entries, settlements, history, chat_messages: chatMessages.map(chatMessageShape) });
     }
+    const { results: dmRows } = await env.DB.prepare(
+      `SELECT dm.*, u.name AS sender_name, u.username AS sender_username,
+              CASE WHEN dm.user_a = ? THEN dm.user_b ELSE dm.user_a END AS friend_id
+       FROM dm_messages dm LEFT JOIN users u ON u.id = dm.sender_id
+       WHERE dm.user_a = ? OR dm.user_b = ? ORDER BY dm.created_at, dm.id`)
+      .bind(me.id, me.id, me.id).all();
     const payload = {
       app: 'SabkaSplit', exported_at: new Date().toISOString(),
       user: publicUser(me, env), lists: outLists,
+      direct_messages: dmRows.map((m) => ({ ...dmMessageShape(m), friend_id: m.friend_id })),
     };
     return new Response(JSON.stringify(payload, null, 2), {
       headers: {
@@ -1147,7 +1251,7 @@ async function handleApi(request, env, url) {
   // Polling client-side adaptive hai; yahan sirf member lists ka data.
   if (path === '/api/chat/notifications' && method === 'GET') {
     const after = Math.max(0, Number(url.searchParams.get('after') || 0) || 0);
-    const [lists, { results: fresh }] = await Promise.all([
+    const [lists, { results: fresh }, { results: freshDm }, { results: friendRows }] = await Promise.all([
       listsWithBalances(env, me.id),
       env.DB.prepare(
         `SELECT cm.*, u.name AS sender_name, u.username AS sender_username,
@@ -1163,7 +1267,28 @@ async function handleApi(request, env, url) {
                AND cm.id > COALESCE(cr.last_read_message_id, '')))
          ORDER BY cm.created_at DESC, cm.id DESC LIMIT 20`)
         .bind(me.id, me.id, me.id, after).all(),
+      env.DB.prepare(
+        `SELECT dm.*, u.name AS sender_name, u.username AS sender_username
+         FROM dm_messages dm
+         JOIN friendships f ON f.status = 'accepted'
+           AND ((f.requester_id = ? AND f.addressee_id = dm.sender_id)
+             OR (f.addressee_id = ? AND f.requester_id = dm.sender_id))
+         LEFT JOIN users u ON u.id = dm.sender_id
+         LEFT JOIN dm_reads dr ON dr.user_id = ? AND dr.friend_id = dm.sender_id
+         WHERE (dm.user_a = ? OR dm.user_b = ?) AND dm.deleted_at IS NULL
+           AND dm.sender_id <> ? AND dm.created_at > ?
+           AND (dm.created_at > COALESCE(dr.last_read_created_at, 0)
+             OR (dm.created_at = COALESCE(dr.last_read_created_at, 0)
+               AND dm.id > COALESCE(dr.last_read_message_id, '')))
+         ORDER BY dm.created_at DESC, dm.id DESC LIMIT 20`)
+        .bind(me.id, me.id, me.id, me.id, me.id, me.id, after).all(),
+      env.DB.prepare(
+        `SELECT u.id FROM friendships f JOIN users u
+           ON u.id = CASE WHEN f.requester_id = ? THEN f.addressee_id ELSE f.requester_id END
+         WHERE f.status = 'accepted' AND (f.requester_id = ? OR f.addressee_id = ?)`)
+        .bind(me.id, me.id, me.id).all(),
     ]);
+    const dmSummaries = await Promise.all(friendRows.map((r) => dmSummary(env, me.id, r.id)));
     const summaries = lists.map((l) => ({
       list_id: l.id, list_name: l.name,
       unread_count: l.chat_unread_count || 0,
@@ -1174,6 +1299,9 @@ async function handleApi(request, env, url) {
       total_unread: summaries.reduce((sum, x) => sum + x.unread_count, 0),
       lists: summaries,
       new_messages: fresh.map((m) => ({ ...chatMessageShape(m), list_name: m.list_name })),
+      dm_total_unread: dmSummaries.reduce((sum, x) => sum + x.unread_count, 0),
+      dm: dmSummaries,
+      new_dm_messages: freshDm.map((m) => ({ ...dmMessageShape(m), friend_id: m.sender_id })),
       server_time: now(),
     });
   }
@@ -1217,10 +1345,17 @@ async function handleApi(request, env, url) {
        WHERE f.requester_id = ? OR f.addressee_id = ?
        ORDER BY f.updated_at DESC`).bind(me.id, me.id, me.id).all();
     const friends = rows.filter((r) => r.status === 'accepted');
-    const balances = await friendBalances(env, me.id, friends.map((r) => r.id));
+    const [balances, dmSummaries] = await Promise.all([
+      friendBalances(env, me.id, friends.map((r) => r.id)),
+      Promise.all(friends.map((r) => dmSummary(env, me.id, r.id))),
+    ]);
+    const dmByFriend = new Map(dmSummaries.map((x) => [x.friend_id, x]));
     const shape = (r) => ({ id: r.id, name: r.name, username: r.username });
     return json({
-      friends: friends.map((r) => ({ ...shape(r), net_paise: balances.get(r.id) || 0 })),
+      friends: friends.map((r) => ({ ...shape(r), net_paise: balances.get(r.id) || 0,
+        dm_unread_count: dmByFriend.get(r.id)?.unread_count || 0,
+        dm_last_read_created_at: dmByFriend.get(r.id)?.last_read_created_at || 0,
+        dm_last_message: dmByFriend.get(r.id)?.last_message || null })),
       incoming: rows.filter((r) => r.status === 'pending' && r.addressee_id === me.id).map(shape),
       outgoing: rows.filter((r) => r.status === 'pending' && r.requester_id === me.id).map(shape),
     });
@@ -1238,8 +1373,11 @@ async function handleApi(request, env, url) {
     let relation = 'none';
     if (user.id === me.id) relation = 'self';
     else {
-      const f = await friendshipBetween(env, me.id, user.id);
-      if (f) relation = f.status === 'accepted' ? 'friend' : (f.requester_id === me.id ? 'pending_out' : 'pending_in');
+      if (await isBlockedEither(env, me.id, user.id)) relation = 'blocked';
+      else {
+        const f = await friendshipBetween(env, me.id, user.id);
+        if (f) relation = f.status === 'accepted' ? 'friend' : (f.requester_id === me.id ? 'pending_out' : 'pending_in');
+      }
     }
     return json({ user, relation });
   }
@@ -1254,6 +1392,7 @@ async function handleApi(request, env, url) {
       : await env.DB.prepare('SELECT id, name, username FROM users WHERE username = ?').bind(username).first();
     if (!target) return bad('No user with that exact username', 404);
     if (target.id === me.id) return bad('You cannot add yourself as a friend');
+    if (await isBlockedEither(env, me.id, target.id)) return bad('You cannot add this user', 403);
     const existing = await friendshipBetween(env, me.id, target.id);
     if (existing?.status === 'accepted') return bad('You are already friends', 409);
     if (existing?.status === 'pending') {
@@ -1284,6 +1423,123 @@ async function handleApi(request, env, url) {
     return json({ status: 'rejected' });
   }
 
+
+  const dmMatch = path.match(/^\/api\/friends\/([A-Za-z0-9-]+)\/messages(?:\/(read|[A-Za-z0-9-]+))?$/);
+  if (dmMatch) {
+    const friendId = dmMatch[1];
+    const friend = await dmAccess(env, me.id, friendId);
+    if (!friend) return bad('Direct messages are available only between friends', 403);
+    const [a, b] = dmPair(me.id, friendId);
+    if (!dmMatch[2] && method === 'GET') {
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50) || 50));
+      const afterAt = Number(url.searchParams.get('after_created_at') || 0) || 0;
+      const afterId = String(url.searchParams.get('after_id') || '');
+      const beforeAt = Number(url.searchParams.get('before_created_at') || 0) || 0;
+      const beforeId = String(url.searchParams.get('before_id') || '');
+      let rows;
+      const base = `SELECT dm.*, u.name AS sender_name, u.username AS sender_username
+        FROM dm_messages dm LEFT JOIN users u ON u.id = dm.sender_id
+        WHERE dm.user_a = ? AND dm.user_b = ?`;
+      if (afterAt) {
+        rows = (await env.DB.prepare(`${base}
+          AND (dm.created_at > ? OR (dm.created_at = ? AND dm.id > ?))
+          ORDER BY dm.created_at ASC, dm.id ASC LIMIT ?`)
+          .bind(a, b, afterAt, afterAt, afterId, limit).all()).results;
+      } else if (beforeAt) {
+        rows = (await env.DB.prepare(`${base}
+          AND (dm.created_at < ? OR (dm.created_at = ? AND dm.id < ?))
+          ORDER BY dm.created_at DESC, dm.id DESC LIMIT ?`)
+          .bind(a, b, beforeAt, beforeAt, beforeId, limit).all()).results.reverse();
+      } else {
+        rows = (await env.DB.prepare(`${base}
+          ORDER BY dm.created_at DESC, dm.id DESC LIMIT ?`)
+          .bind(a, b, limit).all()).results.reverse();
+      }
+      return json({ friend, messages: rows.map(dmMessageShape),
+        dm: await dmSummary(env, me.id, friendId), has_more: rows.length === limit });
+    }
+    if (!dmMatch[2] && method === 'POST') {
+      const text = String(body.body || '').trim();
+      if (!text) return bad('Write a message first');
+      if (text.length > CHAT_MAX_CHARS) return bad(`Message is too long (maximum ${CHAT_MAX_CHARS} characters)`);
+      const clientUuid = body.client_uuid ? String(body.client_uuid) : null;
+      if (clientUuid && !/^[A-Za-z0-9-]{8,80}$/.test(clientUuid)) return bad('Invalid client_uuid');
+      if (clientUuid) {
+        const dup = await env.DB.prepare(
+          `SELECT dm.*, u.name AS sender_name, u.username AS sender_username
+           FROM dm_messages dm LEFT JOIN users u ON u.id = dm.sender_id
+           WHERE dm.client_uuid = ?`).bind(clientUuid).first();
+        if (dup) {
+          if (dup.user_a === a && dup.user_b === b && dup.sender_id === me.id) {
+            return json({ message: dmMessageShape(dup), deduped: true }, 200);
+          }
+          return bad('This message belongs to another conversation or user', 409);
+        }
+      }
+      if (!(await rateLimit(env, `dm-send:${me.id}:${friendId}`, 30, 60 * 1000))) {
+        return bad('Too many messages. Wait a minute and try again.', 429);
+      }
+      const id = uid(); const t = now();
+      try {
+        await env.DB.prepare(
+          `INSERT INTO dm_messages (id, user_a, user_b, sender_id, client_uuid, body, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`)
+          .bind(id, a, b, me.id, clientUuid, text, t).run();
+      } catch (err) {
+        if (clientUuid && /unique|constraint/i.test(err.message || '')) {
+          const dup = await env.DB.prepare(
+            `SELECT dm.*, u.name AS sender_name, u.username AS sender_username
+             FROM dm_messages dm LEFT JOIN users u ON u.id = dm.sender_id
+             WHERE dm.client_uuid = ?`).bind(clientUuid).first();
+          if (dup && dup.user_a === a && dup.user_b === b && dup.sender_id === me.id) {
+            return json({ message: dmMessageShape(dup), deduped: true }, 200);
+          }
+        }
+        throw err;
+      }
+      await markDmRead(env, me.id, friendId, id);
+      return json({ message: {
+        id, sender_id: me.id, sender_name: me.name, sender_username: me.username || null,
+        client_uuid: clientUuid, body: text, deleted: false, deleted_at: null, created_at: t,
+      } }, 201);
+    }
+    if (dmMatch[2] === 'read' && method === 'POST') {
+      return json({ ok: true, dm: await markDmRead(env, me.id, friendId,
+        body.message_id ? String(body.message_id) : null) });
+    }
+    if (dmMatch[2] && dmMatch[2] !== 'read' && method === 'DELETE') {
+      const msg = await env.DB.prepare(
+        'SELECT * FROM dm_messages WHERE id = ? AND user_a = ? AND user_b = ?')
+        .bind(dmMatch[2], a, b).first();
+      if (!msg) return bad('Message not found', 404);
+      if (msg.sender_id !== me.id) return bad('You can delete only your own messages', 403);
+      if (!msg.deleted_at) {
+        await env.DB.prepare(
+          `UPDATE dm_messages SET body = '', deleted_at = ?, deleted_by = ? WHERE id = ?`)
+          .bind(now(), me.id, msg.id).run();
+      }
+      return json({ ok: true, deleted: true, message_id: msg.id });
+    }
+    return bad('Not found', 404);
+  }
+
+  const friendBlock = path.match(/^\/api\/friends\/([A-Za-z0-9-]+)\/block$/);
+  if (friendBlock && method === 'POST') {
+    const otherId = friendBlock[1];
+    if (otherId === me.id) return bad('You cannot block yourself');
+    const target = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(otherId).first();
+    if (!target) return bad('User not found', 404);
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)
+        ON CONFLICT(blocker_id, blocked_id) DO NOTHING`).bind(me.id, otherId, now()),
+      env.DB.prepare(`DELETE FROM friendships
+        WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)`)
+        .bind(me.id, otherId, otherId, me.id),
+    ]);
+    await deleteDmBetween(env, me.id, otherId);
+    return json({ ok: true, blocked: true });
+  }
+
   const friendRemove = path.match(/^\/api\/friends\/([A-Za-z0-9-]+)$/);
   if (friendRemove && method === 'DELETE') {
     // Removing a friend never touches list memberships or history.
@@ -1291,6 +1547,7 @@ async function handleApi(request, env, url) {
       `DELETE FROM friendships
        WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)`)
       .bind(me.id, friendRemove[1], friendRemove[1], me.id).run();
+    await deleteDmBetween(env, me.id, friendRemove[1]);
     return json({ ok: true });
   }
 

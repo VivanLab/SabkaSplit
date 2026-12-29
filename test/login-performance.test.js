@@ -6,7 +6,7 @@ import worker from '../src/worker.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat']) {
+  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm']) {
     db.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'));
   }
   let queries = 0;
@@ -50,7 +50,7 @@ test('login: lists response me hi, kam queries, wrong password 401', async () =>
   assert.equal(login.data.user.email, 'la@test.in');
   assert.equal(login.data.lists.length, 1, 'home lists login ke saath hi');
   assert.equal(login.data.lists[0].name, 'Trip');
-  assert.equal(login.data.version, 'ss-v1.12.34');
+  assert.equal(login.data.version, 'ss-v1.12.36');
   // rate-limit(1) + user(1) + session(1) + lists+members ek query(1)
   assert.ok(count() <= 4, `login queries=${count()}`);
   console.log(`login local: ${ms.toFixed(1)}ms queries=${count()}`);
@@ -66,15 +66,15 @@ test('bootstrap 401 me config, alag /api/config call nahi chahiye', async () => 
   assert.equal(boot.status, 401);
   assert.equal(boot.data.google_login, false);
   assert.equal(boot.data.email_reset, false);
-  assert.equal(boot.data.version, 'ss-v1.12.34');
+  assert.equal(boot.data.version, 'ss-v1.12.36');
 });
 
 test('login UI: instant loading, double-tap guard, visible error, timeout', () => {
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
   const workerSrc = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("VERSION = 'ss-v1.12.34'"));
-  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.34'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.36'"));
+  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.36'"));
   assert.ok(app.includes('let authBusy = false'));
   assert.ok(app.includes('if (authBusy) return'));
   assert.ok(app.includes("'Logging in…'"));
@@ -149,7 +149,7 @@ test('logout -> login same session: home render, auth DOM par dedupe nahi', asyn
   assert.equal(wrong.status, 401, 'wrong password login page par hi rakhe');
   const login = await call(env, '/api/login', { method: 'POST', body: { email: 'cycle@test.in', password: 'password123' } });
   assert.equal(login.status, 200);
-  assert.equal(login.data.version, 'ss-v1.12.34');
+  assert.equal(login.data.version, 'ss-v1.12.36');
   const boot = await call(env, '/api/bootstrap', { cookie: login.cookie });
   assert.equal(boot.status, 200, 'naya session turant kaam kare, restart nahi');
   assert.equal(boot.data.user.email, 'cycle@test.in');

@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false }, chatBannerCursor: 0, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.34';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'ss-v1.12.36';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -330,7 +330,7 @@ function flushSnapshot() {
 function loadSnapshot() {
   try { return JSON.parse(localStorage.getItem('tk-snap') || 'null'); } catch { return null; }
 }
-function clearSnapshot() { if (snapshotTimer) clearTimeout(snapshotTimer); snapshotTimer = null; try { localStorage.removeItem('tk-snap'); } catch {} }
+function clearSnapshot() { if (snapshotTimer) clearTimeout(snapshotTimer); snapshotTimer = null; try { localStorage.removeItem('tk-snap'); localStorage.removeItem('tk-chat-cache'); } catch {} }
 
 // ---------- ROUTE PERSISTENCE (v1.11.4) ----------
 // Refresh/reload/auto-update par user jahan tha wahin rahe. Pehle snapshot
@@ -640,7 +640,9 @@ async function syncPending(manual = false) {
     for (const item of [...state.chatPending]) {
       if (item.user_id && item.user_id !== state.me.id) continue;
       try {
-        const data = await api(`/api/lists/${item.list_id}/messages`, {
+        const data = await api(item.dm_friend_id
+          ? `/api/friends/${item.dm_friend_id}/messages`
+          : `/api/lists/${item.list_id}/messages`, {
           method: 'POST', body: { body: item.body, client_uuid: item.client_uuid },
         });
         await queueDelete(item.client_uuid);
@@ -739,15 +741,63 @@ const requireOnline = (what) => {
 };
 
 
-// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.34 local) ----------
+// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.36 local) ----------
 // Polling adaptive: chat khuli + visible = 5s; warna badge 30s (unread ho)
 // ya 60s (na ho), sirf app visible + online. Background me poll band.
 let chatPollTimer = null;
 let chatBadgeTimer = null;
 let chatPollCount = 0;
 const chatSeenBannerIds = new Set();
+// Instant chat open: last messages per list cached on-device (user-scoped),
+// rendered immediately; fresh messages merge in the background.
+const chatCacheByList = {};
+function loadChatCache(listId) {
+  if (chatCacheByList[listId]) return chatCacheByList[listId];
+  try {
+    const raw = JSON.parse(localStorage.getItem('tk-chat-cache') || '{}');
+    const entry = raw[listId];
+    if (entry && entry.user_id === state.me?.id && Array.isArray(entry.messages)) {
+      chatCacheByList[listId] = entry.messages.slice(-50);
+      return chatCacheByList[listId];
+    }
+  } catch {}
+  return [];
+}
+function saveChatCache(listId) {
+  if (state.chat.listId !== listId || !state.me) return;
+  const messages = state.chat.messages.filter((m) => !m.pending).slice(-50);
+  chatCacheByList[listId] = messages;
+  try {
+    const raw = JSON.parse(localStorage.getItem('tk-chat-cache') || '{}');
+    raw[listId] = { user_id: state.me.id, messages };
+    localStorage.setItem('tk-chat-cache', JSON.stringify(raw));
+  } catch {}
+}
+function clearChatCache() {
+  for (const k of Object.keys(chatCacheByList)) delete chatCacheByList[k];
+  try { localStorage.removeItem('tk-chat-cache'); } catch {}
+}
 const chatUnreadTotal = () => (state.lists || [])
   .reduce((sum, l) => sum + Number(l.chat_unread_count || 0), 0);
+const dmUnreadTotal = () => (state.friends?.friends || [])
+  .reduce((sum, u) => sum + Number(u.dm_unread_count || 0), 0);
+const isDmChat = () => String(state.chat.listId || '').startsWith('dm:');
+const dmFriendIdFromChat = () => isDmChat() ? state.chat.listId.slice(3) : null;
+function dmSummaryForFriend(friendId) {
+  const u = (state.friends?.friends || []).find((x) => x.id === friendId);
+  return { friend_id: friendId, unread_count: Number(u?.dm_unread_count || 0),
+    last_read_created_at: Number(u?.dm_last_read_created_at || 0),
+    last_message: u?.dm_last_message || null };
+}
+function applyDmSummary(summary) {
+  if (!summary?.friend_id) return;
+  const u = (state.friends?.friends || []).find((x) => x.id === summary.friend_id);
+  if (u) {
+    u.dm_unread_count = Number(summary.unread_count || 0);
+    u.dm_last_read_created_at = Number(summary.last_read_created_at || 0);
+    u.dm_last_message = summary.last_message || null;
+  }
+}
 const chatBadgeHtml = (count, cls = '') => count
   ? `<span class="chat-badge ${cls}" aria-label="${count} unread messages">${count > 99 ? '99+' : count}</span>` : '';
 function chatSummaryForList(listId) {
@@ -773,7 +823,8 @@ function applyChatSummary(listId, summary) {
 }
 function initChatBannerCursor() {
   const latest = Math.max(0, ...(state.lists || [])
-    .map((l) => Number(l.chat_last_message?.created_at || 0)));
+    .map((l) => Number(l.chat_last_message?.created_at || 0)),
+    ...(state.friends?.friends || []).map((u) => Number(u.dm_last_message?.created_at || 0)));
   state.chatBannerCursor = Math.max(state.chatBannerCursor || 0, latest);
 }
 function mergeChatMessages(listId, incoming) {
@@ -791,43 +842,59 @@ function mergeChatMessages(listId, incoming) {
   }
   state.chat.messages = [...byId.values()]
     .sort((a, b) => a.created_at - b.created_at || String(a.id).localeCompare(String(b.id)));
+  saveChatCache(listId);
   return changed;
 }
 async function markChatReadClient(listId) {
   const last = state.chat.listId === listId
     ? [...state.chat.messages].reverse().find((m) => !m.pending) : null;
-  applyChatSummary(listId, { ...chatSummaryForList(listId), unread_count: 0,
-    last_read_created_at: last?.created_at || Date.now() });
+  const dmFriendId = String(listId).startsWith('dm:') ? listId.slice(3) : null;
+  if (dmFriendId) {
+    applyDmSummary({ ...dmSummaryForFriend(dmFriendId), unread_count: 0,
+      last_read_created_at: last?.created_at || Date.now() });
+  } else {
+    applyChatSummary(listId, { ...chatSummaryForList(listId), unread_count: 0,
+      last_read_created_at: last?.created_at || Date.now() });
+  }
   if (!isOnline()) return;
   try {
-    const data = await api(`/api/lists/${listId}/messages/read`, {
+    const data = await api(dmFriendId
+      ? `/api/friends/${dmFriendId}/messages/read`
+      : `/api/lists/${listId}/messages/read`, {
       method: 'POST', body: last ? { message_id: last.id } : {},
     });
-    applyChatSummary(listId, data.chat);
+    if (dmFriendId) applyDmSummary(data.dm); else applyChatSummary(listId, data.chat);
   } catch {}
 }
 async function loadChatMessages(listId, { older = false, after = false } = {}) {
   if (state.chat.listId !== listId) {
-    state.chat = { listId, messages: [], loading: true, error: '', hasMore: false };
+    const cached = loadChatCache(listId);
+    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: false };
   }
+  if (!older && !after && state.chat.messages.length) after = true;
   if (!older && !after) state.chat.loading = true;
   state.chat.error = '';
   const first = state.chat.messages[0];
   const last = [...state.chat.messages].reverse().find((m) => !m.pending);
-  const qs = new URLSearchParams({ limit: '50' });
+  const qs = new URLSearchParams({ limit: older ? '50' : '30' });
   if (older && first) {
     qs.set('before_created_at', first.created_at); qs.set('before_id', first.id);
   } else if (after && last) {
     qs.set('after_created_at', last.created_at); qs.set('after_id', last.id);
   }
   try {
-    const data = await api(`/api/lists/${listId}/messages?${qs}`, { fresh: true });
+    const dmFriendId = String(listId).startsWith('dm:') ? listId.slice(3) : null;
+    const data = await api(dmFriendId
+      ? `/api/friends/${dmFriendId}/messages?${qs}`
+      : `/api/lists/${listId}/messages?${qs}`, { fresh: true });
     const changed = mergeChatMessages(listId, data.messages || []);
     if (!older && !after) state.chat.hasMore = Boolean(data.has_more);
+    else if (after && state.chat.messages.length >= 30) state.chat.hasMore = true;
     if (older) state.chat.hasMore = Boolean(data.has_more);
-    applyChatSummary(listId, data.chat);
+    if (dmFriendId) applyDmSummary(data.dm); else applyChatSummary(listId, data.chat);
     state.chat.loading = false;
-    if (state.tab === 'list' && state.listTab === 'chat' && state.list?.list?.id === listId) {
+    if ((state.tab === 'list' && state.listTab === 'chat' && state.list?.list?.id === listId)
+      || (state.tab === 'dm' && dmFriendIdFromChat() === dmFriendId)) {
       drawChatMessages({ scrollBottom: !older });
       await markChatReadClient(listId);
       updateChatBadgesDom();
@@ -836,7 +903,7 @@ async function loadChatMessages(listId, { older = false, after = false } = {}) {
   } catch (e) {
     state.chat.loading = false;
     state.chat.error = e.message || 'Could not load messages';
-    if (state.tab === 'list' && state.listTab === 'chat') drawChatMessages();
+    if ((state.tab === 'list' && state.listTab === 'chat') || state.tab === 'dm') drawChatMessages();
     throw e;
   }
 }
@@ -844,11 +911,26 @@ async function openChat(listId) {
   if (!state.list || state.list.list.id !== listId) await openList(listId, { listTab: 'chat' });
   state.tab = 'list'; state.listTab = 'chat'; state.menuOpen = false;
   if (state.chat.listId !== listId) {
-    state.chat = { listId, messages: [], loading: true, error: '', hasMore: false };
+    const cached = loadChatCache(listId);
+    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: cached.length >= 30 };
   }
   render();
   scheduleChatPolling();
   await loadChatMessages(listId).catch(() => {});
+}
+async function openDm(friend) {
+  if (!friend?.id) return;
+  state.dmFriend = friend;
+  state.tab = 'dm'; state.menuOpen = false;
+  const chatId = 'dm:' + friend.id;
+  if (state.chat.listId !== chatId) {
+    const cached = loadChatCache(chatId);
+    state.chat = { listId: chatId, messages: cached, loading: !cached.length,
+      error: '', hasMore: cached.length >= 30 };
+  }
+  render();
+  scheduleChatPolling();
+  await loadChatMessages(chatId).catch(() => {});
 }
 function chatTime(ts) {
   return new Date(Number(ts)).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
@@ -861,7 +943,7 @@ function chatMessageHtml(m, d) {
   const mine = m.sender_id === state.me.id;
   const pending = Boolean(m.pending);
   const canDelete = !pending && !m.deleted
-    && (mine || d.list.owner_id === state.me.id);
+    && (mine || (!d.isDm && d.list.owner_id === state.me.id));
   return `<div class="chat-row ${mine ? 'mine' : 'theirs'}" data-chat-row="${esc(m.id)}">
     ${mine ? '' : avatar(m.sender_name || '?')}
     <div class="chat-bubble-wrap">
@@ -890,14 +972,14 @@ function chatMessagesHtml(d) {
   const all = [...state.chat.messages, ...pending]
     .sort((a, b) => a.created_at - b.created_at || String(a.id).localeCompare(String(b.id)));
   if (state.chat.loading && !all.length) {
-    return '<div class="chat-loading"><span class="spinner" aria-hidden="true"></span> Loading messages…</div>';
+    return '<div class="chat-skeleton" aria-label="Loading messages"><div class="sk-row theirs"></div><div class="sk-row mine"></div><div class="sk-row theirs short"></div></div>';
   }
   if (!all.length) {
     return `<div class="card empty-state chat-empty">
       <div class="empty-state-ic" aria-hidden="true">💬</div>
-      <b>Abhi koi message nahi</b>
-      <p class="muted">Is list ke members se yahi baat karo — hisaab ki baat list ke saath rahegi.</p>
-      <button type="button" class="btn empty-state-cta" id="chat-hello">👋 Hello bhejo</button>
+      <b>No messages yet</b>
+      <p class="muted">${d.isDm ? 'Messages are visible only to you two.' : 'Chat with the members of this list — every conversation stays with the list.'}</p>
+      <button type="button" class="btn empty-state-cta" id="chat-hello">👋 Say hello</button>
     </div>`;
   }
   let lastDay = '';
@@ -911,7 +993,7 @@ function chatMessagesHtml(d) {
     }).join('')}`;
 }
 function viewChat(d) {
-  return `<section class="chat-screen" aria-label="List chat">
+  return `<section class="chat-screen" aria-label="${d.isDm ? 'Direct messages' : 'List chat'}">
     <div id="chat-messages" class="chat-messages">${chatMessagesHtml(d)}</div>
     <div class="chat-composer">
       <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Message…"
@@ -923,12 +1005,27 @@ function viewChat(d) {
     </div>
   </section>`;
 }
+function dmDetail() {
+  const f = state.dmFriend || {};
+  return { isDm: true, list: { id: 'dm:' + f.id, name: f.name || 'Friend', owner_id: state.me.id },
+    members: [state.me, f] };
+}
+function viewDm() {
+  const f = state.dmFriend || {};
+  return `<div class="stickyhead list-sticky chat-sticky"><div class="topline settle-topline">
+      <button class="iconcircle" id="back-friends" aria-label="Back to friends">←</button>
+      ${avatar(f.name || '?')}
+      <span class="settle-title dm-title"><b>${esc(f.name || 'Friend')}</b><span class="settle-list-name">@${esc(f.username || '')}</span></span>
+      <button class="iconcircle" id="dm-menu-btn" aria-label="More options">⋯</button>
+    </div></div>
+    ${viewChat(dmDetail())}`;
+}
 function drawChatMessages({ scrollBottom = false } = {}) {
   const box = document.getElementById('chat-messages');
-  if (!box || !state.list) return;
+  if (!box || (!state.list && state.tab !== 'dm')) return;
   const wrap = appScrollEl();
   const nearBottom = !wrap || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 180;
-  box.innerHTML = chatMessagesHtml(mergedListDetail(state.list));
+  box.innerHTML = chatMessagesHtml(state.tab === 'dm' ? dmDetail() : mergedListDetail(state.list));
   bindChatMessageButtons();
   if (scrollBottom || nearBottom) {
     requestAnimationFrame(() => scrollAppTo(document.body.scrollHeight));
@@ -936,8 +1033,9 @@ function drawChatMessages({ scrollBottom = false } = {}) {
 }
 function openChatMessageMenu(messageId) {
   const m = state.chat.messages.find((x) => x.id === messageId);
-  if (!m || m.deleted || !state.list) return;
-  const canDelete = m.sender_id === state.me.id || state.list.list.owner_id === state.me.id;
+  if (!m || m.deleted || (!state.list && state.tab !== 'dm')) return;
+  const canDelete = m.sender_id === state.me.id
+    || (state.tab !== 'dm' && state.list.list.owner_id === state.me.id);
   sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
       <div class="title">Message</div><span></span></div>
     <p class="sub chat-menu-preview">${esc(m.body)}</p>
@@ -954,8 +1052,12 @@ function openChatMessageMenu(messageId) {
     const restore = setButtonBusy(del, 'Deleting…');
     if (!restore) return;
     try {
-      await api(`/api/lists/${state.list.list.id}/messages/${m.id}`, { method: 'DELETE' });
-      mergeChatMessages(state.list.list.id, [{ ...m, body: '', deleted: true, deleted_at: Date.now() }]);
+      const chatId = state.chat.listId;
+      const dmFriendId = dmFriendIdFromChat();
+      await api(dmFriendId
+        ? `/api/friends/${dmFriendId}/messages/${m.id}`
+        : `/api/lists/${state.list.list.id}/messages/${m.id}`, { method: 'DELETE' });
+      mergeChatMessages(chatId, [{ ...m, body: '', deleted: true, deleted_at: Date.now() }]);
       closeSheet(); drawChatMessages();
       pollChatNotifications({ banner: false }).catch(() => {});
       toast('Message deleted');
@@ -966,10 +1068,10 @@ function bindChatMessageButtons() {
   const box = document.getElementById('chat-messages');
   if (!box) return;
   box.querySelector('#chat-hello')?.addEventListener('click', (e) => sendChatMessage('👋 Hello', e.currentTarget));
-  box.querySelector('#chat-retry-load')?.addEventListener('click', () => loadChatMessages(state.list.list.id).catch(() => {}));
+  box.querySelector('#chat-retry-load')?.addEventListener('click', () => loadChatMessages(state.chat.listId).catch(() => {}));
   box.querySelector('#chat-older')?.addEventListener('click', async (e) => {
     const restore = setButtonBusy(e.currentTarget, 'Loading…');
-    try { await loadChatMessages(state.list.list.id, { older: true }); }
+    try { await loadChatMessages(state.chat.listId, { older: true }); }
     catch {} finally { if (restore && document.body.contains(e.currentTarget)) restore(); }
   });
   box.querySelectorAll('[data-chat-menu]').forEach((b) => {
@@ -998,13 +1100,17 @@ function bindChatMessageButtons() {
 }
 async function sendChatMessage(text, btn) {
   const body = String(text || '').trim();
-  if (!body || !state.list) return;
+  if (!body || (!state.list && state.tab !== 'dm')) return;
   if (body.length > 1000) { toast('Message is too long (maximum 1000 characters)'); return; }
   const restore = btn ? setButtonBusy(btn, 'Sending…') : null;
   if (btn && !restore) return;
+  const dmFriendId = state.tab === 'dm' ? state.dmFriend?.id : null;
   const item = {
-    kind: 'chat', client_uuid: newClientUuid(), list_id: state.list.list.id,
-    list_name: state.list.list.name, user_id: state.me.id, body,
+    kind: 'chat', client_uuid: newClientUuid(),
+    list_id: dmFriendId ? 'dm:' + dmFriendId : state.list.list.id,
+    dm_friend_id: dmFriendId || null,
+    list_name: dmFriendId ? state.dmFriend.name : state.list.list.name,
+    user_id: state.me.id, body,
     created_at: Date.now(), status: isOnline() ? 'sending' : 'waiting',
   };
   await queuePut(item);
@@ -1036,8 +1142,9 @@ function bindChatComposer() {
   };
   bindChatMessageButtons();
   requestAnimationFrame(() => scrollAppTo(document.body.scrollHeight));
-  if (state.chat.listId !== state.list.list.id || (!state.chat.messages.length && !state.chat.loading)) {
-    loadChatMessages(state.list.list.id).catch(() => {});
+  const chatId = state.tab === 'dm' ? 'dm:' + state.dmFriend.id : state.list.list.id;
+  if (state.chat.listId !== chatId || (!state.chat.messages.length && !state.chat.loading)) {
+    loadChatMessages(chatId).catch(() => {});
   }
   scheduleChatPolling();
 }
@@ -1047,19 +1154,32 @@ function updateChatBadgesDom() {
     el.textContent = total > 9 ? '9+' : String(total);
     el.style.display = total ? '' : 'none';
   });
+  const dmTotal = dmUnreadTotal() + (state.friends?.incoming?.length || 0);
+  document.querySelectorAll('[data-nav="friends"] .navbadge').forEach((el) => {
+    el.textContent = dmTotal > 9 ? '9+' : String(dmTotal);
+    el.style.display = dmTotal ? '' : 'none';
+  });
 }
 function showChatBanner(message) {
   if (!message || chatSeenBannerIds.has(message.id)) return;
   if (state.tab === 'list' && state.listTab === 'chat'
     && state.list?.list?.id === message.list_id) return;
+  if (message.friend_id && state.tab === 'dm' && state.dmFriend?.id === message.friend_id) return;
   chatSeenBannerIds.add(message.id);
   document.getElementById('chat-banner')?.remove();
   const el = document.createElement('button');
   el.type = 'button'; el.id = 'chat-banner'; el.className = 'chat-banner';
   el.innerHTML = `${avatar(message.sender_name || '?')}
-    <span class="chat-banner-main"><b>${esc(message.sender_name || 'Someone')} · ${esc(message.list_name || 'List')}</b>
+    <span class="chat-banner-main"><b>${esc(message.sender_name || 'Someone')}${message.list_name ? ' · ' + esc(message.list_name) : ''}</b>
     <small>${esc(message.body)}</small></span><span aria-hidden="true">›</span>`;
-  el.onclick = () => { el.remove(); openChat(message.list_id).catch(() => toast('Could not open chat')); };
+  el.onclick = () => {
+    el.remove();
+    if (message.friend_id) {
+      const friend = (state.friends?.friends || []).find((u) => u.id === message.friend_id)
+        || { id: message.friend_id, name: message.sender_name, username: message.sender_username };
+      openDm(friend).catch(() => toast('Could not open chat'));
+    } else openChat(message.list_id).catch(() => toast('Could not open chat'));
+  };
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 5000);
 }
@@ -1072,7 +1192,12 @@ async function pollChatNotifications({ banner = true } = {}) {
     applyChatSummary(summary.list_id, summary);
     if (before !== JSON.stringify(chatSummaryForList(summary.list_id))) changed = true;
   }
-  const fresh = [...(data.new_messages || [])]
+  for (const summary of data.dm || []) {
+    const before = JSON.stringify(dmSummaryForFriend(summary.friend_id));
+    applyDmSummary(summary);
+    if (before !== JSON.stringify(dmSummaryForFriend(summary.friend_id))) changed = true;
+  }
+  const fresh = [...(data.new_messages || []), ...(data.new_dm_messages || [])]
     .sort((a, b) => a.created_at - b.created_at);
   if (fresh.length) {
     state.chatBannerCursor = Math.max(state.chatBannerCursor || 0,
@@ -1083,7 +1208,7 @@ async function pollChatNotifications({ banner = true } = {}) {
   const active = document.activeElement;
   const typing = active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName);
   if (changed && !typing && !sheetIsOpen()
-    && !(state.tab === 'list' && state.listTab === 'chat')) render();
+    && !(state.tab === 'list' && state.listTab === 'chat') && state.tab !== 'dm') render();
   else updateChatBadgesDom();
   return data;
 }
@@ -1092,12 +1217,11 @@ function scheduleChatPolling() {
   if (!state.me) return;
   const visible = document.visibilityState === 'visible';
   if (!visible || !isOnline()) return;
-  if (state.tab === 'list' && state.listTab === 'chat' && state.list) {
+  if ((state.tab === 'list' && state.listTab === 'chat' && state.list) || state.tab === 'dm') {
     chatPollTimer = setTimeout(async () => {
       chatPollCount++;
       try {
-        // Har 4th poll latest page: dusro ke delete bhi dikh jayein.
-        await loadChatMessages(state.list.list.id,
+        await loadChatMessages(state.chat.listId,
           chatPollCount % 4 === 0 ? {} : { after: true });
       } catch {}
       scheduleChatPolling();
@@ -1106,7 +1230,7 @@ function scheduleChatPolling() {
     chatBadgeTimer = setTimeout(async () => {
       try { await pollChatNotifications(); } catch {}
       scheduleChatPolling();
-    }, chatUnreadTotal() ? 30000 : 60000);
+    }, (chatUnreadTotal() + dmUnreadTotal()) ? 30000 : 60000);
   }
 }
 
@@ -1698,11 +1822,12 @@ function render() {
   if (state.tab === 'lists') body = viewLists();
   else if (state.tab === 'list' && state.list) body = viewList();
   else if (state.tab === 'friends') body = viewFriends();
+  else if (state.tab === 'dm') body = viewDm();
   else if (state.tab === 'payments') body = viewPayments();
   else if (state.tab === 'activity') body = viewActivity();
   else if (state.tab === 'admin' && state.me.is_admin) body = viewAdmin();
   else if (state.tab === 'account') body = viewAccount();
-  const on = (t) => (state.tab === t || (t === 'lists' && state.tab === 'list') || (t === 'account' && state.tab === 'admin') ? 'on' : '');
+  const on = (t) => (state.tab === t || (t === 'lists' && state.tab === 'list') || (t === 'friends' && state.tab === 'dm') || (t === 'account' && state.tab === 'admin') ? 'on' : '');
   // ONE Add button only: the centre + is context-aware (see nav-plus below).
   // Inside a list, only the small scan button floats — no duplicate Add.
   const navIcon = (paths) => `<svg class="navsvg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
@@ -1735,7 +1860,7 @@ function render() {
   const updateBar = state.updateVersion
     ? `<div class="updatebar"><span>✨ New version available</span><button type="button" id="update-refresh-btn" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>${state.refreshing ? '⟳ Refreshing…' : '⟳ Refresh'}</button></div>` : '';
   const html = `<div class="wrap">${offlineBar}${updateBar}${pendingBar}${body}</div>${addBar}
-    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists', chatUnreadTotal(), 'unread message')}${navItem('friends', 'Friends', state.friends?.incoming?.length || 0)}
+    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists', chatUnreadTotal(), 'unread message')}${navItem('friends', 'Friends', (state.friends?.incoming?.length || 0) + dmUnreadTotal(), 'unread message or request')}
       <button class="plus" id="nav-plus" aria-label="${plusContext.title}" title="${plusContext.title}">
         <span class="pluscircle">${NAV_ICONS.plus}</span><span class="pluslabel">${plusContext.label}</span>
       </button>${navItem('activity', 'Activity')}${navItem('account', 'Account')}
@@ -2432,6 +2557,33 @@ async function loadFriends() {
   return state.friends;
 }
 
+function openDmMenu() {
+  const f = state.dmFriend;
+  if (!f) return;
+  sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">${esc(f.name)}</div><span></span></div>
+    <p class="sub">@${esc(f.username || '')}</p>
+    <button class="btn secondary" id="dm-add-list" style="width:100%">Add to a list</button>
+    <div style="height:8px"></div>
+    <button class="btn danger" id="dm-block" style="width:100%">Block and remove friend</button>
+    <p class="muted">A blocked person cannot message you or send you a friend request.</p>`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('dm-add-list').onclick = async () => {
+    closeSheet(); await loadLists().catch(() => {}); openAddFriendToListSheet(f.id, f.name);
+  };
+  document.getElementById('dm-block').onclick = async (e) => {
+    if (!await confirmDialog({ title: `Block ${f.name}?`,
+      body: 'They will be removed as your friend, this conversation will be deleted, and they cannot message you or send a friend request.',
+      confirmLabel: 'Block', danger: true })) return;
+    const restore = setButtonBusy(e.currentTarget, 'Blocking…');
+    if (!restore) return;
+    try {
+      await api(`/api/friends/${f.id}/block`, { method: 'POST', body: {} });
+      closeSheet(); state.dmFriend = null; state.tab = 'friends';
+      await loadFriends().catch(() => {}); render(); toast('Blocked and removed');
+    } catch (err) { restore(); toast(err.message); }
+  };
+}
 function viewFriends() {
   const f = state.friends || { friends: [], incoming: [], outgoing: [] };
   const r = state.friendSearch;
@@ -2463,6 +2615,7 @@ function viewFriends() {
             : r.relation === 'friend' ? '<span class="pos nowrap">Friends ✓</span>'
             : r.relation === 'pending_out' ? '<span class="muted nowrap">Request sent</span>'
             : r.relation === 'pending_in' ? `<button class="btn" data-friend-accept="${r.user.id}">Accept</button>`
+            : r.relation === 'blocked' ? '<span class="muted nowrap">Unavailable</span>'
             : '<span class="muted nowrap">This is you</span>'}
         </div>`}
     </div>` : ''}
@@ -2472,16 +2625,23 @@ function viewFriends() {
         <button class="btn danger" data-friend-reject="${u.id}">Reject</button></div></div>`).join('')}` : ''}
     <div class="datehead">Your friends (${f.friends.length})</div>
     ${f.friends.length ? f.friends.map((u) => `
-      <div class="card friend-card">
+      <div class="card friend-card friend-dm-card" data-friend-dm="${u.id}" role="button" tabindex="0"
+        aria-label="Message ${esc(u.name)}${u.dm_unread_count ? `, ${u.dm_unread_count} unread` : ''}">
         <div class="personinfo">${personMain(u)}</div>
         ${balRight(u.net_paise)}
+        ${chatBadgeHtml(u.dm_unread_count || 0)}
         <span class="friend-menu-wrap">
           <button type="button" class="iconcircle friend-menu-btn" data-friend-menu="${u.id}" aria-haspopup="menu" aria-expanded="false" aria-label="More options for ${esc(u.name)}">⋯</button>
           <span class="friend-menu" data-friend-menu-panel="${u.id}" role="menu" hidden>
             <button type="button" data-friend-addlist="${u.id}" data-friend-name="${esc(u.name)}">Add to list</button>
             <button type="button" class="danger-item" data-friend-remove="${u.id}">Remove friend</button>
+            <button type="button" class="danger-item" data-friend-block="${u.id}" data-friend-name="${esc(u.name)}">Block and remove friend</button>
           </span>
         </span>
+        ${u.dm_last_message ? `<div class="friend-dm-line">
+          <span>💬 <b>${esc(u.dm_last_message.sender_id === state.me.id ? 'You' : displayFirstName(u.dm_last_message.sender_name || u.name))}:</b> ${esc(u.dm_last_message.body)}</span>
+          <small>${esc(window.TKActivity ? window.TKActivity.relativeTime(u.dm_last_message.created_at) : '')}</small>
+        </div>` : ''}
       </div>`).join('')
       : emptyState('👥', 'No friends yet', 'Search a username above, or share a list invite link — people who join become your friends automatically.',
           '<button type="button" class="btn empty-state-cta" id="empty-friend-search">Search username</button>')}
@@ -2894,7 +3054,9 @@ function bindView() {
     try { await openChat(el.dataset.openChat); }
     catch { toast('Offline — this list was not loaded on this phone yet'); }
   });
-  if (state.tab === 'list' && state.listTab === 'chat') bindChatComposer();
+  if ((state.tab === 'list' && state.listTab === 'chat') || state.tab === 'dm') bindChatComposer();
+  on('back-friends', () => { state.tab = 'friends'; render(); scheduleChatPolling(); loadFriends().then(render).catch(() => {}); });
+  on('dm-menu-btn', () => openDmMenu());
   on('settle-btn', () => { state.listTab = 'balance'; render(); });
   on('category-filter-btn', openCategoryFilterPicker);
   on('clear-category-filter', () => { state.categoryFilter = ''; state.searchCat = ''; render(); });
@@ -3041,7 +3203,19 @@ function bindView() {
     catch { toast('Your username: @' + state.me.username); }
   });
   on('goto-payments', () => { state.tab = 'payments'; render(); refreshAllLists().then(render).catch(() => {}); });
-  $app.querySelectorAll('[data-friend-menu]').forEach((b) => b.onclick = () => {
+  $app.querySelectorAll('[data-friend-dm]').forEach((card) => {
+    const open = () => {
+      const friend = (state.friends?.friends || []).find((u) => u.id === card.dataset.friendDm);
+      if (friend) openDm(friend).catch((e) => toast(e.message));
+    };
+    card.onclick = (e) => {
+      if (e.target.closest('[data-friend-menu], .friend-menu')) return;
+      open();
+    };
+    card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+  });
+  $app.querySelectorAll('[data-friend-menu]').forEach((b) => b.onclick = (e) => {
+    e.stopPropagation();
     const panel = $app.querySelector(`[data-friend-menu-panel="${b.dataset.friendMenu}"]`);
     const willOpen = panel && panel.hidden;
     closeOpenMenus();
@@ -3095,13 +3269,20 @@ function bindView() {
   $app.querySelectorAll('[data-friend-remove]').forEach((b) => b.onclick = async () => {
     closeOpenMenus();
     if (!await confirmDialog({ title: 'Remove this friend?',
-      body: 'List memberships and history will stay.', confirmLabel: 'Remove', danger: true })) return;
+      body: 'Your direct messages with them will be deleted. List memberships and history will stay.', confirmLabel: 'Remove', danger: true })) return;
     friendAction(() => api(`/api/friends/${b.dataset.friendRemove}`, { method: 'DELETE' }), 'Friend removed');
   });
   $app.querySelectorAll('[data-friend-addlist]').forEach((b) => b.onclick = async () => {
     closeOpenMenus();
     await loadLists().catch(() => {});
     openAddFriendToListSheet(b.dataset.friendAddlist, b.dataset.friendName);
+  });
+  $app.querySelectorAll('[data-friend-block]').forEach((b) => b.onclick = async () => {
+    closeOpenMenus();
+    if (!await confirmDialog({ title: `Block ${b.dataset.friendName}?`,
+      body: 'They will be removed as your friend, your direct messages will be deleted, and they cannot message you or send a friend request.',
+      confirmLabel: 'Block', danger: true })) return;
+    friendAction(() => api(`/api/friends/${b.dataset.friendBlock}/block`, { method: 'POST', body: {} }), 'Blocked and removed');
   });
   $app.querySelectorAll('[data-activity-list]').forEach((el) => el.onclick = async () => {
     const listId = el.dataset.activityList, entryId = el.dataset.activityEntry;
@@ -4215,7 +4396,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       if (draft.split_type === 'exact') {
         const sum = parts.reduce((s, p) => s + p.exact, 0);
         for (const p of parts) out.set(p.member_id, p.exact);
-        return { amountPaise, out, error: sum === amountPaise ? null : `Exact jod ${rs(sum)} hai, kul ${rs(amountPaise)} chahiye` };
+        return { amountPaise, out, error: sum === amountPaise ? null : `Exact shares add up to ${rs(sum)}; the total must be ${rs(amountPaise)}` };
       }
       if (draft.split_type === 'percent') {
         const total = parts.reduce((s, p) => s + p.weight, 0);
