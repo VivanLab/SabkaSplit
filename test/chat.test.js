@@ -154,10 +154,13 @@ test('chat UI: badges, banner, polling, offline Sending, empty, busy, route', ()
     "navItem('lists', 'Lists', chatUnreadTotal()", 'chat-banner', 'showChatBanner',
     'No messages yet', 'Say hello', 'tk-chat-cache', 'chat-skeleton', 'chat-hello', 'Sending…', 'chatPending',
     "kind: 'chat'", 'maxlength="1000"', '0/1000', 'Load older messages',
+    '<textarea id="chat-input"', 'enterkeyhint="enter"',
+    'send.onclick = () => sendChatMessage(input.value, send)',
+    'input.style.height = Math.min(120, input.scrollHeight)',
     'data-chat-retry', 'data-chat-discard', 'openChatMessageMenu', 'Delete message',
     'pollChatNotifications',
     '(chatUnreadTotal() + dmUnreadTotal()) ? 30000 : 60000', '}, 5000);',
-    "document.visibilityState !== 'visible'", 'setButtonBusy(btn, \'Sending…\')',
+    "document.visibilityState !== 'visible'", 'Optimistic instant send',
     'Scan to Pay (100% Safe)', "setButtonBusy(b, 'Adding…')", "'Accepting…'",
   ]) assert.ok(app.includes(marker), marker);
   for (const marker of ['.chat-badge', '.chat-bubble', '.chat-composer', '.chat-banner', '.home-chat-line', '.mainbtns-4'])
@@ -166,8 +169,10 @@ test('chat UI: badges, banner, polling, offline Sending, empty, busy, route', ()
   assert.ok(!app.includes('data-activity-chat'), 'Activity chat click nahi');
   assert.ok(!app.includes('act-unread-dot'), 'Activity chat dot nahi');
   assert.ok(!activityJs.includes('chat_message'), 'Activity parser me chat nahi');
+  const composer = app.slice(app.indexOf('function bindChatComposer()'), app.indexOf('function updateChatBadgesDom()'));
+  assert.ok(!composer.includes('onkeydown'), 'Enter se send nahi, sirf newline');
   assert.ok(privacy.includes('List chat'));
   assert.ok(privacy.includes('visible only to that list'));
   assert.equal(globalThis.TKRoute.normalizeRoute({ tab: 'list', listId: 'x', listTab: 'chat' }).listTab, 'chat');
-  assert.ok(app.includes("VERSION = 'ss-v1.12.36'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.38'"));
 });

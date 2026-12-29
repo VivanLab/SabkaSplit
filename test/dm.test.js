@@ -57,3 +57,12 @@ test('DM UI markers English',()=>{
  const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
  for(const m of ['data-friend-dm','openDm','viewDm','dmUnreadTotal','Block and remove friend','data-friend-block','dm_friend_id','Messages are visible only to you two.'])assert.ok(app.includes(m),m);
 });
+test('seen cursor: DM friend read and UI ticks/keyboard/footer Chat', async () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  for (const m of ['chat-tick seen','✓✓','◷','syncChatViewport','chat-keyboard',"navItem('friends', 'Chat'"]) assert.ok(app.includes(m), m);
+  assert.ok(css.includes('body.chat-keyboard .bottombar'));
+  assert.ok(css.includes('.chat-tick.seen'));
+});
+
+test('DM/list chat header names wrap full without ellipsis',()=>{const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');for(const m of ['chat-title dm-title','dm-name','dm-username','chat-title list-chat-title','chat-list-name'])assert.ok(app.includes(m),m);assert.ok(css.includes('.chat-title{flex:1;min-width:0;display:flex;flex-direction:column'));assert.ok(css.includes('overflow-wrap:anywhere;word-break:break-word'));assert.ok(!css.slice(css.indexOf('chat header no-cut')).includes('text-overflow:ellipsis'));});

@@ -7,8 +7,8 @@ signup. No ads, no Premium paywall, no payment gateway — UPI settlement via
 QR + `upi://` deep link, money moves bank-to-bank outside the app.
 
 **Status: LIVE at https://travel-khata.wingames.workers.dev
-(live version `ss-v1.12.36`, deployed 2026-12-29: English-only UI + instant chat cache/skeleton + friend 1-on-1 DM; Google login active and
-consent screen In production). `ss-v1.12.36` removes Hindi/Hinglish from user-visible UI (professional English only); `ss-v1.12.34` added busy Add/Accept states, replaces the UPI-app Pay button with
+(live version `ss-v1.12.38`, deployed 2026-12-29: English-only UI + instant chat cache/skeleton + friend 1-on-1 DM; Google login active and
+consent screen In production). `ss-v1.12.38` removes Hindi/Hinglish from user-visible UI (professional English only); `ss-v1.12.34` added busy Add/Accept states, replaces the UPI-app Pay button with
 “Scan to Pay (100% Safe)”, and adds per-list text chat with in-app
 notifications only on the home list card, list Chat badge, app-open banner,
 and footer Lists badge — chat does not create Activity/History entries.

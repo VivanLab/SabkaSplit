@@ -27,7 +27,7 @@ test('p1 friends: clean header, username card+Copy, round search, compact cards,
 
 test('p1 payments: blue summary, full inline payment info, sticky+refresh', () => {
   const v = slice('function viewPayments()', 'async function loadActivity');
-  for (const x of ['payments-sticky', 'refresh-icon', 'payments-summary', 'Total to pay',
+  for (const x of ['payments-sticky', 'refreshButtonHtml()', 'payments-summary', 'Total to pay',
     'to confirm', 'To confirm', 'To pay', 'To receive', 'Pending confirmation',
     'settlementPaymentCard(r.d, r.p, r.pendingPaise, { showList: true })',
     'pendingSettlementCard(r.d, r.s, { showList: true })', 'Full payment options are shown here']) assert.ok(v.includes(x), x);
@@ -63,8 +63,8 @@ test('p1 empty states unified: icon circle + line + orange CTA where action exis
     assert.ok(css.includes(x), x);
 });
 
-test('p1 version ss-v1.12.36, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.36'"));
+test('p1 version ss-v1.12.38, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.38'"));
   assert.ok(css.includes('ss-v1.12.26 P1 design batch'));
   assert.ok(app.includes('openEntrySheet'));
 });

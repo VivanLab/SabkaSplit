@@ -8,7 +8,7 @@ const slice = (a, b) => app.slice(app.indexOf(a), app.indexOf(b, app.indexOf(a))
 test('p2 activity: new header, today changes line, clear settlement pill', () => {
   const v = slice('function viewActivity()', 'function viewAdminSection()');
   for (const x of ['activity-sticky', 'activity-topline', 'hello grow">Activity',
-    'refresh-app-btn refresh-icon', 'activity-today-line', 'todayCount',
+    'refreshButtonHtml()', 'activity-today-line', 'todayCount',
     'no changes yet', 'recent changes, newest first']) assert.ok(v.includes(x), x);
   const row = slice('function activityRowHtml', 'function activityTimeline');
   for (const x of ['act-pill-settle', '✓ Confirmed', '⏳ To confirm', '✕ Not received',
@@ -126,8 +126,8 @@ test('p2 UPI sheet: big amount+receiver, QR card, PIN line, part payment, Pay vs
     assert.ok(css.includes(x), x);
 });
 
-test('p2 version ss-v1.12.36, no-cut widths, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.36'"));
+test('p2 version ss-v1.12.38, no-cut widths, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.38'"));
   assert.ok(css.includes('ss-v1.12.27 P2 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

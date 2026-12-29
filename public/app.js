@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.36';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0 }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'ss-v1.12.38';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -415,16 +415,21 @@ const canAutoRefreshNow = () => window.TKUpdate
 function setRefreshingUi() {
   document.querySelectorAll('.refresh-app-btn, #update-refresh-btn').forEach((btn) => {
     btn.disabled = true;
+    btn.classList.add('is-refreshing');
     btn.setAttribute('aria-busy', 'true');
-    btn.textContent = '⟳ Refreshing…';
+    btn.setAttribute('aria-label', 'Refreshing app');
+    btn.title = 'Refreshing…';
   });
 }
 
-// Ek hi Refresh pill har jagah (home, list ke andar, Activity, Account) —
-// behaviour fullAppRefresh wala hi: SW update + shell cache clear +
-// reload, route preserve, offline par toast.
-function refreshButtonHtml(extraClass = '') {
-  return `<button type="button" class="refresh-app-btn${extraClass ? ' ' + extraClass : ''}" aria-label="Refresh app" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>${state.refreshing ? '⟳ Refreshing…' : '⟳ Refresh'}</button>`;
+// Ek hi sundar circular Refresh button har jagah (home, list ke andar,
+// Activity, Account, update banner) — behaviour fullAppRefresh wala hi:
+// SW update + shell cache clear + reload, route preserve, offline toast.
+// SVG glyph font par depend nahi karta, isliye har phone par ek jaisa dikhta hai.
+const refreshIconSvg = '<svg class="refresh-icon-svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 0 0-15.5-6.2L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.2L21 16"/><path d="M21 21v-5h-5"/></svg>';
+function refreshButtonHtml(extraClass = '', id = '') {
+  const refreshing = state.refreshing;
+  return `<button type="button"${id ? ` id="${id}"` : ''} class="refresh-app-btn refresh-icon${extraClass ? ' ' + extraClass : ''}${refreshing ? ' is-refreshing' : ''}" aria-label="${refreshing ? 'Refreshing app' : 'Refresh app'}" title="${refreshing ? 'Refreshing…' : 'Refresh'}" ${refreshing ? 'disabled aria-busy="true"' : ''}>${refreshIconSvg}</button>`;
 }
 
 function waitForWorkerActivation(worker) {
@@ -645,8 +650,16 @@ async function syncPending(manual = false) {
           : `/api/lists/${item.list_id}/messages`, {
           method: 'POST', body: { body: item.body, client_uuid: item.client_uuid },
         });
-        await queueDelete(item.client_uuid);
         mergeChatMessages(item.list_id, [data.message]);
+        // Memory se turant hatao; IndexedDB delete peeche chalega.
+        queueDelete(item.client_uuid).catch(() => {});
+        if (item.dm_friend_id) {
+          applyDmSummary({ ...dmSummaryForFriend(item.dm_friend_id),
+            last_message: data.message });
+        } else {
+          applyChatSummary(item.list_id, { ...chatSummaryForList(item.list_id),
+            last_message: data.message });
+        }
         chatSynced++;
       } catch (e) {
         item.retries = (item.retries || 0) + 1;
@@ -690,12 +703,17 @@ async function syncPending(manual = false) {
     }
     toast(`Synced ✓ ${synced} ${synced === 1 ? 'entry' : 'entries'} saved online`);
   } else if (chatSynced) {
-    toast(`Synced ✓ ${chatSynced} ${chatSynced === 1 ? 'message' : 'messages'} sent`);
-    pollChatNotifications({ banner: false }).catch(() => {});
+    // Background sync: no toast, no notification poll, no full render.
+    // Sirf chat bubbles/badges update, composer focus waise hi rahega.
+    if ((state.tab === 'list' && state.listTab === 'chat') || state.tab === 'dm') {
+      drawChatMessages({ scrollBottom: true });
+    }
+    updateChatBadgesDom();
+    if (manual) toast(`Synced ✓ ${chatSynced} ${chatSynced === 1 ? 'message' : 'messages'} sent`);
   } else if (manual && (state.pending.length || state.chatPending.length)) {
     toast(state.pending[0]?.last_error || state.chatPending[0]?.last_error || 'Could not sync yet — saved on this phone');
   }
-  if (state.me) render();
+  if (state.me && synced) render();
   return { synced, chatSynced, stopped };
 }
 
@@ -741,7 +759,7 @@ const requireOnline = (what) => {
 };
 
 
-// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.36 local) ----------
+// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.38 local) ----------
 // Polling adaptive: chat khuli + visible = 5s; warna badge 30s (unread ho)
 // ya 60s (na ho), sirf app visible + online. Background me poll band.
 let chatPollTimer = null;
@@ -797,6 +815,11 @@ function applyDmSummary(summary) {
     u.dm_last_read_created_at = Number(summary.last_read_created_at || 0);
     u.dm_last_message = summary.last_message || null;
   }
+  if (state.chat.listId === 'dm:' + summary.friend_id
+    && summary.seen_up_to_created_at !== undefined) {
+    state.chat.seenUpTo = Math.max(state.chat.seenUpTo || 0,
+      Number(summary.seen_up_to_created_at || 0));
+  }
 }
 const chatBadgeHtml = (count, cls = '') => count
   ? `<span class="chat-badge ${cls}" aria-label="${count} unread messages">${count > 99 ? '99+' : count}</span>` : '';
@@ -820,6 +843,10 @@ function applyChatSummary(listId, summary) {
   }
   if (state.list?.list?.id === listId) state.list.chat = summary;
   if (state.listCache?.[listId]) state.listCache[listId].chat = summary;
+  if (state.chat.listId === listId && summary.seen_up_to_created_at !== undefined) {
+    state.chat.seenUpTo = Math.max(state.chat.seenUpTo || 0,
+      Number(summary.seen_up_to_created_at || 0));
+  }
 }
 function initChatBannerCursor() {
   const latest = Math.max(0, ...(state.lists || [])
@@ -869,7 +896,7 @@ async function markChatReadClient(listId) {
 async function loadChatMessages(listId, { older = false, after = false } = {}) {
   if (state.chat.listId !== listId) {
     const cached = loadChatCache(listId);
-    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: false };
+    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: false, seenUpTo: 0 };
   }
   if (!older && !after && state.chat.messages.length) after = true;
   if (!older && !after) state.chat.loading = true;
@@ -912,7 +939,7 @@ async function openChat(listId) {
   state.tab = 'list'; state.listTab = 'chat'; state.menuOpen = false;
   if (state.chat.listId !== listId) {
     const cached = loadChatCache(listId);
-    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: cached.length >= 30 };
+    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: cached.length >= 30, seenUpTo: 0 };
   }
   render();
   scheduleChatPolling();
@@ -926,7 +953,7 @@ async function openDm(friend) {
   if (state.chat.listId !== chatId) {
     const cached = loadChatCache(chatId);
     state.chat = { listId: chatId, messages: cached, loading: !cached.length,
-      error: '', hasMore: cached.length >= 30 };
+      error: '', hasMore: cached.length >= 30, seenUpTo: 0 };
   }
   render();
   scheduleChatPolling();
@@ -953,6 +980,11 @@ function chatMessageHtml(m, d) {
       </div>
       <div class="chat-meta">
         <span>${pending ? (m.status === 'error' ? '⚠ Not sent' : 'Sending…') : chatTime(m.created_at)}</span>
+        ${mine && !m.deleted ? (pending
+          ? '<span class="chat-tick sending" role="img" aria-label="Sending" title="Sending">◷</span>'
+          : (Number(m.created_at) <= Number(state.chat.seenUpTo || 0)
+            ? '<span class="chat-tick seen" role="img" aria-label="Seen" title="Seen">✓✓</span>'
+            : '<span class="chat-tick sent" role="img" aria-label="Sent" title="Sent">✓</span>')) : ''}
         ${pending && m.status === 'error' ? `<button type="button" data-chat-retry="${esc(m.client_uuid)}">Retry</button>
           <button type="button" data-chat-discard="${esc(m.client_uuid)}">Discard</button>` : ''}
         ${!pending && !m.deleted ? `<button type="button" class="chat-menu-btn" data-chat-menu="${esc(m.id)}" aria-label="Message options">⋯</button>` : ''}
@@ -997,7 +1029,7 @@ function viewChat(d) {
     <div id="chat-messages" class="chat-messages">${chatMessagesHtml(d)}</div>
     <div class="chat-composer">
       <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Message…"
-        aria-label="Write a message"></textarea>
+        enterkeyhint="enter" aria-label="Write a message"></textarea>
       <span class="chat-count" id="chat-count">0/1000</span>
       <button type="button" class="chat-send" id="chat-send" aria-label="Send message">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 16-7-5 16-3.5-6.5L4 12Z"/><path d="M11.5 14.5 20 5"/></svg>
@@ -1015,7 +1047,7 @@ function viewDm() {
   return `<div class="stickyhead list-sticky chat-sticky"><div class="topline settle-topline">
       <button class="iconcircle" id="back-friends" aria-label="Back to friends">←</button>
       ${avatar(f.name || '?')}
-      <span class="settle-title dm-title"><b>${esc(f.name || 'Friend')}</b><span class="settle-list-name">@${esc(f.username || '')}</span></span>
+      <span class="chat-title dm-title"><b class="dm-name">${esc(f.name || 'Friend')}</b><span class="dm-username">@${esc(f.username || '')}</span></span>
       <button class="iconcircle" id="dm-menu-btn" aria-label="More options">⋯</button>
     </div></div>
     ${viewChat(dmDetail())}`;
@@ -1098,12 +1130,10 @@ function bindChatMessageButtons() {
     drawChatMessages(); toast('Message discarded');
   });
 }
-async function sendChatMessage(text, btn) {
+function sendChatMessage(text) {
   const body = String(text || '').trim();
   if (!body || (!state.list && state.tab !== 'dm')) return;
   if (body.length > 1000) { toast('Message is too long (maximum 1000 characters)'); return; }
-  const restore = btn ? setButtonBusy(btn, 'Sending…') : null;
-  if (btn && !restore) return;
   const dmFriendId = state.tab === 'dm' ? state.dmFriend?.id : null;
   const item = {
     kind: 'chat', client_uuid: newClientUuid(),
@@ -1113,16 +1143,15 @@ async function sendChatMessage(text, btn) {
     user_id: state.me.id, body,
     created_at: Date.now(), status: isOnline() ? 'sending' : 'waiting',
   };
-  await queuePut(item);
+  // Optimistic instant send: memory + screen pehle, IndexedDB/server peeche.
+  // Send button band nahi hota, agla message turant likh/bhej sakte ho.
+  state.chatPending.push(item);
+  state.chatPending.sort((a, b) => a.created_at - b.created_at);
   const input = document.getElementById('chat-input');
-  if (input) { input.value = ''; input.dispatchEvent(new Event('input')); }
+  if (input) { input.value = ''; input.dispatchEvent(new Event('input')); input.focus(); }
   drawChatMessages({ scrollBottom: true });
-  try {
-    if (isOnline()) await syncPending();
-  } finally {
-    if (restore && document.body.contains(btn)) restore();
-    drawChatMessages({ scrollBottom: true });
-  }
+  queuePut(item).catch(() => {});
+  if (isOnline()) syncPending().catch(() => {});
 }
 function bindChatComposer() {
   const input = document.getElementById('chat-input');
@@ -1136,10 +1165,12 @@ function bindChatComposer() {
     input.style.height = Math.min(120, input.scrollHeight) + 'px';
   };
   input.oninput = sync; sync();
+  input.onfocus = () => { syncChatViewport(); setTimeout(() => {
+    syncChatViewport(); drawChatMessages({ scrollBottom: true });
+  }, 80); };
+  input.onblur = () => setTimeout(syncChatViewport, 80);
+  // Enter sirf nayi line banayega; message sirf send button se jayega.
   send.onclick = () => sendChatMessage(input.value, send);
-  input.onkeydown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatMessage(input.value, send); }
-  };
   bindChatMessageButtons();
   requestAnimationFrame(() => scrollAppTo(document.body.scrollHeight));
   const chatId = state.tab === 'dm' ? 'dm:' + state.dmFriend.id : state.list.list.id;
@@ -1220,6 +1251,9 @@ function scheduleChatPolling() {
   if ((state.tab === 'list' && state.listTab === 'chat' && state.list) || state.tab === 'dm') {
     chatPollTimer = setTimeout(async () => {
       chatPollCount++;
+      // Apna message sync ho raha ho to poll usse takraye nahi.
+      if ((state.chatPending || []).some((x) => x.list_id === state.chat.listId
+        && x.status === 'sending')) { scheduleChatPolling(); return; }
       try {
         await loadChatMessages(state.chat.listId,
           chatPollCount % 4 === 0 ? {} : { after: true });
@@ -1639,8 +1673,22 @@ function syncAuthViewport() {
   document.documentElement.style.setProperty('--auth-vh', `${Math.round(h)}px`);
   document.body.classList.toggle('auth-keyboard', h < window.innerHeight * 0.82);
 }
+function syncChatViewport() {
+  const vv = window.visualViewport;
+  const h = vv?.height || window.innerHeight;
+  const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+  document.documentElement.style.setProperty('--chat-vh', `${Math.round(h)}px`);
+  document.documentElement.style.setProperty('--kb', `${Math.round(kb)}px`);
+  document.body.classList.toggle('chat-keyboard', kb > 80);
+}
 try {
-  window.visualViewport?.addEventListener('resize', () => { if (document.body.classList.contains('auth-mode')) syncAuthViewport(); });
+  window.visualViewport?.addEventListener('resize', () => {
+    if (document.body.classList.contains('auth-mode')) syncAuthViewport();
+    if (document.body.classList.contains('chat-mode')) syncChatViewport();
+  });
+  window.visualViewport?.addEventListener('scroll', () => {
+    if (document.body.classList.contains('chat-mode')) syncChatViewport();
+  });
   window.addEventListener('orientationchange', () => setTimeout(syncAuthViewport, 80));
 } catch {}
 
@@ -1818,6 +1866,10 @@ function render() {
   if (!state.me) return renderAuth('login');
   if (state.tab === 'admin' && !state.me.is_admin) state.tab = 'lists';
   setAuthMode(false);
+  const chatOpen = state.tab === 'dm' || (state.tab === 'list' && state.listTab === 'chat');
+  document.body.classList.toggle('chat-mode', chatOpen);
+  if (!chatOpen) document.body.classList.remove('chat-keyboard');
+  else syncChatViewport();
   let body = '';
   if (state.tab === 'lists') body = viewLists();
   else if (state.tab === 'list' && state.list) body = viewList();
@@ -1833,7 +1885,7 @@ function render() {
   const navIcon = (paths) => `<svg class="navsvg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
   const NAV_ICONS = {
     lists: navIcon('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none"/>'),
-    friends: navIcon('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.7-3 2.8-4.5 5.5-4.5S13.8 16 14.5 19"/><path d="M15.5 5.4a3.2 3.2 0 0 1 0 5.9M17.8 14.8c1.5.7 2.4 2 2.8 4.2"/>'),
+    friends: navIcon('<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8.5 10.5h.01M12.5 10.5h.01M16.5 10.5h.01"/>'),
     activity: navIcon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
     account: navIcon('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.4-5.4 7-5.4s6.2 1.8 7 5.4"/>'),
     plus: navIcon('<path d="M12 5v14M5 12h14"/>'),
@@ -1858,9 +1910,9 @@ function render() {
   const pendingBar = state.pending.length
     ? `<button class="pendingbar" id="pending-bar">⏳ ${state.pending.length} ${state.pending.length === 1 ? 'entry' : 'entries'} waiting to sync${state.pending.some((x) => x.status === 'error') ? ' · tap to see' : ' · Sync now'}</button>` : '';
   const updateBar = state.updateVersion
-    ? `<div class="updatebar"><span>✨ New version available</span><button type="button" id="update-refresh-btn" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>${state.refreshing ? '⟳ Refreshing…' : '⟳ Refresh'}</button></div>` : '';
+    ? `<div class="updatebar"><span>✨ New version available</span>${refreshButtonHtml('', 'update-refresh-btn')}</div>` : '';
   const html = `<div class="wrap">${offlineBar}${updateBar}${pendingBar}${body}</div>${addBar}
-    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists', chatUnreadTotal(), 'unread message')}${navItem('friends', 'Friends', (state.friends?.incoming?.length || 0) + dmUnreadTotal(), 'unread message or request')}
+    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists', chatUnreadTotal(), 'unread message')}${navItem('friends', 'Chat', (state.friends?.incoming?.length || 0) + dmUnreadTotal(), 'unread message or request')}
       <button class="plus" id="nav-plus" aria-label="${plusContext.title}" title="${plusContext.title}">
         <span class="pluscircle">${NAV_ICONS.plus}</span><span class="pluslabel">${plusContext.label}</span>
       </button>${navItem('activity', 'Activity')}${navItem('account', 'Account')}
@@ -2017,7 +2069,7 @@ function viewLists() {
     <div class="stickyhead home-sticky"><div class="topline home-topline">
       <span class="avatar home-avatar" aria-hidden="true">${esc(nameInitials(state.me.name))}</span>
       <span class="hello ${greetingClass(state.me.name)}">Hello, ${esc(greetingName(state.me.name))}</span>
-      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
+      ${refreshButtonHtml()}
     </div></div>
     <section class="home-summary ${totalNet < 0 ? 'owe' : totalNet > 0 ? 'owed' : 'settled'}" aria-label="Overall balance">
       <span class="home-summary-label">Overall balance</span>
@@ -2101,7 +2153,7 @@ function viewList() {
     return `
     <div class="stickyhead list-sticky chat-sticky"><div class="topline settle-topline">
       <button class="iconcircle" id="back-entries" aria-label="Back to expenses">←</button>
-      <span class="settle-title"><b>Chat</b><span aria-hidden="true">·</span><span class="settle-list-name">${esc(d.list.name)}</span></span>
+      <span class="chat-title list-chat-title"><b>Chat</b><span class="chat-list-name">${esc(d.list.name)}</span></span>
       <span class="chat-member-count">${d.members.length} ${d.members.length === 1 ? 'member' : 'members'}</span>
     </div></div>
     ${inner}`;
@@ -2111,7 +2163,7 @@ function viewList() {
     <div class="stickyhead list-sticky settle-sticky"><div class="topline settle-topline">
       <button class="iconcircle" id="back-entries" aria-label="Back to expenses">←</button>
       <span class="settle-title"><b>Settle up</b><span aria-hidden="true">·</span><span class="settle-list-name">${esc(d.list.name)}</span></span>
-      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
+      ${refreshButtonHtml()}
     </div></div>
     ${inner}`;
   }
@@ -2126,11 +2178,11 @@ function viewList() {
     ${state.listTab === 'search' ? `<div class="topline search-topline">
       <button class="iconcircle" id="back-entries" aria-label="Back to expenses">←</button>
       <span class="search-title"><b>Search</b><span aria-hidden="true">·</span><span class="search-list-name">${esc(d.list.name)}</span></span>
-      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
+      ${refreshButtonHtml()}
     </div>` : sub ? `<div class="subhead"><button class="chipbtn ghost" id="back-entries">← Expenses</button><b>${sub}</b>${refreshButtonHtml('refresh-right')}</div>` : `
     <div class="balanceline">
       <span class="balanceline-text"><span class="${balClass(myNet)}">${myNet === 0 ? 'Settled up ✓' : (myNet > 0 ? 'You are owed ' + rs(myNet) : 'You owe ' + rs(myNet))}</span><span class="muted"> · total spent ${rs(total)}</span></span>
-      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
+      ${refreshButtonHtml()}
     </div>
     ${pendingMine.length ? `<div class="note compact-note">💸 ${pendingMine.length} payment(s) waiting for your confirmation — tap <b>Settle up</b>.</div>` : ''}
     <div class="mainbtns mainbtns-4">
@@ -2772,7 +2824,7 @@ function viewPayments() {
   return `
     <div class="stickyhead payments-sticky"><div class="topline payments-topline">
       <span class="hello grow">Payments</span>
-      <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
+      ${refreshButtonHtml()}
     </div></div>
     <section class="payments-summary" aria-label="Payments summary">
       <span class="payments-summary-label">Total to pay</span>
@@ -2828,7 +2880,7 @@ function viewActivity() {
   const todayCount = rows.filter((h) => Number(h.created_at) >= startToday.getTime()).length;
   return `<div class="stickyhead activity-sticky">
       <div class="topline activity-topline"><span class="hello grow">Activity</span>
-        <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button></div>
+        ${refreshButtonHtml()}</div>
       <div class="activity-today-line"><span class="activity-today-dot" aria-hidden="true"></span>
         <span>${todayCount ? `Today · <b>${todayCount}</b> ${todayCount === 1 ? 'change' : 'changes'}` : 'Today · no changes yet'}</span>
         <span class="muted">· recent changes, newest first</span></div>
@@ -3363,7 +3415,7 @@ function bindView() {
   };
   on('logout', async () => {
     await api('/api/logout', { method: 'POST', body: {} }).catch(() => {});
-    state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; state.chat = { listId: null, messages: [], loading: false, error: '', hasMore: false }; clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer); document.getElementById('chat-banner')?.remove(); lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+    state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; state.chat = { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0 }; clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer); document.getElementById('chat-banner')?.remove(); lastRenderedHtml = ''; clearSnapshot(); clearRoute();
     renderAuth('login');
   });
   $app.querySelectorAll('[data-theme-pref]').forEach((b) => b.onclick = () => {
@@ -3399,7 +3451,7 @@ function bindView() {
       try {
         await api('/api/me', { method: 'DELETE', body: Object.fromEntries(new FormData(e.target)) });
         closeSheet();
-        state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; state.chat = { listId: null, messages: [], loading: false, error: '', hasMore: false }; clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer); document.getElementById('chat-banner')?.remove(); lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+        state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; state.chat = { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0 }; clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer); document.getElementById('chat-banner')?.remove(); lastRenderedHtml = ''; clearSnapshot(); clearRoute();
         renderAuth('login', 'Your account has been deleted.');
       } catch (err) { toast(err.message); }
     };

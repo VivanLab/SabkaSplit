@@ -32,7 +32,7 @@ test('typography: text cut nahi — wrap rules, category button ellipsis gaya', 
 
 test('footer: exact sequence Lists Friends + Activity Account, 5 barabar column', () => {
   const nav = app.slice(app.indexOf('<nav class="bottombar floating-nav"'));
-  const order = ["navItem('lists', 'Lists', chatUnreadTotal()", "navItem('friends', 'Friends'", 'id="nav-plus"',
+  const order = ["navItem('lists', 'Lists', chatUnreadTotal()", "navItem('friends', 'Chat'", 'id="nav-plus"',
     "navItem('activity', 'Activity')", "navItem('account', 'Account')"];
   let last = -1;
   for (const marker of order) {

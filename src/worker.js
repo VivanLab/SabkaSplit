@@ -15,7 +15,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'ss-v1.12.36';
+const APP_VERSION = 'ss-v1.12.38';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -661,6 +661,11 @@ async function chatSummary(env, listId, userId) {
                AND cm.id > COALESCE(cr.last_read_message_id, '')))) AS unread_count,
        (SELECT cr2.last_read_created_at FROM chat_reads cr2
          WHERE cr2.list_id = ? AND cr2.user_id = ?) AS last_read_created_at,
+       (SELECT CASE WHEN COUNT(*) = 0 THEN 0
+          ELSE MIN(COALESCE(cr3.last_read_created_at, 0)) END
+        FROM list_members lm3
+        LEFT JOIN chat_reads cr3 ON cr3.list_id = lm3.list_id AND cr3.user_id = lm3.user_id
+        WHERE lm3.list_id = ? AND lm3.user_id <> ?) AS seen_up_to_created_at,
        lm.id AS last_message_id, lm.body AS last_message_body,
        lm.sender_id AS last_message_sender_id, lm.created_at AS last_message_at,
        lu.name AS last_message_sender_name
@@ -670,10 +675,11 @@ async function chatSummary(env, listId, userId) {
        ORDER BY created_at DESC, id DESC LIMIT 1)
      LEFT JOIN users lu ON lu.id = lm.sender_id
      WHERE l.id = ?`)
-    .bind(userId, listId, userId, listId, userId, listId, listId).first();
+    .bind(userId, listId, userId, listId, userId, listId, userId, listId, listId).first();
   return {
     unread_count: Number(row?.unread_count || 0),
     last_read_created_at: Number(row?.last_read_created_at || 0),
+    seen_up_to_created_at: Number(row?.seen_up_to_created_at || 0),
     last_message: row?.last_message_id ? {
       id: row.last_message_id, body: row.last_message_body,
       sender_id: row.last_message_sender_id,
@@ -729,6 +735,8 @@ async function dmSummary(env, meId, friendId) {
                AND dm.id > COALESCE(dr.last_read_message_id, '')))) AS unread_count,
        (SELECT dr2.last_read_created_at FROM dm_reads dr2
          WHERE dr2.user_id = ? AND dr2.friend_id = ?) AS last_read_created_at,
+       (SELECT dr3.last_read_created_at FROM dm_reads dr3
+         WHERE dr3.user_id = ? AND dr3.friend_id = ?) AS seen_up_to_created_at,
        lm.id AS last_message_id, lm.body AS last_message_body,
        lm.sender_id AS last_message_sender_id, lm.created_at AS last_message_at,
        lu.name AS last_message_sender_name
@@ -738,11 +746,12 @@ async function dmSummary(env, meId, friendId) {
        ORDER BY created_at DESC, id DESC LIMIT 1)
      LEFT JOIN users lu ON lu.id = lm.sender_id
      WHERE u.id = ?`)
-    .bind(meId, friendId, a, b, meId, meId, friendId, a, b, friendId).first();
+    .bind(meId, friendId, a, b, meId, meId, friendId, friendId, meId, a, b, friendId).first();
   return {
     friend_id: friendId,
     unread_count: Number(row?.unread_count || 0),
     last_read_created_at: Number(row?.last_read_created_at || 0),
+    seen_up_to_created_at: Number(row?.seen_up_to_created_at || 0),
     last_message: row?.last_message_id ? {
       id: row.last_message_id, body: row.last_message_body,
       sender_id: row.last_message_sender_id,
@@ -1497,7 +1506,7 @@ async function handleApi(request, env, url) {
         }
         throw err;
       }
-      await markDmRead(env, me.id, friendId, id);
+      // Sender ka unread apne message se nahi badhta; read-cursor ki extra query nahi.
       return json({ message: {
         id, sender_id: me.id, sender_name: me.name, sender_username: me.username || null,
         client_uuid: clientUuid, body: text, deleted: false, deleted_at: null, created_at: t,
@@ -1870,7 +1879,7 @@ async function handleApi(request, env, url) {
       }
       // Chat Activity/History me nahi jata; notification sirf home card,
       // Chat badge, in-app banner aur footer Lists badge par hai.
-      await markChatRead(env, listId, me.id, id);
+      // Sender ka unread apne message se nahi badhta; read-cursor ki extra query nahi.
       return json({ message: {
         id, list_id: listId, sender_id: me.id, sender_name: me.name,
         sender_username: me.username || null, client_uuid: clientUuid,
