@@ -11,7 +11,7 @@
   'use strict';
 
   const TABS = ['lists', 'list', 'friends', 'payments', 'activity', 'admin', 'account'];
-  const LIST_TABS = ['entries', 'balance', 'insights', 'history', 'search'];
+  const LIST_TABS = ['entries', 'balance', 'insights', 'history', 'search', 'chat'];
   const DEFAULT_ROUTE = { tab: 'lists', listId: null, listTab: 'entries', scrollY: 0 };
 
   function normalizeRoute(raw) {

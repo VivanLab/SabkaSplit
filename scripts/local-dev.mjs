@@ -20,6 +20,7 @@ if (fresh) {
   db.exec(readFileSync(new URL('../migrations/0007_perf_indexes.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0009_last_active.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0010_mobile_number.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0011_list_chat.sql', import.meta.url), 'utf8'));
 }
 // Purani local DB par naye column (live D1 migration jaisa hi).
 {
@@ -29,6 +30,7 @@ if (fresh) {
   if (!cols.includes('icon')) db.exec('ALTER TABLE lists ADD COLUMN icon TEXT');
   if (!cols.includes('color')) db.exec('ALTER TABLE lists ADD COLUMN color TEXT');
   db.exec(readFileSync(new URL('../migrations/0008_entry_photos.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0011_list_chat.sql', import.meta.url), 'utf8'));
 }
 
 const wrap = (sql, params = []) => ({

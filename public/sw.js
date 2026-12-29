@@ -1,7 +1,7 @@
 // SabkaSplit service worker. Bump CACHE_VERSION on every deploy that
 // changes the app shell, so phones get the new version (not a stale shell).
-const CACHE_VERSION = 'ss-v1.12.33';
-const SHELL = ['/', '/index.html', '/style.css?v=ss-v1.12.33', '/app.js?v=ss-v1.12.33', '/names.js?v=ss-v1.12.33', '/calc.js?v=ss-v1.12.33', '/photo.js?v=ss-v1.12.33', '/activity.js?v=ss-v1.12.33', '/balances.js?v=ss-v1.12.33', '/category-filter.js?v=ss-v1.12.33', '/entry-detail.js?v=ss-v1.12.33', '/route.js?v=ss-v1.12.33', '/update.js?v=ss-v1.12.33', '/fonts/inter-latin.woff2','/fonts/inter-latin-ext.woff2','/fonts/noto-devanagari.woff2','/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+const CACHE_VERSION = 'ss-v1.12.34';
+const SHELL = ['/', '/index.html', '/style.css?v=ss-v1.12.34', '/app.js?v=ss-v1.12.34', '/names.js?v=ss-v1.12.34', '/calc.js?v=ss-v1.12.34', '/photo.js?v=ss-v1.12.34', '/activity.js?v=ss-v1.12.34', '/balances.js?v=ss-v1.12.34', '/category-filter.js?v=ss-v1.12.34', '/entry-detail.js?v=ss-v1.12.34', '/route.js?v=ss-v1.12.34', '/update.js?v=ss-v1.12.34', '/fonts/inter-latin.woff2','/fonts/inter-latin-ext.woff2','/fonts/noto-devanagari.woff2','/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 // Heavy lazy libs (receipt/autocrop/qrcode/pdf ~141KB) precache NAHI hote:
 // pehle istemal par load hokar staleWhileRevalidate se cache ho jate hain.
 // qrcode.js / receipt.js / autocrop.js are lazy-loaded on demand and cached then.

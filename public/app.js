@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.33';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false }, chatBannerCursor: 0, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'ss-v1.12.34';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -107,6 +107,25 @@ const displayFirstName = (name) => window.TKNames ? window.TKNames.displayFirstN
   : String(name || '').trim().split(/\s+/)[0] || '';
 const nameInitials = (name) => window.TKNames ? window.TKNames.initials(name)
   : String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+
+// Slow network par tap ka turant jawab: button disable + spinner + label,
+// double-submit band. Error par purana button wapas (restore()).
+function setButtonBusy(btn, label) {
+  if (!btn || btn.dataset.busy) return null;
+  const oldHtml = btn.innerHTML;
+  btn.dataset.busy = '1';
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  btn.classList.add('btn-busy');
+  btn.innerHTML = `<span class="spinner" aria-hidden="true"></span>${esc(label)}`;
+  return () => {
+    delete btn.dataset.busy;
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    btn.classList.remove('btn-busy');
+    btn.innerHTML = oldHtml;
+  };
+}
 
 function toast(msg) {
   const t = document.getElementById('toast');
@@ -390,7 +409,7 @@ const isNewerVersion = (candidate) => window.TKUpdate
   : String(candidate || '') > VERSION;
 const sheetIsOpen = () => !!document.querySelector('#sheet, #confirmwrap, #scan-source');
 const canAutoRefreshNow = () => window.TKUpdate
-  ? window.TKUpdate.canAutoRefresh({ pendingCount: state.pending.length, sheetOpen: sheetIsOpen(), online: isOnline() })
+  ? window.TKUpdate.canAutoRefresh({ pendingCount: state.pending.length + (state.chatPending?.length || 0), sheetOpen: sheetIsOpen(), online: isOnline() })
   : (isOnline() && !state.pending.length && !sheetIsOpen());
 
 function setRefreshingUi() {
@@ -523,20 +542,24 @@ async function loadPendingQueue() {
   let items = [];
   try { items = await queueStore('readonly', (st) => st.getAll()) || []; }
   catch { items = lsQueue(); }
-  state.pending = (items || []).sort((a, b) => a.created_at - b.created_at);
+  const sorted = (items || []).sort((a, b) => a.created_at - b.created_at);
+  state.pending = sorted.filter((x) => x.kind !== 'chat');
+  state.chatPending = sorted.filter((x) => x.kind === 'chat');
   return state.pending;
 }
 async function queuePut(item) {
-  const i = state.pending.findIndex((x) => x.client_uuid === item.client_uuid);
-  if (i >= 0) state.pending[i] = item; else state.pending.push(item);
-  state.pending.sort((a, b) => a.created_at - b.created_at);
+  const bucket = item.kind === 'chat' ? state.chatPending : state.pending;
+  const i = bucket.findIndex((x) => x.client_uuid === item.client_uuid);
+  if (i >= 0) bucket[i] = item; else bucket.push(item);
+  bucket.sort((a, b) => a.created_at - b.created_at);
   try { await queueStore('readwrite', (st) => st.put(item)); }
-  catch { lsQueueSave(state.pending); }
+  catch { lsQueueSave([...state.pending, ...state.chatPending]); }
 }
 async function queueDelete(clientUuid) {
   state.pending = state.pending.filter((x) => x.client_uuid !== clientUuid);
+  state.chatPending = state.chatPending.filter((x) => x.client_uuid !== clientUuid);
   try { await queueStore('readwrite', (st) => st.delete(clientUuid)); }
-  catch { lsQueueSave(state.pending); }
+  catch { lsQueueSave([...state.pending, ...state.chatPending]); }
 }
 const pendingForList = (listId) => state.pending.filter((x) => x.list_id === listId);
 
@@ -609,12 +632,31 @@ function mergedLists() {
 
 async function syncPending(manual = false) {
   if (state.syncing) { state.syncAgain = true; return; }
-  if (!state.me || !state.pending.length) return;
-  if (!isOnline()) { if (manual) toast('Still offline — entries are safe on this phone'); return; }
+  if (!state.me || (!state.pending.length && !state.chatPending.length)) return;
+  if (!isOnline()) { if (manual) toast('Still offline — entries and messages are safe on this phone'); return; }
   state.syncing = true;
-  let synced = 0, stopped = false;
+  let synced = 0, chatSynced = 0, stopped = false;
   try {
-    for (const item of [...state.pending]) {
+    for (const item of [...state.chatPending]) {
+      if (item.user_id && item.user_id !== state.me.id) continue;
+      try {
+        const data = await api(`/api/lists/${item.list_id}/messages`, {
+          method: 'POST', body: { body: item.body, client_uuid: item.client_uuid },
+        });
+        await queueDelete(item.client_uuid);
+        mergeChatMessages(item.list_id, [data.message]);
+        chatSynced++;
+      } catch (e) {
+        item.retries = (item.retries || 0) + 1;
+        item.last_error = e.status === 401
+          ? 'Login expired — log in again, then sync. Your message is safe.'
+          : (e.message || 'Sync failed');
+        item.status = e.status ? 'error' : 'waiting';
+        await queuePut(item);
+        if (!e.status || e.status === 401) { stopped = true; break; }
+      }
+    }
+    for (const item of stopped ? [] : [...state.pending]) {
       try {
         await api(`/api/lists/${item.list_id}/entries`, {
           method: 'POST', body: { ...item.payload, client_uuid: item.client_uuid },
@@ -635,7 +677,7 @@ async function syncPending(manual = false) {
       }
     }
   } finally { state.syncing = false; }
-  if (state.syncAgain) { state.syncAgain = false; if (state.pending.length) setTimeout(() => syncPending(), 0); }
+  if (state.syncAgain) { state.syncAgain = false; if (state.pending.length || state.chatPending.length) setTimeout(() => syncPending(), 0); }
   if (synced) {
     const openId = state.list?.list.id;
     await loadLists().catch(() => {});
@@ -645,11 +687,14 @@ async function syncPending(manual = false) {
       state.listTab = tab;
     }
     toast(`Synced ✓ ${synced} ${synced === 1 ? 'entry' : 'entries'} saved online`);
-  } else if (manual && state.pending.length) {
-    toast(state.pending[0].last_error || 'Could not sync yet — entries are safe on this phone');
+  } else if (chatSynced) {
+    toast(`Synced ✓ ${chatSynced} ${chatSynced === 1 ? 'message' : 'messages'} sent`);
+    pollChatNotifications({ banner: false }).catch(() => {});
+  } else if (manual && (state.pending.length || state.chatPending.length)) {
+    toast(state.pending[0]?.last_error || state.chatPending[0]?.last_error || 'Could not sync yet — saved on this phone');
   }
   if (state.me) render();
-  return { synced, stopped };
+  return { synced, chatSynced, stopped };
 }
 
 function openPendingSheet() {
@@ -692,6 +737,379 @@ const requireOnline = (what) => {
   toast(`${what} needs internet. Entries can still be added offline.`);
   return false;
 };
+
+
+// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.34 local) ----------
+// Polling adaptive: chat khuli + visible = 5s; warna badge 30s (unread ho)
+// ya 60s (na ho), sirf app visible + online. Background me poll band.
+let chatPollTimer = null;
+let chatBadgeTimer = null;
+let chatPollCount = 0;
+const chatSeenBannerIds = new Set();
+const chatUnreadTotal = () => (state.lists || [])
+  .reduce((sum, l) => sum + Number(l.chat_unread_count || 0), 0);
+const chatBadgeHtml = (count, cls = '') => count
+  ? `<span class="chat-badge ${cls}" aria-label="${count} unread messages">${count > 99 ? '99+' : count}</span>` : '';
+function chatSummaryForList(listId) {
+  const l = (state.lists || []).find((x) => x.id === listId);
+  if (l) return {
+    unread_count: Number(l.chat_unread_count || 0),
+    last_read_created_at: Number(l.chat_last_read_created_at || 0),
+    last_message: l.chat_last_message || null,
+  };
+  if (state.list?.list?.id === listId) return state.list.chat || { unread_count: 0, last_message: null };
+  return { unread_count: 0, last_read_created_at: 0, last_message: null };
+}
+function applyChatSummary(listId, summary) {
+  if (!summary) return;
+  const l = (state.lists || []).find((x) => x.id === listId);
+  if (l) {
+    l.chat_unread_count = Number(summary.unread_count || 0);
+    l.chat_last_read_created_at = Number(summary.last_read_created_at || 0);
+    l.chat_last_message = summary.last_message || null;
+  }
+  if (state.list?.list?.id === listId) state.list.chat = summary;
+  if (state.listCache?.[listId]) state.listCache[listId].chat = summary;
+}
+function initChatBannerCursor() {
+  const latest = Math.max(0, ...(state.lists || [])
+    .map((l) => Number(l.chat_last_message?.created_at || 0)));
+  state.chatBannerCursor = Math.max(state.chatBannerCursor || 0, latest);
+}
+function mergeChatMessages(listId, incoming) {
+  if (!incoming?.length) return false;
+  if (state.chat.listId !== listId) return false;
+  const byId = new Map(state.chat.messages.map((m) => [m.id, m]));
+  const byClient = new Map(state.chat.messages.filter((m) => m.client_uuid)
+    .map((m) => [m.client_uuid, m]));
+  let changed = false;
+  for (const m of incoming) {
+    const old = byId.get(m.id) || (m.client_uuid ? byClient.get(m.client_uuid) : null);
+    if (!old || JSON.stringify(old) !== JSON.stringify(m)) changed = true;
+    if (old && old.id !== m.id) byId.delete(old.id);
+    byId.set(m.id, m);
+  }
+  state.chat.messages = [...byId.values()]
+    .sort((a, b) => a.created_at - b.created_at || String(a.id).localeCompare(String(b.id)));
+  return changed;
+}
+async function markChatReadClient(listId) {
+  const last = state.chat.listId === listId
+    ? [...state.chat.messages].reverse().find((m) => !m.pending) : null;
+  applyChatSummary(listId, { ...chatSummaryForList(listId), unread_count: 0,
+    last_read_created_at: last?.created_at || Date.now() });
+  if (!isOnline()) return;
+  try {
+    const data = await api(`/api/lists/${listId}/messages/read`, {
+      method: 'POST', body: last ? { message_id: last.id } : {},
+    });
+    applyChatSummary(listId, data.chat);
+  } catch {}
+}
+async function loadChatMessages(listId, { older = false, after = false } = {}) {
+  if (state.chat.listId !== listId) {
+    state.chat = { listId, messages: [], loading: true, error: '', hasMore: false };
+  }
+  if (!older && !after) state.chat.loading = true;
+  state.chat.error = '';
+  const first = state.chat.messages[0];
+  const last = [...state.chat.messages].reverse().find((m) => !m.pending);
+  const qs = new URLSearchParams({ limit: '50' });
+  if (older && first) {
+    qs.set('before_created_at', first.created_at); qs.set('before_id', first.id);
+  } else if (after && last) {
+    qs.set('after_created_at', last.created_at); qs.set('after_id', last.id);
+  }
+  try {
+    const data = await api(`/api/lists/${listId}/messages?${qs}`, { fresh: true });
+    const changed = mergeChatMessages(listId, data.messages || []);
+    if (!older && !after) state.chat.hasMore = Boolean(data.has_more);
+    if (older) state.chat.hasMore = Boolean(data.has_more);
+    applyChatSummary(listId, data.chat);
+    state.chat.loading = false;
+    if (state.tab === 'list' && state.listTab === 'chat' && state.list?.list?.id === listId) {
+      drawChatMessages({ scrollBottom: !older });
+      await markChatReadClient(listId);
+      updateChatBadgesDom();
+    }
+    return changed;
+  } catch (e) {
+    state.chat.loading = false;
+    state.chat.error = e.message || 'Could not load messages';
+    if (state.tab === 'list' && state.listTab === 'chat') drawChatMessages();
+    throw e;
+  }
+}
+async function openChat(listId) {
+  if (!state.list || state.list.list.id !== listId) await openList(listId, { listTab: 'chat' });
+  state.tab = 'list'; state.listTab = 'chat'; state.menuOpen = false;
+  if (state.chat.listId !== listId) {
+    state.chat = { listId, messages: [], loading: true, error: '', hasMore: false };
+  }
+  render();
+  scheduleChatPolling();
+  await loadChatMessages(listId).catch(() => {});
+}
+function chatTime(ts) {
+  return new Date(Number(ts)).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+}
+function chatPendingForList(listId) {
+  return (state.chatPending || []).filter((x) => x.list_id === listId
+    && (!x.user_id || x.user_id === state.me?.id));
+}
+function chatMessageHtml(m, d) {
+  const mine = m.sender_id === state.me.id;
+  const pending = Boolean(m.pending);
+  const canDelete = !pending && !m.deleted
+    && (mine || d.list.owner_id === state.me.id);
+  return `<div class="chat-row ${mine ? 'mine' : 'theirs'}" data-chat-row="${esc(m.id)}">
+    ${mine ? '' : avatar(m.sender_name || '?')}
+    <div class="chat-bubble-wrap">
+      ${mine ? '' : `<div class="chat-sender">${esc(m.sender_name || 'Deleted user')}</div>`}
+      <div class="chat-bubble ${m.deleted ? 'deleted' : ''}" data-chat-bubble="${esc(m.id)}">
+        ${m.deleted ? '<em>Message deleted</em>' : esc(m.body).replace(/\n/g, '<br>')}
+      </div>
+      <div class="chat-meta">
+        <span>${pending ? (m.status === 'error' ? '⚠ Not sent' : 'Sending…') : chatTime(m.created_at)}</span>
+        ${pending && m.status === 'error' ? `<button type="button" data-chat-retry="${esc(m.client_uuid)}">Retry</button>
+          <button type="button" data-chat-discard="${esc(m.client_uuid)}">Discard</button>` : ''}
+        ${!pending && !m.deleted ? `<button type="button" class="chat-menu-btn" data-chat-menu="${esc(m.id)}" aria-label="Message options">⋯</button>` : ''}
+      </div>
+      ${pending && m.last_error && m.status === 'error' ? `<div class="chat-error">${esc(m.last_error)}</div>` : ''}
+    </div>
+  </div>`;
+}
+function chatMessagesHtml(d) {
+  const serverUuids = new Set(state.chat.messages.map((m) => m.client_uuid).filter(Boolean));
+  const pending = chatPendingForList(d.list.id)
+    .filter((x) => !serverUuids.has(x.client_uuid))
+    .map((x) => ({ id: 'pending-' + x.client_uuid, client_uuid: x.client_uuid,
+      list_id: x.list_id, sender_id: state.me.id, sender_name: state.me.name,
+      body: x.body, created_at: x.created_at, pending: true,
+      status: x.status || 'waiting', last_error: x.last_error || '' }));
+  const all = [...state.chat.messages, ...pending]
+    .sort((a, b) => a.created_at - b.created_at || String(a.id).localeCompare(String(b.id)));
+  if (state.chat.loading && !all.length) {
+    return '<div class="chat-loading"><span class="spinner" aria-hidden="true"></span> Loading messages…</div>';
+  }
+  if (!all.length) {
+    return `<div class="card empty-state chat-empty">
+      <div class="empty-state-ic" aria-hidden="true">💬</div>
+      <b>Abhi koi message nahi</b>
+      <p class="muted">Is list ke members se yahi baat karo — hisaab ki baat list ke saath rahegi.</p>
+      <button type="button" class="btn empty-state-cta" id="chat-hello">👋 Hello bhejo</button>
+    </div>`;
+  }
+  let lastDay = '';
+  return `${state.chat.hasMore ? '<button type="button" class="chat-older" id="chat-older">Load older messages</button>' : ''}
+    ${state.chat.error ? `<div class="err chat-load-error">${esc(state.chat.error)} <button type="button" id="chat-retry-load">Retry</button></div>` : ''}
+    ${all.map((m) => {
+      const day = dateGroupLabel(new Date(Number(m.created_at)).toISOString().slice(0, 10));
+      const head = day !== lastDay ? `<div class="chat-day">${esc(day)}</div>` : '';
+      lastDay = day;
+      return head + chatMessageHtml(m, d);
+    }).join('')}`;
+}
+function viewChat(d) {
+  return `<section class="chat-screen" aria-label="List chat">
+    <div id="chat-messages" class="chat-messages">${chatMessagesHtml(d)}</div>
+    <div class="chat-composer">
+      <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Message…"
+        aria-label="Write a message"></textarea>
+      <span class="chat-count" id="chat-count">0/1000</span>
+      <button type="button" class="chat-send" id="chat-send" aria-label="Send message">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 16-7-5 16-3.5-6.5L4 12Z"/><path d="M11.5 14.5 20 5"/></svg>
+      </button>
+    </div>
+  </section>`;
+}
+function drawChatMessages({ scrollBottom = false } = {}) {
+  const box = document.getElementById('chat-messages');
+  if (!box || !state.list) return;
+  const wrap = appScrollEl();
+  const nearBottom = !wrap || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 180;
+  box.innerHTML = chatMessagesHtml(mergedListDetail(state.list));
+  bindChatMessageButtons();
+  if (scrollBottom || nearBottom) {
+    requestAnimationFrame(() => scrollAppTo(document.body.scrollHeight));
+  }
+}
+function openChatMessageMenu(messageId) {
+  const m = state.chat.messages.find((x) => x.id === messageId);
+  if (!m || m.deleted || !state.list) return;
+  const canDelete = m.sender_id === state.me.id || state.list.list.owner_id === state.me.id;
+  sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Message</div><span></span></div>
+    <p class="sub chat-menu-preview">${esc(m.body)}</p>
+    <button class="btn secondary" id="chat-copy" style="width:100%">Copy</button>
+    ${canDelete ? '<div style="height:8px"></div><button class="btn danger" id="chat-delete" style="width:100%">Delete message</button>' : ''}`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('chat-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(m.body); toast('Message copied'); }
+    catch { toast(m.body); }
+    closeSheet();
+  };
+  const del = document.getElementById('chat-delete');
+  if (del) del.onclick = async () => {
+    const restore = setButtonBusy(del, 'Deleting…');
+    if (!restore) return;
+    try {
+      await api(`/api/lists/${state.list.list.id}/messages/${m.id}`, { method: 'DELETE' });
+      mergeChatMessages(state.list.list.id, [{ ...m, body: '', deleted: true, deleted_at: Date.now() }]);
+      closeSheet(); drawChatMessages();
+      pollChatNotifications({ banner: false }).catch(() => {});
+      toast('Message deleted');
+    } catch (e) { restore(); toast(e.message); }
+  };
+}
+function bindChatMessageButtons() {
+  const box = document.getElementById('chat-messages');
+  if (!box) return;
+  box.querySelector('#chat-hello')?.addEventListener('click', (e) => sendChatMessage('👋 Hello', e.currentTarget));
+  box.querySelector('#chat-retry-load')?.addEventListener('click', () => loadChatMessages(state.list.list.id).catch(() => {}));
+  box.querySelector('#chat-older')?.addEventListener('click', async (e) => {
+    const restore = setButtonBusy(e.currentTarget, 'Loading…');
+    try { await loadChatMessages(state.list.list.id, { older: true }); }
+    catch {} finally { if (restore && document.body.contains(e.currentTarget)) restore(); }
+  });
+  box.querySelectorAll('[data-chat-menu]').forEach((b) => {
+    b.onclick = () => openChatMessageMenu(b.dataset.chatMenu);
+  });
+  box.querySelectorAll('[data-chat-bubble]').forEach((el) => {
+    let timer = null;
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); openChatMessageMenu(el.dataset.chatBubble); });
+    el.addEventListener('pointerdown', () => {
+      timer = setTimeout(() => openChatMessageMenu(el.dataset.chatBubble), 550);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
+      el.addEventListener(ev, () => clearTimeout(timer)));
+  });
+  box.querySelectorAll('[data-chat-retry]').forEach((b) => b.onclick = async () => {
+    const item = state.chatPending.find((x) => x.client_uuid === b.dataset.chatRetry);
+    if (!item) return;
+    item.status = 'waiting'; item.last_error = '';
+    await queuePut(item); drawChatMessages({ scrollBottom: true });
+    syncPending(true);
+  });
+  box.querySelectorAll('[data-chat-discard]').forEach((b) => b.onclick = async () => {
+    await queueDelete(b.dataset.chatDiscard);
+    drawChatMessages(); toast('Message discarded');
+  });
+}
+async function sendChatMessage(text, btn) {
+  const body = String(text || '').trim();
+  if (!body || !state.list) return;
+  if (body.length > 1000) { toast('Message is too long (maximum 1000 characters)'); return; }
+  const restore = btn ? setButtonBusy(btn, 'Sending…') : null;
+  if (btn && !restore) return;
+  const item = {
+    kind: 'chat', client_uuid: newClientUuid(), list_id: state.list.list.id,
+    list_name: state.list.list.name, user_id: state.me.id, body,
+    created_at: Date.now(), status: isOnline() ? 'sending' : 'waiting',
+  };
+  await queuePut(item);
+  const input = document.getElementById('chat-input');
+  if (input) { input.value = ''; input.dispatchEvent(new Event('input')); }
+  drawChatMessages({ scrollBottom: true });
+  try {
+    if (isOnline()) await syncPending();
+  } finally {
+    if (restore && document.body.contains(btn)) restore();
+    drawChatMessages({ scrollBottom: true });
+  }
+}
+function bindChatComposer() {
+  const input = document.getElementById('chat-input');
+  const send = document.getElementById('chat-send');
+  if (!input || !send) return;
+  const sync = () => {
+    const count = document.getElementById('chat-count');
+    if (count) count.textContent = `${input.value.length}/1000`;
+    send.disabled = !input.value.trim();
+    input.style.height = 'auto';
+    input.style.height = Math.min(120, input.scrollHeight) + 'px';
+  };
+  input.oninput = sync; sync();
+  send.onclick = () => sendChatMessage(input.value, send);
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatMessage(input.value, send); }
+  };
+  bindChatMessageButtons();
+  requestAnimationFrame(() => scrollAppTo(document.body.scrollHeight));
+  if (state.chat.listId !== state.list.list.id || (!state.chat.messages.length && !state.chat.loading)) {
+    loadChatMessages(state.list.list.id).catch(() => {});
+  }
+  scheduleChatPolling();
+}
+function updateChatBadgesDom() {
+  const total = chatUnreadTotal();
+  document.querySelectorAll('[data-nav="lists"] .navbadge').forEach((el) => {
+    el.textContent = total > 9 ? '9+' : String(total);
+    el.style.display = total ? '' : 'none';
+  });
+}
+function showChatBanner(message) {
+  if (!message || chatSeenBannerIds.has(message.id)) return;
+  if (state.tab === 'list' && state.listTab === 'chat'
+    && state.list?.list?.id === message.list_id) return;
+  chatSeenBannerIds.add(message.id);
+  document.getElementById('chat-banner')?.remove();
+  const el = document.createElement('button');
+  el.type = 'button'; el.id = 'chat-banner'; el.className = 'chat-banner';
+  el.innerHTML = `${avatar(message.sender_name || '?')}
+    <span class="chat-banner-main"><b>${esc(message.sender_name || 'Someone')} · ${esc(message.list_name || 'List')}</b>
+    <small>${esc(message.body)}</small></span><span aria-hidden="true">›</span>`;
+  el.onclick = () => { el.remove(); openChat(message.list_id).catch(() => toast('Could not open chat')); };
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 5000);
+}
+async function pollChatNotifications({ banner = true } = {}) {
+  if (!state.me || !isOnline() || document.visibilityState !== 'visible') return null;
+  const data = await api(`/api/chat/notifications?after=${state.chatBannerCursor || 0}`, { fresh: true });
+  let changed = false;
+  for (const summary of data.lists || []) {
+    const before = JSON.stringify(chatSummaryForList(summary.list_id));
+    applyChatSummary(summary.list_id, summary);
+    if (before !== JSON.stringify(chatSummaryForList(summary.list_id))) changed = true;
+  }
+  const fresh = [...(data.new_messages || [])]
+    .sort((a, b) => a.created_at - b.created_at);
+  if (fresh.length) {
+    state.chatBannerCursor = Math.max(state.chatBannerCursor || 0,
+      ...fresh.map((m) => Number(m.created_at || 0)));
+    if (banner) showChatBanner(fresh[fresh.length - 1]);
+  }
+  saveSnapshot();
+  const active = document.activeElement;
+  const typing = active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName);
+  if (changed && !typing && !sheetIsOpen()
+    && !(state.tab === 'list' && state.listTab === 'chat')) render();
+  else updateChatBadgesDom();
+  return data;
+}
+function scheduleChatPolling() {
+  clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer);
+  if (!state.me) return;
+  const visible = document.visibilityState === 'visible';
+  if (!visible || !isOnline()) return;
+  if (state.tab === 'list' && state.listTab === 'chat' && state.list) {
+    chatPollTimer = setTimeout(async () => {
+      chatPollCount++;
+      try {
+        // Har 4th poll latest page: dusro ke delete bhi dikh jayein.
+        await loadChatMessages(state.list.list.id,
+          chatPollCount % 4 === 0 ? {} : { after: true });
+      } catch {}
+      scheduleChatPolling();
+    }, 5000);
+  } else {
+    chatBadgeTimer = setTimeout(async () => {
+      try { await pollChatNotifications(); } catch {}
+      scheduleChatPolling();
+    }, chatUnreadTotal() ? 30000 : 60000);
+  }
+}
+
 
 // Category suggestion — same keyword rules as server (money.js)
 const CAT_WORDS = [
@@ -904,11 +1322,16 @@ async function boot() {
   // SW register/update pehle paint ke baad: boot ko slow nahi karega.
   setTimeout(() => registerServiceWorker(), 1200);
   const pendingReady = loadPendingQueue().catch(() => {});
-  window.addEventListener('online', () => { state.online = true; toast('Back online — syncing…'); render(); syncPending(); checkForAppUpdate({ force: true }); });
-  window.addEventListener('offline', () => { state.online = false; render(); });
+  window.addEventListener('online', () => { state.online = true; toast('Back online — syncing…'); render(); syncPending(); pollChatNotifications().catch(() => {}); scheduleChatPolling(); checkForAppUpdate({ force: true }); });
+  window.addEventListener('offline', () => { state.online = false; scheduleChatPolling(); render(); });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { syncPending(); checkForAppUpdate(); }
-    else { saveRoute(); flushSnapshot(); }
+    if (document.visibilityState === 'visible') {
+      syncPending();
+      if (state.tab === 'list' && state.listTab === 'chat' && state.list) {
+        loadChatMessages(state.list.list.id, { after: true }).catch(() => {});
+      } else pollChatNotifications().catch(() => {});
+      scheduleChatPolling(); checkForAppUpdate();
+    } else { clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer); saveRoute(); flushSnapshot(); }
   });
   window.addEventListener('pagehide', () => { saveRoute(); flushSnapshot(); });
   let scrollSaveTimer = null;
@@ -933,7 +1356,7 @@ async function boot() {
     state.friends = snap.friends || null; state.activity = snap.activity || null;
     state.allDetails = Object.values(state.listCache);
     state.googleLogin = !!snap.googleLogin; state.emailReset = !!snap.emailReset; state.androidDriveUrl = snap.androidDriveUrl || '';
-    applyRoute(savedRoute, { fromSnapshot: true });
+    applyRoute(savedRoute, { fromSnapshot: true }); initChatBannerCursor();
     render();
     restoreScrollIfPending();
   }
@@ -950,7 +1373,7 @@ async function boot() {
     const [data] = await Promise.all([api('/api/bootstrap'), pendingReady]); // config + user + lists, queue ke saath parallel
     state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true; state.androidDriveUrl = data.android_drive_url || '';
     state.me = data.user;
-    state.lists = data.lists;
+    state.lists = data.lists; initChatBannerCursor();
     seedGetCache('/api/lists', { lists: data.lists });
     if (state.joinToken) { await doJoin(); await loadLists(); }
     else {
@@ -983,7 +1406,8 @@ async function boot() {
     routeRestoring = false;
     render(); saveSnapshot();
     restoreScrollIfPending();
-    syncPending();
+    syncPending(); scheduleChatPolling();
+    pollChatNotifications({ banner: false }).catch(() => {});
     lastUpdateCheckAt = Date.now(); // bootstrap ne version de diya; dobara /api/config nahi
     noteServerVersion(data.version);
   } catch (e) {
@@ -1290,8 +1714,8 @@ function render() {
     plus: navIcon('<path d="M12 5v14M5 12h14"/>'),
     camera: navIcon('<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h1.2l1.5-2h7.6l1.5 2h1.2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/>'),
   };
-  const navItem = (tab, label, badge = 0) => `
-      <button class="navitem ${on(tab)}" data-nav="${tab}"${on(tab) ? ' aria-current="page"' : ''} aria-label="${label}${badge ? `, ${badge} pending request${badge === 1 ? '' : 's'}` : ''}">
+  const navItem = (tab, label, badge = 0, badgeLabel = 'pending request') => `
+      <button class="navitem ${on(tab)}" data-nav="${tab}"${on(tab) ? ' aria-current="page"' : ''} aria-label="${label}${badge ? `, ${badge} ${badgeLabel}${badge === 1 ? '' : 's'}` : ''}">
         <span class="navicon">${NAV_ICONS[tab]}${badge ? `<span class="navbadge">${badge > 9 ? '9+' : badge}</span>` : ''}</span>
         <span class="navlabel">${label}</span>
       </button>`;
@@ -1311,7 +1735,7 @@ function render() {
   const updateBar = state.updateVersion
     ? `<div class="updatebar"><span>✨ New version available</span><button type="button" id="update-refresh-btn" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>${state.refreshing ? '⟳ Refreshing…' : '⟳ Refresh'}</button></div>` : '';
   const html = `<div class="wrap">${offlineBar}${updateBar}${pendingBar}${body}</div>${addBar}
-    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists')}${navItem('friends', 'Friends', state.friends?.incoming?.length || 0)}
+    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists', chatUnreadTotal(), 'unread message')}${navItem('friends', 'Friends', state.friends?.incoming?.length || 0)}
       <button class="plus" id="nav-plus" aria-label="${plusContext.title}" title="${plusContext.title}">
         <span class="pluscircle">${NAV_ICONS.plus}</span><span class="pluslabel">${plusContext.label}</span>
       </button>${navItem('activity', 'Activity')}${navItem('account', 'Account')}
@@ -1332,6 +1756,7 @@ function render() {
       : state.tab === 'admin' && !state.admin ? loadAdminAccounts() : null;
     if (refresh) refresh.then(() => { if (state.tab === b.dataset.nav) render(); }).catch(() => {});
   });
+  scheduleChatPolling();
   document.getElementById('nav-plus').onclick = () => {
     // Context-aware single + : in a list = add expense, Friends = add
     // friend (focus username search), everywhere else = new list.
@@ -1489,6 +1914,12 @@ function viewLists() {
             ? '<span class="settled-badge">Settled ✓</span>'
             : `<span class="home-list-balance ${balClass(l.my_net_paise)}"><small>${l.my_net_paise > 0 ? 'You are owed' : 'You owe'}</small><b>${rs(l.my_net_paise)}</b></span>`}
         </div>
+        ${l.chat_last_message ? `<button type="button" class="home-chat-line" data-open-chat="${l.id}" aria-label="Open chat in ${esc(l.name)}${l.chat_unread_count ? `, ${l.chat_unread_count} unread` : ''}">
+          <span class="home-chat-ic" aria-hidden="true">💬</span>
+          <span class="home-chat-text"><b>${esc(l.chat_last_message.sender_id === state.me.id ? 'You' : displayFirstName(l.chat_last_message.sender_name || 'Someone'))}:</b> ${esc(l.chat_last_message.body)}</span>
+          <span class="home-chat-time">${esc(window.TKActivity ? window.TKActivity.relativeTime(l.chat_last_message.created_at) : '')}</span>
+          ${chatBadgeHtml(l.chat_unread_count)}
+        </button>` : ''}
         <div class="home-list-stats">
           <span>Total <b>${rs(l.total_spent_paise)}</b></span>
           <span>Spent by you <b>${rs(l.spent_by_me_paise || 0)}</b></span>
@@ -1522,13 +1953,14 @@ function viewList() {
   const myNet = d.balances.find((b) => b.member_id === state.me.id)?.net_paise || 0;
   const total = d.entries.filter((e) => e.type === 'expense').reduce((s, e) => s + e.amount_paise, 0);
   const pendingMine = d.settlements.filter((s) => s.status === 'paid' && s.to_id === state.me.id);
-  const sub = { balance: 'Settle up', insights: 'Insights', history: 'History', search: 'Search' }[state.listTab];
+  const sub = { balance: 'Settle up', insights: 'Insights', history: 'History', search: 'Search', chat: 'Chat' }[state.listTab];
   let inner = '';
   if (state.listTab === 'entries') inner = viewEntries(d, false);
   else if (state.listTab === 'search') inner = viewEntries(d, true);
   else if (state.listTab === 'balance') inner = viewBalance(d);
   else if (state.listTab === 'insights') inner = viewInsights(d);
   else if (state.listTab === 'history') inner = viewHistory(d);
+  else if (state.listTab === 'chat') inner = viewChat(d);
   const menu = state.menuOpen ? `
     <div class="menu" id="overflow-menu">
       <button data-menu="invite">🔗 Invite link / QR</button>
@@ -1540,6 +1972,15 @@ function viewList() {
         ? '<button data-menu="delete" class="danger-item">🗑️ Delete list</button>'
         : '<button data-menu="leave" class="danger-item">🚪 Leave list</button>'}
     </div>` : '';
+  if (state.listTab === 'chat') {
+    return `
+    <div class="stickyhead list-sticky chat-sticky"><div class="topline settle-topline">
+      <button class="iconcircle" id="back-entries" aria-label="Back to expenses">←</button>
+      <span class="settle-title"><b>Chat</b><span aria-hidden="true">·</span><span class="settle-list-name">${esc(d.list.name)}</span></span>
+      <span class="chat-member-count">${d.members.length} ${d.members.length === 1 ? 'member' : 'members'}</span>
+    </div></div>
+    ${inner}`;
+  }
   if (state.listTab === 'balance') {
     return `
     <div class="stickyhead list-sticky settle-sticky"><div class="topline settle-topline">
@@ -1567,9 +2008,10 @@ function viewList() {
       <button type="button" class="refresh-app-btn refresh-icon" aria-label="Refresh app" title="Refresh" ${state.refreshing ? 'disabled aria-busy="true"' : ''}>⟳</button>
     </div>
     ${pendingMine.length ? `<div class="note compact-note">💸 ${pendingMine.length} payment(s) waiting for your confirmation — tap <b>Settle up</b>.</div>` : ''}
-    <div class="mainbtns mainbtns-3">
+    <div class="mainbtns mainbtns-4">
       <button class="btn secondary" id="search-btn">🔍 Search</button>
       <button class="btn" id="settle-btn">Settle up</button>
+      <button class="btn secondary chat-open-btn" id="chat-btn">💬 Chat${chatBadgeHtml(chatSummaryForList(d.list.id).unread_count, 'inline')}</button>
       <button class="btn secondary category-filter-btn ${state.categoryFilter ? 'active' : ''}" id="category-filter-btn" aria-haspopup="dialog">${state.categoryFilter ? `${CAT_ICON[state.categoryFilter] || '🧾'} ${esc(CAT_LABEL[state.categoryFilter] || state.categoryFilter)}` : 'Category'} <span aria-hidden="true">▾</span></button>
     </div>
     ${state.categoryFilter ? (() => { const st = window.TKCategoryFilter?.categoryStats(d.entries).find((x) => x.category === state.categoryFilter); return `<div class="filter-chip-row"><button type="button" class="filter-chip" id="clear-category-filter">${CAT_ICON[state.categoryFilter] || '🧾'} ${esc(CAT_LABEL[state.categoryFilter] || state.categoryFilter)}${st ? ` · ${st.count} · ${rs(st.total_paise)}` : ''} <b>✕ Clear</b></button></div>`; })() : ''}
@@ -2064,11 +2506,13 @@ function openAddFriendToListSheet(friendId, friendName) {
       : '<p class="muted">Create a list first from the Lists tab.</p>'}`);
   document.getElementById('sheet-x').onclick = closeSheet;
   document.querySelectorAll('[data-add-to-list]').forEach((b) => b.onclick = async () => {
+    const restore = setButtonBusy(b, 'Adding…');
+    if (!restore) return;
     try {
       await api(`/api/lists/${b.dataset.addToList}/members`, { method: 'POST', body: { user_id: friendId } });
       closeSheet(); toast(`${friendName} added — the list now shows in their Lists`);
       await loadLists(); render();
-    } catch (e) { toast(e.message); }
+    } catch (e) { restore(); toast(e.message); }
   });
 }
 
@@ -2094,17 +2538,28 @@ function openListMembersSheet() {
     </div>
     <p class="muted">Added people see this list immediately in their Lists — no link needed.</p>`);
   document.getElementById('sheet-x').onclick = closeSheet;
-  const add = async (body) => {
+  const add = async (body, btn) => {
+    const restore = setButtonBusy(btn, 'Adding…');
+    if (!restore) return;
+    const others = [...document.querySelectorAll('[data-add-member], #add-member-btn')].filter((x) => x !== btn);
+    const input = document.getElementById('add-member-q');
+    others.forEach((x) => { x.disabled = true; });
+    if (input) input.disabled = true;
     try {
       const { member } = await api(`/api/lists/${d.list.id}/members`, { method: 'POST', body });
       closeSheet(); toast(`${member.name} added to ${d.list.name}`);
       await openList(d.list.id); render();
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      restore();
+      others.forEach((x) => { x.disabled = false; });
+      if (input) input.disabled = false;
+      toast(e.message);
+    }
   };
-  document.querySelectorAll('[data-add-member]').forEach((b) => b.onclick = () => add({ user_id: b.dataset.addMember }));
-  document.getElementById('add-member-btn').onclick = () => {
+  document.querySelectorAll('[data-add-member]').forEach((b) => b.onclick = () => add({ user_id: b.dataset.addMember }, b));
+  document.getElementById('add-member-btn').onclick = (e) => {
     const q = document.getElementById('add-member-q').value.trim();
-    if (q) add({ username: q });
+    if (q) add({ username: q }, e.currentTarget);
   };
 }
 
@@ -2430,9 +2885,16 @@ function bindView() {
     try { await openList(id); render(); }
     catch { state.tab = 'lists'; render(); toast('Offline — this list was not loaded on this phone yet'); }
   });
-  on('back-lists', () => { state.tab = 'lists'; state.list = null; render(); loadLists().then(render).catch(() => {}); });
+  on('back-lists', () => { state.tab = 'lists'; state.list = null; render(); scheduleChatPolling(); loadLists().then(render).catch(() => {}); });
   on('scan-btn', () => chooseScanSource((file) => openEntrySheet(null, file)));
   on('search-btn', () => { state.listTab = 'search'; render(); document.getElementById('search')?.focus(); });
+  on('chat-btn', () => openChat(state.list.list.id).catch((e) => toast(e.message)));
+  $app.querySelectorAll('[data-open-chat]').forEach((el) => el.onclick = async (e) => {
+    e.preventDefault(); e.stopPropagation();
+    try { await openChat(el.dataset.openChat); }
+    catch { toast('Offline — this list was not loaded on this phone yet'); }
+  });
+  if (state.tab === 'list' && state.listTab === 'chat') bindChatComposer();
   on('settle-btn', () => { state.listTab = 'balance'; render(); });
   on('category-filter-btn', openCategoryFilterPicker);
   on('clear-category-filter', () => { state.categoryFilter = ''; state.searchCat = ''; render(); });
@@ -2442,7 +2904,7 @@ function bindView() {
     state.listTab = 'entries';
     render();
   });
-  on('back-entries', () => { state.listTab = 'entries'; state.menuOpen = false; render(); });
+  on('back-entries', () => { state.listTab = 'entries'; state.menuOpen = false; render(); scheduleChatPolling(); });
   on('menu-btn', () => { state.menuOpen = !state.menuOpen; render(); });
   $app.querySelectorAll('[data-menu]').forEach((b) => b.onclick = () => {
     const k = b.dataset.menu; state.menuOpen = false;
@@ -2598,6 +3060,9 @@ function bindView() {
   const friendSearch = async () => {
     const q = document.getElementById('friend-q')?.value.trim();
     if (!q) return;
+    const btn = document.getElementById('friend-search-btn');
+    const restore = setButtonBusy(btn, 'Searching…');
+    if (btn && !restore) return;
     state.friendQ = q;
     try { state.friendSearch = await api('/api/friends/search?username=' + encodeURIComponent(q)); }
     catch (e) { state.friendSearch = { error: e.message }; }
@@ -2606,22 +3071,27 @@ function bindView() {
   on('friend-search-btn', friendSearch);
   const fq = document.getElementById('friend-q');
   if (fq) fq.onkeydown = (e) => { if (e.key === 'Enter') friendSearch(); };
-  const friendAction = async (fn, msg) => {
+  const friendAction = async (fn, msg, btn, busyLabel) => {
+    const restore = btn ? setButtonBusy(btn, busyLabel || 'Working…') : null;
+    if (btn && !restore) return;
+    // Saath wale Accept/Reject bhi band, taaki do action ek saath na chalein.
+    const siblings = btn ? [...btn.closest('.personactions, .friend-search-note')?.querySelectorAll('button') || []].filter((x) => x !== btn) : [];
+    siblings.forEach((x) => { x.disabled = true; });
     try { await fn(); await loadFriends(); render(); if (msg) toast(msg); }
-    catch (e) { toast(e.message); }
+    catch (e) { if (restore) restore(); siblings.forEach((x) => { x.disabled = false; }); toast(e.message); }
   };
   $app.querySelectorAll('[data-friend-req]').forEach((b) => b.onclick = () =>
     friendAction(async () => {
       const r = await api('/api/friends/request', { method: 'POST', body: { username: b.dataset.friendReq } });
       state.friendSearch = { user: r.user, relation: r.status === 'accepted' ? 'friend' : 'pending_out' };
-    }, 'Friend request sent'));
+    }, 'Friend request sent', b, 'Sending…'));
   $app.querySelectorAll('[data-friend-accept]').forEach((b) => b.onclick = () =>
     friendAction(async () => {
       await api(`/api/friends/${b.dataset.friendAccept}/accept`, { method: 'POST', body: {} });
       state.friendSearch = null;
-    }, 'Friend added ✓'));
+    }, 'Friend added ✓', b, 'Accepting…'));
   $app.querySelectorAll('[data-friend-reject]').forEach((b) => b.onclick = () =>
-    friendAction(() => api(`/api/friends/${b.dataset.friendReject}/reject`, { method: 'POST', body: {} }), 'Request rejected'));
+    friendAction(() => api(`/api/friends/${b.dataset.friendReject}/reject`, { method: 'POST', body: {} }), 'Request rejected', b, 'Rejecting…'));
   $app.querySelectorAll('[data-friend-remove]').forEach((b) => b.onclick = async () => {
     closeOpenMenus();
     if (!await confirmDialog({ title: 'Remove this friend?',
@@ -2712,7 +3182,7 @@ function bindView() {
   };
   on('logout', async () => {
     await api('/api/logout', { method: 'POST', body: {} }).catch(() => {});
-    state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+    state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; state.chat = { listId: null, messages: [], loading: false, error: '', hasMore: false }; clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer); document.getElementById('chat-banner')?.remove(); lastRenderedHtml = ''; clearSnapshot(); clearRoute();
     renderAuth('login');
   });
   $app.querySelectorAll('[data-theme-pref]').forEach((b) => b.onclick = () => {
@@ -2748,7 +3218,7 @@ function bindView() {
       try {
         await api('/api/me', { method: 'DELETE', body: Object.fromEntries(new FormData(e.target)) });
         closeSheet();
-        state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; lastRenderedHtml = ''; clearSnapshot(); clearRoute();
+        state.me = null; state.list = null; state.lists = []; state.tab = 'lists'; state.listTab = 'entries'; state.listCache = {}; state.friends = null; state.activity = null; state.allDetails = []; state.menuOpen = false; state.profileEdit = false; state.accountView = ''; state.admin = null; state.adminError = ''; state.chat = { listId: null, messages: [], loading: false, error: '', hasMore: false }; clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer); document.getElementById('chat-banner')?.remove(); lastRenderedHtml = ''; clearSnapshot(); clearRoute();
         renderAuth('login', 'Your account has been deleted.');
       } catch (err) { toast(err.message); }
     };
@@ -3163,7 +3633,7 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
         <p class="upi-pin-line">
           <svg class="upi-lock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
           <span>Please verify <b>${rs(payPaise)}</b> and the receiver’s name in your UPI app before entering your PIN.</span></p>
-        <a class="btn upi-pay-btn" href="${upiLink}">Pay ${rs(payPaise)} with UPI app</a>
+        <p class="upi-scan-instruction">Scan to Pay (100% Safe)</p>
       </section>`
       : `<section class="upi-missing-card" aria-label="UPI ID missing">
          <div class="upi-missing-icon" aria-hidden="true">!</div>
@@ -3182,7 +3652,7 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
         <label for="pay-amount">Amount to pay now</label>
         <input id="pay-amount" type="number" inputmode="decimal" min="1" step="0.01"
           max="${(remainingPaise / 100).toFixed(2)}" value="${(payPaise / 100).toFixed(2)}">
-        <small class="upi-part-help">The QR code and payment button will update automatically.</small>
+        <small class="upi-part-help">The QR code will update automatically.</small>
       </div>
     </section>
     <div class="upi-mark-head"><span>Already paid?</span></div>
@@ -3290,6 +3760,7 @@ function openReceiveQrSheet(fromId, toId, amountPaise) {
       <div class="qrbox upi-qr-card" data-qr="${esc(link)}">${qrSvg(link)}</div>
       <div class="upi-id-row"><span><small>Your UPI ID</small><b>${esc(state.me.upi_id)}</b></span>
         <button type="button" class="btn ghost upi-copy-id" id="copy-upi-id">Copy</button></div>
+      <p class="upi-scan-instruction">Scan to Pay (100% Safe)</p>
       <p class="muted upi-after-note">After they pay and mark it as paid, please confirm receipt on the Settle up screen.</p>
       <div class="btnrow upi-receive-actions">
         <button class="btn secondary" id="copy-recv-amount">Copy amount</button>

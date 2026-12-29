@@ -13,7 +13,7 @@ DB_ID = re.search(r'database_id\s*=\s*"([^"]+)"', open(os.path.join(ROOT, "wrang
 # password_reset_tokens deliberately excluded: short-lived secrets, no restore value.
 TABLES = ["users", "sessions", "rate_limits", "lists", "list_members",
           "entries", "entry_splits", "settlements", "history", "friendships",
-          "entry_photos"]
+          "entry_photos", "chat_messages", "chat_reads"]
 
 
 def execute(code):

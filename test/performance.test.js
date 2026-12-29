@@ -6,7 +6,7 @@ import worker from '../src/worker.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number']) {
+  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat']) {
     db.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'));
   }
   let queries = 0;
@@ -70,7 +70,7 @@ test('activity: ek endpoint, list detail parallel, query count kam', async () =>
   assert.equal(detail.status, 200);
   assert.equal(detail.data.entries.length, 5);
   assert.equal(detail.data.entries[0].splits.length, 2);
-  assert.ok(count() <= 7, `detail queries=${count()}`); // auth + 6 parallel
+  assert.ok(count() <= 8, `detail queries=${count()}`); // auth + 7 parallel (chat summary included)
   assert.ok(detailMs < 500, `detail ${detailMs}ms`);
   console.log(`perf local: activity ${activityMs.toFixed(1)}ms, detail ${detailMs.toFixed(1)}ms`);
 });
@@ -79,8 +79,8 @@ test('perf markers: cache, instant open, lazy precache band, version', () => {
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   const workerSrc = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("VERSION = 'ss-v1.12.33'"));
-  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.33'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.34'"));
+  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.34'"));
   assert.ok(app.includes('GET_CACHE_TTL_MS = 15000'));
   assert.ok(app.includes('invalidateGetCache'));
   assert.ok(app.includes("api('/api/activity')"));

@@ -7,10 +7,12 @@ signup. No ads, no Premium paywall, no payment gateway — UPI settlement via
 QR + `upi://` deep link, money moves bank-to-bank outside the app.
 
 **Status: LIVE at https://travel-khata.wingames.workers.dev
-(live version `tk-v1.12.9`, deployed+verified 2026-12-28 — newest entry first within a day, owner-only Admin accounts page (inactive until `ADMIN_EMAILS` Worker secret is set securely); tk-v1.12.8 deployed 2026-12-26 — entry photo icon, expanded categories, Save pill, category-on-save, fast duplicate-safe save, 2-year inactive-account deletion (migration `0009_last_active.sql` + daily cron 04:20 IST, existing users' clock starts at migration), sign-in inactivity warning + iPhone/Android shortcut guide, Android APK Drive-download section (sign-in + Account, `ANDROID_APK_DRIVE_URL` set 2026-12-26 to owner's Drive link for `SabkaSplit.apk` 809KB v1.1.0, verified public with Download shown); migration `0009_last_active.sql` applied live 2026-12-26, cron `50 22 * * *` UTC = 04:20 IST set live; migration `0008_entry_photos.sql` applied live earlier). Google sign-in code is live
-but NOT configured yet (no OAuth client/secrets) — button shows "Google
-login coming soon" until `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` Worker
-secrets are set (steps below).**
+(live version `ss-v1.12.34`, deployed 2026-12-29; Google login active and
+consent screen In production). `ss-v1.12.34` adds busy Add/Accept states, replaces the UPI-app Pay button with
+“Scan to Pay (100% Safe)”, and adds per-list text chat with in-app
+notifications only on the home list card, list Chat badge, app-open banner,
+and footer Lists badge — chat does not create Activity/History entries.
+Migration `migrations/0011_list_chat.sql` applied live 2026-12-29 before deploy.**
 
 ## Repository notes
 
@@ -30,8 +32,9 @@ secrets are set (steps below).**
 - **Frontend** (`public/`) — vanilla JS SPA, English UI, compact header, icon-orange identity,
   dark mode, mobile bottom bar, PWA manifest + service worker
   (`public/sw.js`, cache version matches app version — bump on every shell change).
-- **D1** (`migrations/0001_init.sql`) — users, sessions, rate_limits, lists,
-  list_members, entries, entry_splits, settlements, history.
+- **D1** (migrations in `migrations/`) — users, sessions, rate_limits, lists,
+  list_members, entries, entry_splits, settlements, history, receipt photos,
+  and chat_messages/chat_reads.
 - **Money** (`src/money.js`) — integer paise only. Equal/shares/percent use
   deterministic largest-remainder rounding; exact must sum to the amount.
   Balances zero-sum; settlement = greedy minimum transactions.

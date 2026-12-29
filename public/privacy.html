@@ -6,10 +6,18 @@
 
 <h2>What we store</h2>
 <p>Your name, email address, username, optional UPI ID and optional mobile number, and the lists, expenses,
-income, transfers, settlements, friends and history you create in the app.
+income, transfers, settlements, friends, history and list chat messages you create in the app.
 Passwords are stored only as a one-way hash (PBKDF2); we cannot read your password.
 If you sign in with Google (when available), we store your Google account ID,
 verified email and name.</p>
+<h2>List chat</h2>
+<p>Each list has a text chat visible only to that list's members. Messages are
+stored on Cloudflare so members can read them later and see unread badges inside
+the app. You can delete your own messages; the list owner can delete any message
+in their list. Deleting a message erases its text. Deleting your account erases
+the text of messages you sent. Deleting a list deletes its chat. Chat messages
+are included in your data export. There is no phone push notification for chat;
+unread badges and banners appear only inside the app.</p>
 <h2>Receipt scanning</h2>
 <p>Bill scanning (OCR) happens on your phone. If you attach a receipt photo to an
 entry, a compressed copy (maximum 20KB, location/metadata removed) is stored with
@@ -27,7 +35,7 @@ your own WhatsApp account only when you tap the button.</p>
 <p>No ads. No selling or renting your data. No tracking for advertising.
 We use one essential session cookie to keep you signed in; no marketing cookies.</p>
 <h2>Who can see your data</h2>
-<p>Members of a list can see that list's entries, balances and member
+<p>Members of a list can see that list's entries, balances, chat messages and member
 names/usernames/UPI IDs and, for settlement reminders, mobile numbers. Anyone with a list invite link can join that list, so
 share links only with your people; the list owner can rotate the link.
 Friend search works by exact username only — there is no public directory.</p>
@@ -43,7 +51,7 @@ deletes that list for everyone.</p>
 <h2>Inactive accounts</h2>
 <p>We record the date you last used the app. <b>Accounts inactive for 2 years
 are deleted with their data:</b> your name, email, username, UPI ID, mobile number, login,
-friends and receipt photos you uploaded are erased, lists only you are in are
+friends, chat message text you sent and receipt photos you uploaded are erased, lists only you are in are
 deleted, and shared lists keep an anonymous "Deleted user" placeholder so other
 members' balances stay correct. Signing in resets the 2-year clock. Export your
 data from Account before then if you need a copy.</p>

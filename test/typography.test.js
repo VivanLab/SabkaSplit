@@ -23,7 +23,7 @@ test('typography: Inter self-hosted subsets + Noto Devanagari + system fallback'
 });
 
 test('typography: text cut nahi — wrap rules, category button ellipsis gaya', () => {
-  assert.match(css, /\.mainbtns-3 \.btn\{white-space:normal;overflow:visible/);
+  assert.match(css, /\.mainbtns-4 \.btn\{white-space:normal;overflow:visible/);
   assert.match(css, /\.filter-chip\{white-space:normal;overflow:visible/);
   assert.match(css, /\.listhead \.members,\.subline[^}]*white-space:normal;overflow:visible/);
   assert.match(css, /overflow-wrap:anywhere/);
@@ -32,7 +32,7 @@ test('typography: text cut nahi — wrap rules, category button ellipsis gaya', 
 
 test('footer: exact sequence Lists Friends + Activity Account, 5 barabar column', () => {
   const nav = app.slice(app.indexOf('<nav class="bottombar floating-nav"'));
-  const order = ["navItem('lists', 'Lists')", "navItem('friends', 'Friends'", 'id="nav-plus"',
+  const order = ["navItem('lists', 'Lists', chatUnreadTotal()", "navItem('friends', 'Friends'", 'id="nav-plus"',
     "navItem('activity', 'Activity')", "navItem('account', 'Account')"];
   let last = -1;
   for (const marker of order) {

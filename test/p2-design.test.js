@@ -107,7 +107,7 @@ test('p2 UPI sheet: big amount+receiver, QR card, PIN line, part payment, Pay vs
   for (const x of ['upi-hero', 'Remaining to pay', 'upi-hero-amt">${rs(remainingPaise)}',
     'upi-hero-to', 'avatar(to?.name', 'qrbox upi-qr-card', 'data-qr="${esc(upiLink)}"',
     'upi-pin-line', 'before entering your PIN', '<b>${esc(to.upi_id)}</b>',
-    'class="btn upi-pay-btn" href="${upiLink}">Pay ${rs(payPaise)} with UPI app</a>',
+    '<p class="upi-scan-instruction">Scan to Pay (100% Safe)</p>',
     'id="pay-amount-toggle"', 'Change amount for part payment', 'Pay less than the full remaining amount',
     'id="pay-amount-wrap"', 'id="pay-amount"', 'type="number" inputmode="decimal"',
     'upi-mark-head', 'Already paid?', 'class="btn secondary upi-mark-paid" id="mark-paid"',
@@ -121,13 +121,13 @@ test('p2 UPI sheet: big amount+receiver, QR card, PIN line, part payment, Pay vs
     'partWrap.hidden = !open']) assert.ok(v.includes(x), x);
   // part amount default band, badla hua amount khula dikhe
   assert.ok(v.includes('const partOpen = payPaise !== remainingPaise;'));
-  for (const x of ['.upi-hero{', '.upi-hero-amt{', '.upi-pin-line{', '.upi-pay-btn{',
-    '.upi-part-toggle{', '.upi-mark-paid{', 'border:1.5px solid var(--brand)'])
+  for (const x of ['.upi-hero{', '.upi-hero-amt{', '.upi-pin-line{',
+    '.upi-part-toggle{', '.upi-mark-paid{', '.upi-scan-instruction{', 'border:1.5px solid var(--brand)'])
     assert.ok(css.includes(x), x);
 });
 
-test('p2 version ss-v1.12.33, no-cut widths, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.33'"));
+test('p2 version ss-v1.12.34, no-cut widths, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.34'"));
   assert.ok(css.includes('ss-v1.12.27 P2 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));
