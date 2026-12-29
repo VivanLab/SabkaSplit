@@ -122,8 +122,26 @@
     });
   }
 
+  // WhatsApp number normalize: India 10-digit (optional 0/91) ya
+  // international +countrycode. Galat par null (button nahi banega).
+  function normalizeMobileNumber(value) {
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+    let v = raw.replace(/[\s().-]/g, '');
+    if (v.startsWith('00')) v = '+' + v.slice(2);
+    if (/^[6-9]\d{9}$/.test(v)) v = '+91' + v;
+    else if (/^0[6-9]\d{9}$/.test(v)) v = '+91' + v.slice(1);
+    else if (/^91[6-9]\d{9}$/.test(v)) v = '+' + v;
+    return /^\+[1-9]\d{7,14}$/.test(v) ? v : null;
+  }
+  function whatsappLink(mobileNumber, message) {
+    const normalized = normalizeMobileNumber(mobileNumber);
+    if (!normalized) return null;
+    return `https://wa.me/${normalized.slice(1)}?text=${encodeURIComponent(String(message || ''))}`;
+  }
+
   return {
-    validUpiId, heroState, amountSizeClass, settlementAction,
+    validUpiId, normalizeMobileNumber, whatsappLink, heroState, amountSizeClass, settlementAction,
     sortPayments, sortMemberBalances, balanceBarPercent, donutSegments,
   };
 });

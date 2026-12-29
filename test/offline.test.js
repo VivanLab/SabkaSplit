@@ -6,7 +6,7 @@ import worker from '../src/worker.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql', '0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql']) {
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql', '0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql', '0010_mobile_number.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -88,6 +88,6 @@ test('frontend offline queue: IndexedDB, auto-sync triggers, pending UI, no sile
     'Creating a list', 'Settling up',
   ]) assert.ok(app.includes(marker), 'missing marker: ' + marker);
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /ss-v1.12.31/);
+  assert.match(sw, /ss-v1.12.33/);
   assert.match(sw, /receipt\.js/);
 });

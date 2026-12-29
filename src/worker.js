@@ -15,7 +15,7 @@ import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, C
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'ss-v1.12.31';
+const APP_VERSION = 'ss-v1.12.33';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -208,7 +208,7 @@ async function currentUser(request, env) {
   const match = cookie.match(/tk_session=([^;]+)/);
   if (!match) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.name, u.email, u.upi_id, u.google_sub, u.username, u.last_active_at
+    `SELECT u.id, u.name, u.email, u.upi_id, u.mobile_number, u.google_sub, u.username, u.last_active_at
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`).bind(await sha256Hex(match[1]), now()).first();
   if (row && (!row.last_active_at || now() - row.last_active_at > ACTIVITY_TOUCH_MS)) {
@@ -223,6 +223,7 @@ const adminEmails = (env) => new Set(String(env?.ADMIN_EMAILS || '')
 const isAdminUser = (env, u) => Boolean(u?.email && adminEmails(env).has(String(u.email).toLowerCase()));
 const publicUser = (u, env) => ({
   id: u.id, name: u.name, email: u.email, upi_id: u.upi_id || null,
+  mobile_number: u.mobile_number || null,
   username: u.username || null,
   google: Boolean(u.google_sub),
   is_admin: isAdminUser(env, u),
@@ -266,7 +267,7 @@ async function eraseAccount(env, userId) {
     env.DB.prepare(
       `UPDATE users SET name = 'Deleted user',
          email = 'deleted-' || id || '@deleted.travelkhata.invalid',
-         password_hash = ?, recovery_hash = ?, upi_id = NULL,
+         password_hash = ?, recovery_hash = ?, upi_id = NULL, mobile_number = NULL,
          username = NULL, google_sub = NULL, last_active_at = NULL
        WHERE id = ?`).bind(GOOGLE_ONLY, GOOGLE_ONLY, userId),
   ]);
@@ -563,6 +564,18 @@ async function googleCallback(request, env, url) {
   headers.append('set-cookie', await createSession(env, user.id));
   return new Response(null, { status: 302, headers });
 }
+// Optional WhatsApp number: India 10-digit (optional 0/91) or full
+// international +countrycode. Stored only as +digits (E.164-like).
+function normalizeMobileNumber(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  let v = raw.replace(/[\s().-]/g, '');
+  if (v.startsWith('00')) v = '+' + v.slice(2);
+  if (/^[6-9]\d{9}$/.test(v)) v = '+91' + v;
+  else if (/^0[6-9]\d{9}$/.test(v)) v = '+91' + v.slice(1);
+  else if (/^91[6-9]\d{9}$/.test(v)) v = '+' + v;
+  return /^\+[1-9]\d{7,14}$/.test(v) ? v : undefined;
+}
 const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const validUpi = (u) => !u || validUpiId(u);
 
@@ -577,9 +590,12 @@ async function requireMember(env, listId, userId) {
   return row || null;
 }
 
-async function listMembers(env, listId) {
+async function listMembers(env, listId, { includeMobile = true } = {}) {
+  // Mobile sirf shared-list members ko settlement reminder ke liye;
+  // export me dusre members ka number nahi jata.
+  const mobileCol = includeMobile ? 'u.mobile_number,' : 'NULL AS mobile_number,';
   const { results } = await env.DB.prepare(
-    `SELECT u.id, u.name, u.email, u.upi_id, u.username, m.role FROM list_members m JOIN users u ON u.id = m.user_id
+    `SELECT u.id, u.name, u.email, u.upi_id, ${mobileCol} u.username, m.role FROM list_members m JOIN users u ON u.id = m.user_id
      WHERE m.list_id = ? ORDER BY m.joined_at`).bind(listId).all();
   return results;
 }
@@ -731,7 +747,7 @@ async function handleApi(request, env, url) {
       .bind(userId, name, email, await hashPassword(password), await hashPassword(recoveryCode), upiId, username, now(), now()).run();
     const cookie = await createSession(env, userId);
     // Recovery code dikhaya jata hai SIRF EK BAAR. Email/SMS nahi hai (₹0 design).
-    return json({ user: { id: userId, name, email, upi_id: upiId, username, google: false, is_admin: isAdminUser(env, { email }) }, lists: [], ...appConfig(env), recovery_code: recoveryCode }, 201, { 'set-cookie': cookie });
+    return json({ user: { id: userId, name, email, upi_id: upiId, mobile_number: null, username, google: false, is_admin: isAdminUser(env, { email }) }, lists: [], ...appConfig(env), recovery_code: recoveryCode }, 201, { 'set-cookie': cookie });
   }
 
   if (path === '/api/login' && method === 'POST') {
@@ -741,7 +757,7 @@ async function handleApi(request, env, url) {
     // blocked ho to password verify phir bhi nahi hota.
     const [allowed, user] = await Promise.all([
       rateLimit(env, `login:${clientIp(request)}:${email}`, 10, 15 * 60 * 1000),
-      env.DB.prepare('SELECT id, name, email, upi_id, google_sub, username, password_hash, last_active_at FROM users WHERE email = ?').bind(email).first(),
+      env.DB.prepare('SELECT id, name, email, upi_id, mobile_number, google_sub, username, password_hash, last_active_at FROM users WHERE email = ?').bind(email).first(),
     ]);
     if (!allowed) {
       const rl = await env.DB.prepare('SELECT window_start FROM rate_limits WHERE key = ?')
@@ -941,14 +957,16 @@ async function handleApi(request, env, url) {
   if (path === '/api/me' && method === 'PATCH') {
     const name = String(body.name ?? me.name).trim();
     const upiId = body.upi_id === undefined ? me.upi_id : (String(body.upi_id).trim() || null);
+    const mobileNumber = body.mobile_number === undefined ? (me.mobile_number || null) : normalizeMobileNumber(body.mobile_number);
     const username = body.username === undefined ? me.username : cleanUsername(body.username);
     if (name.length < 2) return bad('Enter your name');
     if (!validUpi(upiId)) return bad('That UPI ID does not look right (e.g. name@okaxis)');
+    if (mobileNumber === undefined) return bad('That mobile number does not look right (e.g. 98765 43210 or +91 98765 43210)');
     if (!validUsername(username || '')) return bad('Username must be 3-20 characters: small letters, numbers or _');
     if (RESERVED_USERNAMES.has(username)) return bad('That username is not available', 409);
     if (await usernameTaken(env, username, me.id)) return bad('That username is taken. Try another one.', 409);
-    await env.DB.prepare('UPDATE users SET name = ?, upi_id = ?, username = ? WHERE id = ?').bind(name, upiId, username, me.id).run();
-    return json({ user: { ...publicUser(me, env), name, upi_id: upiId, username } });
+    await env.DB.prepare('UPDATE users SET name = ?, upi_id = ?, mobile_number = ?, username = ? WHERE id = ?').bind(name, upiId, mobileNumber, username, me.id).run();
+    return json({ user: { ...publicUser(me, env), name, upi_id: upiId, mobile_number: mobileNumber, username } });
   }
 
   if (path === '/api/me/password' && method === 'POST') {
@@ -977,7 +995,7 @@ async function handleApi(request, env, url) {
     for (const l of lists) {
       const [members, entries, { results: photos },
         { results: settlements }, { results: history }] = await Promise.all([
-        listMembers(env, l.id), listEntries(env, l.id),
+        listMembers(env, l.id, { includeMobile: false }), listEntries(env, l.id),
         env.DB.prepare('SELECT entry_id, mime, byte_size, width, height, data FROM entry_photos WHERE list_id = ?').bind(l.id).all(),
         env.DB.prepare('SELECT * FROM settlements WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
         env.DB.prepare('SELECT h.*, u.name AS actor_name, u.username AS actor_username FROM history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.list_id = ? ORDER BY h.created_at').bind(l.id).all(),

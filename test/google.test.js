@@ -22,6 +22,7 @@ function makeEnv(extra = {}) {
   db.exec(readFileSync(new URL('../migrations/0006_password_reset_tokens.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0008_entry_photos.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0009_last_active.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0010_mobile_number.sql', import.meta.url), 'utf8'));
   const wrap = (sql, params = []) => ({
     bind: (...p) => wrap(sql, p),
     first: async () => db.prepare(sql).get(...params) ?? null,

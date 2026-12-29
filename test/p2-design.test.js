@@ -101,17 +101,17 @@ test('p2 category filter: colored circles, count+amount, blue tick; entry picker
   assert.ok(!css.includes('.category-choice{border-radius:16px'));
 });
 
-test('p2 UPI sheet: big amount+receiver, QR card, PIN line, Amount badlo, Pay vs Mark', () => {
+test('p2 UPI sheet: big amount+receiver, QR card, PIN line, part payment, Pay vs Mark', () => {
   const v = slice('function openPaySheet(fromId, toId, remainingPaise',
     '// Receiver side: apna QR dikhao');
   for (const x of ['upi-hero', 'Remaining to pay', 'upi-hero-amt">${rs(remainingPaise)}',
     'upi-hero-to', 'avatar(to?.name', 'qrbox upi-qr-card', 'data-qr="${esc(upiLink)}"',
-    'upi-pin-line', 'before entering PIN', 'UPI ID: ${esc(to.upi_id)}',
+    'upi-pin-line', 'before entering your PIN', '<b>${esc(to.upi_id)}</b>',
     'class="btn upi-pay-btn" href="${upiLink}">Pay ${rs(payPaise)} with UPI app</a>',
-    'id="pay-amount-toggle"', 'Amount badlo', 'part payment ke liye',
+    'id="pay-amount-toggle"', 'Change amount for part payment', 'Pay less than the full remaining amount',
     'id="pay-amount-wrap"', 'id="pay-amount"', 'type="number" inputmode="decimal"',
-    'upi-mark-head', 'Paid already?', 'class="btn secondary upi-mark-paid" id="mark-paid"',
-    '✓ I have paid ${rs(payPaise)} — mark it', 'id="copy-amount"',
+    'upi-mark-head', 'Already paid?', 'class="btn secondary upi-mark-paid" id="mark-paid"',
+    '✓ I have paid ${rs(payPaise)} — mark as paid', 'id="copy-amount"',
     // payment logic/handlers/amounts untouched
     'let payPaise = remainingPaise;',
     'upiPayLink(to?.upi_id, to?.name, payPaise',
@@ -126,8 +126,8 @@ test('p2 UPI sheet: big amount+receiver, QR card, PIN line, Amount badlo, Pay vs
     assert.ok(css.includes(x), x);
 });
 
-test('p2 version ss-v1.12.31, no-cut widths, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.31'"));
+test('p2 version ss-v1.12.33, no-cut widths, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.33'"));
   assert.ok(css.includes('ss-v1.12.27 P2 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

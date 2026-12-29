@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.31';
+const VERSION = 'ss-v1.12.33';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -1499,7 +1499,7 @@ function viewLists() {
           '<button type="button" class="btn empty-state-cta" onclick="createList()">Create a list</button>')}
     ${lists.length ? `<button type="button" class="home-new-list" onclick="createList()">
       <span class="home-new-plus" aria-hidden="true">+</span>
-      <span><b>New list</b><small>Trip, home, friends — hisaab yahin se shuru karo</small></span>
+      <span><b>New list</b><small>Trip, home or friends — start a shared list</small></span>
     </button>` : ''}`;
 }
 
@@ -1756,6 +1756,9 @@ function settlementPaymentCard(d, p, pendingPaise = 0, { showList = false } = {}
   const mineCls = p.from_id === state.me.id ? 'neg' : p.to_id === state.me.id ? 'pos' : 'zero';
   const word = p.from_id === state.me.id ? 'you pay' : p.to_id === state.me.id ? 'you receive' : 'between them';
   const firstName = esc(displayFirstName(toM?.name || 'They'));
+  const fromM = d.members.find((m) => m.id === p.from_id);
+  const receiverMobile = window.TKBalances.normalizeMobileNumber(toM?.mobile_number);
+  const payerMobile = window.TKBalances.normalizeMobileNumber(fromM?.mobile_number);
   const key = `${d.list.id}|${p.from_id}|${p.to_id}|${p.amount_paise}`;
   let actionHtml = '';
   if (action.kind === 'pay-upi') {
@@ -1766,21 +1769,24 @@ function settlementPaymentCard(d, p, pendingPaise = 0, { showList = false } = {}
   } else if (action.kind === 'ask-upi') {
     actionHtml = `<span class="bal-note muted"><b>${firstName}</b> ${action.message}, so no QR can be made yet.</span>
       <span class="bal-btns">
-        <button class="btn secondary bal-btn" data-remind-upi="${key}">Remind / Ask UPI</button>
+        <button class="btn secondary bal-btn" data-remind-upi="${key}">${receiverMobile ? 'Ask on WhatsApp' : 'Remind / Ask UPI'}</button>
         <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button>
         <button class="btn ghost bal-btn" data-pay="${key}">Mark paid another way</button>
       </span>`;
   } else if (action.kind === 'show-qr') {
     actionHtml = `<span class="bal-note muted">Show your QR — they scan and pay the exact amount.</span>
       <span class="bal-btns"><button class="btn bal-btn pay-cta" data-show-qr="${key}">Show QR</button>
+      ${payerMobile ? `<button class="btn secondary bal-btn" data-whatsapp-remind="${key}">WhatsApp reminder</button>` : ''}
       <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
   } else if (action.kind === 'add-upi') {
     actionHtml = `<span class="bal-note muted">${action.message}</span>
       <span class="bal-btns"><button class="btn bal-btn pay-cta" data-add-upi="1">Add your UPI ID</button>
+      ${payerMobile ? `<button class="btn secondary bal-btn" data-whatsapp-remind="${key}">WhatsApp reminder</button>` : ''}
       <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
   } else if (action.kind === 'waiting') {
     actionHtml = `<span class="bal-note muted">${action.message}</span>
       <span class="bal-btns"><button class="btn secondary bal-btn" disabled>${action.label}</button>
+      ${p.from_id === state.me.id && receiverMobile ? `<button class="btn secondary bal-btn" data-whatsapp-remind="${key}">WhatsApp reminder</button>` : ''}
       <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
   }
   const meta = showList
@@ -1815,7 +1821,7 @@ function pendingSettlementCard(d, s, { showList = false } = {}) {
         : `<span class="muted bal-note">${s.from_id === state.me.id
           ? `Waiting for ${esc(displayFirstName(receiver?.name || 'the receiver'))} to confirm receipt.`
           : 'Waiting for the receiver to confirm.'}</span>
-          <span class="bal-btns"><button class="btn ghost bal-btn" data-copy-amount="${s.amount_paise}">Copy amount</button></span>`}
+          <span class="bal-btns">${s.from_id === state.me.id && window.TKBalances.normalizeMobileNumber(receiver?.mobile_number) ? `<button class="btn secondary bal-btn" data-whatsapp-remind="${d.list.id}|${s.from_id}|${s.to_id}|${s.amount_paise}">WhatsApp reminder</button>` : ''}<button class="btn ghost bal-btn" data-copy-amount="${s.amount_paise}">Copy amount</button></span>`}
     </div>
   </div>`;
 }
@@ -2295,7 +2301,7 @@ function viewAccount() {
       <span class="account-chevron" aria-hidden="true">›</span>
     </button>
     <div class="card account-menu">
-      ${row('profile', ICONS.profile, 'Your profile', 'Name, username and UPI ID')}
+      ${row('profile', ICONS.profile, 'Your profile', 'Name, username, mobile and UPI ID')}
       ${row('login', ICONS.login, 'Login details', 'Email, password and close account')}
       ${row('prefs', ICONS.prefs, 'Preferences', 'Light, dark or system theme')}
       ${row('install', ICONS.install, 'Install app', 'Phone shortcut and Android app')}
@@ -2317,6 +2323,8 @@ function viewAccount() {
       <label>Username (friends find you by this)</label>
       <div class="searchrow" style="grid-template-columns:1fr 92px"><input name="username" value="${esc(state.me.username || '')}" pattern="[a-z0-9_]{3,20}" autocapitalize="none" required ${state.profileEdit ? '' : 'readonly'}><button type="button" class="btn secondary" id="copy-username">Copy</button></div>
       <label>UPI ID (settlement QR is made for this)</label><input name="upi_id" value="${esc(state.me.upi_id || '')}" placeholder="name@okaxis" ${state.profileEdit ? '' : 'readonly'}>
+      <label>Mobile number for WhatsApp reminders (optional)</label><input name="mobile_number" type="tel" inputmode="tel" autocomplete="tel" value="${esc(state.me.mobile_number || '')}" placeholder="+91 98765 43210" ${state.profileEdit ? '' : 'readonly'}>
+      <p class="muted profile-locknote">Only members of lists you share can use this number for settlement reminders on WhatsApp. It is not shown in friend search.</p>
       ${state.profileEdit ? '<div class="profile-actions"><button type="button" class="btn secondary" id="profile-cancel">Cancel</button><button class="btn" id="profile-save">Save profile</button></div>' : ''}
     </form>`;
   if (sub === 'login') return `${head}
@@ -2332,7 +2340,7 @@ function viewAccount() {
         <span class="account-pill">${state.googleLogin ? 'On' : 'Coming soon'}</span></div>
     </div>
     <div class="datehead">Change password</div><div class="card account-sub-card">${state.me.google ? '<p class="muted">This account signs in with Google, so there is no SabkaSplit password to change.</p>' : `<form id="password-form">${pwField('current_password', 'Current password', 'current-password')}${pwField('new_password', 'New password (at least 8 characters)', 'new-password')}<div style="height:12px"></div><button class="btn secondary" style="width:100%">Change password</button><p class="muted">Changing it signs you out on other devices.</p></form>`}</div>
-    <div class="datehead">Close account</div><div class="card account-sub-card account-danger-card"><button class="btn danger" id="delete-account" style="width:100%">Delete my account</button><p class="muted">Your name, email, username and UPI ID are erased. Shared lists keep a "Deleted user" placeholder so friends' balances do not change; lists only you are in are deleted.</p></div>`;
+    <div class="datehead">Close account</div><div class="card account-sub-card account-danger-card"><button class="btn danger" id="delete-account" style="width:100%">Delete my account</button><p class="muted">Your name, email, username, mobile number and UPI ID are erased. Shared lists keep a "Deleted user" placeholder so friends' balances do not change; lists only you are in are deleted.</p></div>`;
   if (sub === 'prefs') return `${head}
     <div class="datehead">Appearance</div>
     <div class="card account-sub-card">
@@ -2510,9 +2518,35 @@ function bindView() {
     const { listId, to, amt } = parsePaymentKey(b.dataset.remindUpi);
     activateListContext(listId);
     const toName = memberName(to);
-    const text = `Hi ${displayFirstName(toName)}, please add your UPI ID in SabkaSplit (Account tab) so I can pay you. List: "${state.list.list.name}" · Balance to settle: ${rs(amt)}.`;
+    const receiver = state.list.members.find((m) => m.id === to);
+    const text = `Hi ${displayFirstName(toName)}, please add your UPI ID in SabkaSplit (Account → Your profile) so I can pay you ${rs(amt)} for our list "${state.list.list.name}". Thank you!`;
+    const wa = window.TKBalances.whatsappLink(receiver?.mobile_number, text);
+    if (wa) {
+      const opened = window.open(wa, '_blank', 'noopener');
+      if (!opened) window.location.href = wa;
+      return;
+    }
     try { await navigator.clipboard.writeText(text); toast('Reminder copied — paste it to ' + displayFirstName(toName)); }
     catch { toast(text); }
+  });
+  $app.querySelectorAll('[data-whatsapp-remind]').forEach((b) => b.onclick = () => {
+    const { listId, from, to, amt } = parsePaymentKey(b.dataset.whatsappRemind);
+    activateListContext(listId);
+    const fromMember = state.list.members.find((m) => m.id === from);
+    const toMember = state.list.members.find((m) => m.id === to);
+    let target = null, text = '';
+    if (from === state.me.id) {
+      target = toMember;
+      text = `Hi ${displayFirstName(toMember?.name || 'there')}, I have marked ${rs(amt)} as paid for our SabkaSplit list "${state.list.list.name}". Please confirm in the app when you receive it. Thank you!`;
+    } else if (to === state.me.id) {
+      target = fromMember;
+      const upiLine = state.me.upi_id ? ` You can pay to my UPI ID: ${state.me.upi_id}.` : ' Please let me know if you need my UPI ID.';
+      text = `Hi ${displayFirstName(fromMember?.name || 'there')}, gentle reminder: ${rs(amt)} is pending for our SabkaSplit list "${state.list.list.name}".${upiLine} Thank you!`;
+    }
+    const wa = window.TKBalances.whatsappLink(target?.mobile_number, text);
+    if (!wa) return toast('No mobile number saved for this member');
+    const opened = window.open(wa, '_blank', 'noopener');
+    if (!opened) window.location.href = wa;
   });
   $app.querySelectorAll('[data-show-qr]').forEach((b) => b.onclick = () => {
     const { listId, from, to, amt } = parsePaymentKey(b.dataset.showQr);
@@ -2557,7 +2591,7 @@ function bindView() {
   });
   on('invite-friends-btn', async () => {
     const url = 'https://travel-khata.wingames.workers.dev';
-    const text = 'SabkaSplit — split bills, not friendships. Group kharcha, bill scan aur UPI settle, bilkul free: ' + url;
+    const text = 'SabkaSplit — split bills, not friendships. Track group expenses, scan bills and settle by UPI. Completely free: ' + url;
     try { if (navigator.share) await navigator.share({ title: 'SabkaSplit', text, url }); else { await navigator.clipboard.writeText(text); toast('App link copied — paste it to your friend'); } }
     catch { /* share sheet band karna error nahi */ }
   });
@@ -2617,7 +2651,7 @@ function bindView() {
   on('account-back', () => { state.accountView = ''; state.profileEdit = false; render(); scrollAppTo(0); });
   on('tell-friend', async () => {
     const url = 'https://travel-khata.wingames.workers.dev';
-    const text = 'SabkaSplit — split bills, not friendships. Group kharcha, bill scan aur UPI settle, bilkul free: ' + url;
+    const text = 'SabkaSplit — split bills, not friendships. Track group expenses, scan bills and settle by UPI. Completely free: ' + url;
     try { if (navigator.share) await navigator.share({ title: 'SabkaSplit', text, url }); else { await navigator.clipboard.writeText(text); toast('App link copied — paste it to your friend'); } }
     catch { /* share sheet band karna error nahi */ }
   });
@@ -2659,9 +2693,12 @@ function bindView() {
     body.name = String(body.name || '').trim();
     body.username = String(body.username || '').trim().toLowerCase().replace(/^@/, '');
     body.upi_id = String(body.upi_id || '').trim();
+    const rawMobile = String(body.mobile_number || '').trim();
+    body.mobile_number = rawMobile ? window.TKBalances.normalizeMobileNumber(rawMobile) : '';
     if (body.name.length < 2) return toast('Enter your name');
     if (!/^[a-z0-9_]{3,20}$/.test(body.username)) return toast('Username must be 3-20 characters: small letters, numbers or _');
     if (body.upi_id && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z][a-zA-Z0-9.-]{1,}$/.test(body.upi_id)) return toast('That UPI ID does not look right (e.g. name@okaxis)');
+    if (rawMobile && !body.mobile_number) return toast('That mobile number does not look right (e.g. 98765 43210 or +91 98765 43210)');
     const saveBtn = document.getElementById('profile-save');
     if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
     try {
@@ -3106,36 +3143,53 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
   const renderSheet = () => {
     const upiLink = upiPayLink(to?.upi_id, to?.name, payPaise, `SabkaSplit: ${d.list.name} settlement`);
     const partOpen = payPaise !== remainingPaise;
+    const receiverMobile = window.TKBalances.normalizeMobileNumber(to?.mobile_number);
     sheet(`
-    <div class="sheethead"><button class="round" id="sheet-x">✕</button>
-      <div class="title">Settle up</div><span></span></div>
-    <div class="upi-hero">
+    <div class="settle-sheet">
+    <div class="sheethead settle-sheet-head"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="settle-sheet-title"><div class="title">Settle up</div><small>${esc(d.list.name)}</small></div><span></span></div>
+    <section class="upi-hero" aria-label="Payment summary">
       <span class="upi-hero-label">Remaining to pay</span>
       <div class="upi-hero-amt">${rs(remainingPaise)}</div>
-      <div class="upi-hero-to">${avatar(to?.name || '?')}<span>to <b>${esc(to?.name || '')}</b></span></div>
-      <small>Money goes by UPI straight to their bank — the app never holds money.</small>
-    </div>
+      <div class="upi-hero-to">${avatar(to?.name || '?')}<span>Pay to <b>${esc(to?.name || '')}</b></span></div>
+      <small>Payment goes directly to their bank by UPI. SabkaSplit never holds your money.</small>
+    </section>
     ${upiLink ? `
-      <div class="qrbox upi-qr-card" data-qr="${esc(upiLink)}">${qrSvg(upiLink)}</div>
-      <p class="upi-pin-line">
-        <svg class="upi-lock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-        <span>Scan to pay <b>${rs(payPaise)}</b> to ${esc(to.name)}. Amount is prefilled in the QR — check it in your UPI app before entering PIN.<br><span class="muted">UPI ID: ${esc(to.upi_id)}</span></span></p>
-      <a class="btn upi-pay-btn" href="${upiLink}">Pay ${rs(payPaise)} with UPI app</a>`
-      : `<div class="note"><b>${esc(to?.name || 'They')} has not added a UPI ID yet</b>, so no QR can be made.
-         Ask them to add it in the Account tab. You can still pay another way:
-         <button class="btn secondary" id="copy-amount" style="margin-top:8px">Copy amount ${rs(payPaise)}</button></div>`}
-    <div class="upi-part">
-      <button type="button" class="upi-part-toggle" id="pay-amount-toggle" aria-expanded="${partOpen}" aria-controls="pay-amount-wrap">Amount badlo <span>part payment ke liye ${partOpen ? '▴' : '▾'}</span></button>
+      <section class="upi-qr-section" aria-label="UPI QR code">
+        <div class="upi-qr-heading"><b>Scan with any UPI app</b><span>Exact amount prefilled</span></div>
+        <div class="qrbox upi-qr-card" data-qr="${esc(upiLink)}">${qrSvg(upiLink)}</div>
+        <div class="upi-id-row"><span><small>UPI ID</small><b>${esc(to.upi_id)}</b></span>
+          <button type="button" class="btn ghost upi-copy-id" id="copy-pay-upi-id">Copy</button></div>
+        <p class="upi-pin-line">
+          <svg class="upi-lock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+          <span>Please verify <b>${rs(payPaise)}</b> and the receiver’s name in your UPI app before entering your PIN.</span></p>
+        <a class="btn upi-pay-btn" href="${upiLink}">Pay ${rs(payPaise)} with UPI app</a>
+      </section>`
+      : `<section class="upi-missing-card" aria-label="UPI ID missing">
+         <div class="upi-missing-icon" aria-hidden="true">!</div>
+         <div><b>${esc(to?.name || 'They')} has not added a UPI ID yet</b>
+         <p>A QR code cannot be created until they add it in Account → Your profile.</p></div>
+         <div class="upi-missing-actions">
+           <button class="btn secondary" id="ask-upi-sheet">${receiverMobile ? 'Ask on WhatsApp' : 'Copy reminder'}</button>
+           <button class="btn ghost" id="copy-amount">Copy amount ${rs(payPaise)}</button>
+         </div>
+       </section>`}
+    <section class="upi-part">
+      <button type="button" class="upi-part-toggle" id="pay-amount-toggle" aria-expanded="${partOpen}" aria-controls="pay-amount-wrap">
+        <span class="upi-part-main"><b>Change amount for part payment</b><small>Pay less than the full remaining amount</small></span>
+        <span class="upi-part-chevron" aria-hidden="true">${partOpen ? '▴' : '▾'}</span></button>
       <div id="pay-amount-wrap" ${partOpen ? '' : 'hidden'}>
-        <label for="pay-amount">Paying a different (part) amount? Change it — QR updates.</label>
+        <label for="pay-amount">Amount to pay now</label>
         <input id="pay-amount" type="number" inputmode="decimal" min="1" step="0.01"
           max="${(remainingPaise / 100).toFixed(2)}" value="${(payPaise / 100).toFixed(2)}">
+        <small class="upi-part-help">The QR code and payment button will update automatically.</small>
       </div>
-    </div>
-    <div class="upi-mark-head"><span>Paid already?</span></div>
-    <button class="btn secondary upi-mark-paid" id="mark-paid">✓ I have paid ${rs(payPaise)} — mark it</button>
-    <p class="muted upi-after-note">After marking, ${esc(to?.name || 'the receiver')} confirms receipt.
-      Any remaining amount stays here with a fresh QR.</p>`);
+    </section>
+    <div class="upi-mark-head"><span>Already paid?</span></div>
+    <button class="btn secondary upi-mark-paid" id="mark-paid">✓ I have paid ${rs(payPaise)} — mark as paid</button>
+    <p class="muted upi-after-note">${esc(to?.name || 'The receiver')} will be asked to confirm receipt.
+      Any remaining amount will stay here with a new QR code.</p>
+    </div>`);
     document.getElementById('sheet-x').onclick = closeSheet;
     const partToggle = document.getElementById('pay-amount-toggle');
     const partWrap = document.getElementById('pay-amount-wrap');
@@ -3143,7 +3197,7 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
       const open = partWrap.hidden;
       partWrap.hidden = !open;
       partToggle.setAttribute('aria-expanded', String(open));
-      partToggle.querySelector('span').textContent = `part payment ke liye ${open ? '▴' : '▾'}`;
+      partToggle.querySelector('.upi-part-chevron').textContent = open ? '▴' : '▾';
       if (open) document.getElementById('pay-amount')?.focus();
     };
     const amt = document.getElementById('pay-amount');
@@ -3157,6 +3211,23 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
     if (copyBtn) copyBtn.onclick = async () => {
       try { await navigator.clipboard.writeText((payPaise / 100).toFixed(2)); toast('Amount copied'); }
       catch { toast('Amount: ' + rs(payPaise)); }
+    };
+    const copyUpiBtn = document.getElementById('copy-pay-upi-id');
+    if (copyUpiBtn) copyUpiBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText(to.upi_id); toast('UPI ID copied'); }
+      catch { toast('UPI ID: ' + to.upi_id); }
+    };
+    const askUpiBtn = document.getElementById('ask-upi-sheet');
+    if (askUpiBtn) askUpiBtn.onclick = async () => {
+      const text = `Hi ${displayFirstName(to?.name || 'there')}, please add your UPI ID in SabkaSplit (Account → Your profile) so I can pay you ${rs(payPaise)} for our list "${d.list.name}". Thank you!`;
+      const wa = window.TKBalances.whatsappLink(to?.mobile_number, text);
+      if (wa) {
+        const opened = window.open(wa, '_blank', 'noopener');
+        if (!opened) window.location.href = wa;
+        return;
+      }
+      try { await navigator.clipboard.writeText(text); toast('Reminder copied — paste it to ' + displayFirstName(to?.name || 'them')); }
+      catch { toast(text); }
     };
     document.getElementById('mark-paid').onclick = async (event) => {
       if (!requireOnline('Marking a payment')) return;
@@ -3205,21 +3276,31 @@ function openReceiveQrSheet(fromId, toId, amountPaise) {
   const link = upiPayLink(state.me.upi_id, state.me.name, amountPaise,
     `SabkaSplit: ${d.list.name} settlement`);
   sheet(`
-    <div class="sheethead"><button class="round" id="sheet-x">✕</button>
-      <div class="title">Receive by UPI</div><span></span></div>
-    <p class="sub" style="text-align:center"><b>${esc(from?.name || 'They')}</b> pays you
-      <b class="pos" style="font-size:20px">${rs(amountPaise)}</b><br>
-      Ask them to scan this QR — amount is prefilled exactly.</p>
-    ${link ? `<div class="qrbox upi-qr-card" data-qr="${esc(link)}">${qrSvg(link)}</div>
-      <p class="muted" style="text-align:center">UPI ID: ${esc(state.me.upi_id)}<br>
-      After they pay and mark it, confirm receipt on the Settle up screen.</p>
-      <div class="btnrow">
-        <button class="btn secondary" id="copy-upi-id">Copy UPI ID</button>
+    <div class="settle-sheet">
+    <div class="sheethead settle-sheet-head"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="settle-sheet-title"><div class="title">Receive by UPI</div><small>${esc(d.list.name)}</small></div><span></span></div>
+    <section class="upi-hero" aria-label="Amount to receive">
+      <span class="upi-hero-label">Amount to receive</span>
+      <div class="upi-hero-amt">${rs(amountPaise)}</div>
+      <div class="upi-hero-to">${avatar(from?.name || '?')}<span>From <b>${esc(from?.name || 'them')}</b></span></div>
+      <small>Ask them to scan this QR code. The exact amount is prefilled.</small>
+    </section>
+    ${link ? `<section class="upi-qr-section" aria-label="Your UPI QR code">
+      <div class="upi-qr-heading"><b>Your UPI QR code</b><span>Exact amount prefilled</span></div>
+      <div class="qrbox upi-qr-card" data-qr="${esc(link)}">${qrSvg(link)}</div>
+      <div class="upi-id-row"><span><small>Your UPI ID</small><b>${esc(state.me.upi_id)}</b></span>
+        <button type="button" class="btn ghost upi-copy-id" id="copy-upi-id">Copy</button></div>
+      <p class="muted upi-after-note">After they pay and mark it as paid, please confirm receipt on the Settle up screen.</p>
+      <div class="btnrow upi-receive-actions">
         <button class="btn secondary" id="copy-recv-amount">Copy amount</button>
-      </div>`
-      : `<div class="note"><b>Your UPI ID is missing or invalid</b>, so no QR can be made.
-         Add it in the Account tab.</div>
-         <button class="btn" id="recv-add-upi" style="width:100%">Add your UPI ID</button>`}`);
+      </div></section>`
+      : `<section class="upi-missing-card" aria-label="UPI ID missing">
+         <div class="upi-missing-icon" aria-hidden="true">!</div>
+         <div><b>Your UPI ID is missing or invalid</b>
+         <p>Add a valid UPI ID in Account → Your profile to create your QR code.</p></div>
+         <div class="upi-missing-actions"><button class="btn" id="recv-add-upi">Add your UPI ID</button></div>
+       </section>`}
+    </div>`);
   document.getElementById('sheet-x').onclick = closeSheet;
   const copy = async (text, msg) => {
     try { await navigator.clipboard.writeText(text); toast(msg); }

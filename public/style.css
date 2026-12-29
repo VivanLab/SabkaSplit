@@ -1555,7 +1555,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .upi-hero{padding:14px 10px 12px}
 }
 
-/* ss-v1.12.31 P3 design batch (local, no deploy): New list, Auth,
+/* ss-v1.12.33 P3 design batch (local, no deploy): New list, Auth,
    Scan/upload/crop/split receipt, Admin, Insights/History.
    Design only — handlers/ids/entry sheet layout, sticky shell, camera
    button and footer untouched. Text wraps, never cuts, light + dark. */
@@ -1754,7 +1754,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .insights-summary,.history-summary{padding:12px 11px}
 }
 
-/* ss-v1.12.31 Install app page (local, no deploy): English-only hero,
+/* ss-v1.12.33 Install app page (local, no deploy): English-only hero,
    platform cards, exact action paths and numbered APK warning steps. */
 .install-hero{border-radius:22px;padding:18px 16px 16px;margin-top:10px;overflow:hidden;
   background:linear-gradient(155deg,var(--brand-soft),var(--card) 72%);
@@ -1846,7 +1846,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .install-path>i{font-size:13px}
 }
 
-/* ss-v1.12.31 login/signup install guide (local, no deploy): same cards,
+/* ss-v1.12.33 login/signup install guide (local, no deploy): same cards,
    exact paths and numbered steps as Install page, compact + expandable.
    Closed by default; open guide scrolls internally so auth stays zero-scroll,
    and the existing keyboard rule hides the whole guide while typing. */
@@ -1910,7 +1910,7 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
   .install-guide-summary-copy b{font-size:14px}
 }
 
-/* ss-v1.12.31 menu popup fix (local, no deploy): card ke overflow-x:clip
+/* ss-v1.12.33 menu popup fix (local, no deploy): card ke overflow-x:clip
    se friend/admin menu agle card ke peeche kat raha tha. Menu wale card
    overflow visible + open haal me sabse upar; neeche jagah na ho to
    JS .menu-up lagakar menu button ke upar khulta hai. */
@@ -1931,3 +1931,61 @@ html[data-theme="light"] .settled-badge{background:#dcfce7;color:#15803d}
 .other-settlement-main{min-width:0;overflow-wrap:anywhere}
 .other-settlement-row strong{white-space:nowrap;font-variant-numeric:tabular-nums}
 .other-settlement-meta{grid-column:1/-1;color:var(--muted);font-size:13.5px;overflow-wrap:anywhere}
+
+/* Professional settle sheet (local ss-v1.12.33, no deploy) */
+.settle-sheet{max-width:560px;margin:0 auto;padding-bottom:4px}
+.settle-sheet-head{margin-bottom:12px}
+.settle-sheet-title{text-align:center;min-width:0}
+.settle-sheet-title .title{line-height:1.2}
+.settle-sheet-title small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px;font-weight:650;overflow-wrap:anywhere}
+.settle-sheet .upi-hero{padding:20px 16px 17px;border-radius:24px;margin-bottom:14px;color:#fff;
+  background:linear-gradient(145deg,#0b3f8f 0%,#1266d6 58%,#1b83e6 100%);
+  border:1px solid rgba(255,255,255,.16);box-shadow:0 14px 32px rgba(18,102,214,.24)}
+.settle-sheet .upi-hero-label{color:rgba(255,255,255,.78)}
+.settle-sheet .upi-hero-amt{color:#fff;font-size:clamp(36px,10vw,48px);letter-spacing:-.02em}
+.settle-sheet .upi-hero-to{color:rgba(255,255,255,.92)}
+.settle-sheet .upi-hero-to .avatar{box-shadow:0 0 0 2px rgba(255,255,255,.35)}
+.settle-sheet .upi-hero small{color:rgba(255,255,255,.76);max-width:420px;margin-left:auto;margin-right:auto}
+.upi-qr-section,.upi-missing-card{background:var(--card);border:1px solid var(--line);border-radius:24px;
+  padding:16px;box-shadow:var(--shadow)}
+.upi-qr-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;min-width:0}
+.upi-qr-heading b{color:var(--navy);font-size:15.5px;overflow-wrap:anywhere}
+.upi-qr-heading span{flex:none;padding:5px 9px;border-radius:999px;background:var(--brand-soft);
+  color:var(--brand-dark);font-size:11.5px;font-weight:800;white-space:nowrap}
+.settle-sheet .qrbox.upi-qr-card{padding:16px;border-radius:22px;margin-bottom:12px;
+  box-shadow:inset 0 0 0 1px rgba(15,23,42,.06),0 10px 26px rgba(15,23,42,.10)}
+.upi-id-row{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  background:var(--field);border:1px solid var(--line);border-radius:16px;padding:10px 10px 10px 14px;min-width:0}
+.upi-id-row>span{min-width:0;display:flex;flex-direction:column;gap:1px}
+.upi-id-row small{color:var(--muted);font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+.upi-id-row b{color:var(--navy);font-size:14.5px;overflow-wrap:anywhere}
+.upi-copy-id{flex:none;min-height:38px;padding:0 14px}
+.settle-sheet .upi-pin-line{margin:12px 2px;background:color-mix(in srgb,var(--brand) 7%,var(--card));
+  border:1px solid color-mix(in srgb,var(--brand) 18%,var(--line));border-radius:16px;padding:11px 12px}
+.settle-sheet .upi-pay-btn{min-height:54px;border-radius:16px;font-weight:850;box-shadow:0 10px 22px rgba(249,115,22,.24)}
+.upi-missing-card{display:grid;grid-template-columns:42px minmax(0,1fr);gap:12px;align-items:start}
+.upi-missing-icon{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:color-mix(in srgb,var(--amber) 16%,var(--card));color:var(--amber);font-size:22px;font-weight:900}
+.upi-missing-card b{color:var(--navy);font-size:16px;line-height:1.3;overflow-wrap:anywhere}
+.upi-missing-card p{margin:5px 0 0;color:var(--muted);font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
+.upi-missing-actions{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:2px}
+.upi-missing-actions .btn{min-height:48px;white-space:normal;text-align:center}
+.upi-missing-actions .btn:only-child{grid-column:1/-1}
+.settle-sheet .upi-part{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:6px}
+.settle-sheet .upi-part-toggle{justify-content:space-between;text-align:left;padding:10px 12px;border-radius:15px}
+.upi-part-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.upi-part-main b{color:var(--navy);font-size:14.5px;overflow-wrap:anywhere}
+.upi-part-main small{color:var(--muted);font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
+.upi-part-chevron{flex:none;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--brand-soft);color:var(--brand-dark);font-size:15px}
+.settle-sheet #pay-amount-wrap{padding:4px 12px 12px}
+.upi-part-help{display:block;margin-top:7px;color:var(--muted);font-size:12.5px;line-height:1.45}
+.settle-sheet .upi-mark-paid{min-height:52px;border-radius:16px;font-weight:800}
+.upi-receive-actions{margin-top:12px}
+.upi-receive-actions .btn{width:100%;min-height:48px}
+@media (max-width:420px){
+  .upi-qr-section,.upi-missing-card{padding:14px}
+  .upi-qr-heading{align-items:flex-start;flex-direction:column;gap:6px}
+  .upi-missing-actions{grid-template-columns:1fr}
+  .settle-sheet .upi-hero{padding:18px 13px 15px}
+}
