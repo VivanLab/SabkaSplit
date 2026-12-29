@@ -214,7 +214,7 @@ function openNewCashbookSheet() {
     <label>Cash book name</label>
     <input id="cb-name" placeholder="e.g. Hospital counter, Shop cash" maxlength="80" autocomplete="off">
     <label>Opening balance (₹)</label>
-    <input id="cb-opening" inputmode="decimal" placeholder="0">
+    <input id="cb-opening" inputmode="none" readonly placeholder="0">
     <p class="muted">Cash already in hand when this book starts. Leave 0 for a fresh book.</p>
     <label>Add friends (optional)</label><div id="cb-friends" class="friend-chips"></div>
     <div style="height:14px"></div>
@@ -260,7 +260,7 @@ function openCashEntrySheet(type = 'in', existing = null) {
         <button type="button" data-cash-type="in" class="cash-type-in ${isIn ? 'on' : ''}">↓ Cash IN</button>
       </div>
       <label>Amount (₹)</label>
-      <input id="cash-amount" class="cash-amount-input ${isIn ? 'in' : 'out'}" inputmode="decimal"
+      <input id="cash-amount" class="cash-amount-input ${isIn ? 'in' : 'out'}" inputmode="none" readonly
         placeholder="0" value="${esc(draft.amount)}" aria-label="Amount in rupees">
       <div class="cash-calc" aria-label="Calculator">
         ${['C','M+','M−','⌫','7','8','9','÷','4','5','6','×','1','2','3','−','%','0','.','+']
@@ -326,7 +326,7 @@ function openCashEntrySheet(type = 'in', existing = null) {
         return;
       } else if (k === '%') { const n = calcPaise(v); v = n ? String(n / 10000) : v; }
       else v += k;
-      amountEl.value = v; draft.amount = v; amountEl.focus();
+      amountEl.value = v; draft.amount = v;
     });
     const add = document.getElementById('cash-photo-add');
     if (add) add.onclick = () => { readDraft(); chooseScanSource(attach, 'Attach bill'); };
@@ -457,7 +457,7 @@ function openCashBookMenu() {
   sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
       <div class="title">Cash book options</div><span></span></div>
     ${isOwner ? `<label>Cash book name</label><input id="cb-edit-name" value="${esc(b.name)}" maxlength="80">
-    <label>Opening balance (₹)</label><input id="cb-edit-opening" inputmode="decimal" value="${b.opening_balance_paise / 100}">
+    <label>Opening balance (₹)</label><input id="cb-edit-opening" inputmode="none" readonly value="${b.opening_balance_paise / 100}">
     <div style="height:12px"></div><button class="btn" id="cb-save-settings" style="width:100%">Save settings</button>
     <div style="height:18px"></div>
     <button class="btn danger" id="cb-delete-book" style="width:100%">Delete cash book</button>

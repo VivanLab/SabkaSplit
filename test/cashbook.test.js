@@ -127,6 +127,11 @@ test('cashbook: owner settings/delete guard, invite join kind', async () => {
   assert.equal(wrong.status, 400);
 });
 
+test('cash amount readonly calculator-only, note normal keyboard', () => {
+  const app = readAppSource();
+  assert.ok(app.includes('id="cash-amount"') && app.includes('inputmode="none" readonly'));
+  assert.ok(!app.includes('id="cash-note" placeholder="Item name, bill no., quantity…" maxlength="300" readonly'));
+});
 test('footer Splits/Safe Chat/Cashbook/Settings, Activity in Settings, default home, branding', () => {
   const app = readAppSource();
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
