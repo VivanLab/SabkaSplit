@@ -8,31 +8,35 @@ import { APP_FILES, APP_LOAD_FILES, STYLE_FILES, WORKER_FILES } from './source-b
 const size = (path) => statSync(new URL(path, import.meta.url)).size;
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('worker modules 60KB se chhote, app/style single file (cache-safe)', () => {
-    for (const f of WORKER_FILES) assert.ok(size(`../src/${f}`) < 60000, f);
+test('split files 60KB se chhoti, cache-safe loader/import', () => {
+    for (const f of [...APP_LOAD_FILES,...STYLE_FILES]) assert.ok(size(`../public/${f}`) < 60000, f);
+  for (const f of WORKER_FILES) assert.ok(size(`../src/${f}`) < 60000, f);
 });
 
-test('split files: index + SW me wahi load order, boot sirf app.js me', () => {
+test('split files: cache-safe loader/import order, boot sirf app-boot me', () => {
   const index = read('../public/index.html');
   const sw = read('../public/sw.js');
+  const loader = read('../public/app.js');
+  const style = read('../public/style.css');
+  assert.ok(index.includes('/style.css?v=') && index.includes('/app.js?v='));
   let last = -1;
-  for (const f of STYLE_FILES) {
-    const at = index.indexOf(`/${f}?v=`);
-    assert.ok(at > last, `index order ${f}`);
+  for (const f of STYLE_FILES.slice(1)) {
+    const at = style.indexOf(`/${f}?v=`);
+    assert.ok(at > last, `css import order ${f}`);
     assert.ok(sw.includes(`/${f}?v=`), `sw shell ${f}`);
     last = at;
   }
   last = -1;
   for (const f of APP_LOAD_FILES) {
-    const at = index.indexOf(`/${f}?v=`);
-    assert.ok(at > last, `index order ${f}`);
+    const at = loader.indexOf(`'${f}'`);
+    assert.ok(at > last, `loader order ${f}`);
     assert.ok(sw.includes(`/${f}?v=`), `sw shell ${f}`);
     last = at;
   }
   for (const f of APP_FILES.slice(0, -1)) {
     assert.ok(!read(`../public/${f}`).includes('\nboot();'), `${f} boot nahi karega`);
   }
-  assert.ok(read('../public/app.js').includes('\nboot();'));
+  assert.ok(read('../public/app-boot.js').includes('\nboot();'));
 });
 
 test('split files: deploy script src ke saare worker modules uthata hai', () => {
