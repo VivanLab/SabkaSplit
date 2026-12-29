@@ -1,0 +1,377 @@
+/* ss-v1.12.33 P3 design batch (local, no deploy): New list, Auth,
+   Scan/upload/crop/split receipt, Admin, Insights/History.
+   Design only — handlers/ids/entry sheet layout, sticky shell, camera
+   button and footer untouched. Text wraps, never cuts, light + dark. */
+
+/* New list sheet: preview card + selected friend tick */
+.nl-preview-card{background:linear-gradient(160deg,var(--brand-soft),var(--card) 82%);
+  border:1px solid color-mix(in srgb,var(--brand) 30%,var(--line));
+  border-radius:18px;padding:12px;align-items:center}
+.nl-preview-main{display:flex;flex-direction:column;gap:5px;min-width:0}
+.nl-preview-main input{width:100%;min-width:0;background:var(--card)}
+.nl-preview-meta{color:var(--muted);font-size:12.5px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
+.nl-friendchip{padding-right:8px}
+.nl-friendchip .nl-friend-name{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.25}
+.nl-friend-tick{flex:none;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  border:1.5px solid var(--line);color:transparent;font-size:13px;font-weight:900;background:transparent}
+.nl-friendchip.on{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}
+.nl-friendchip.on .nl-friend-tick{background:var(--brand-grad);border-color:transparent;color:#fff}
+
+/* Auth: compact warning, compact collapsed install guide, recovery card.
+   Zero-scroll shell rules above stay exactly as they were. */
+.auth-warning-compact{display:flex;align-items:flex-start;gap:7px;text-align:left;
+  margin:7px 0 0;padding:6px 9px;border-radius:12px;font-size:11.5px;line-height:1.35;
+  background:color-mix(in srgb,var(--amber) 10%,var(--card));
+  border:1px solid color-mix(in srgb,var(--amber) 32%,var(--line));color:var(--muted)}
+.auth-warning-compact span{min-width:0;overflow-wrap:anywhere}
+.auth-links{margin-top:10px}
+.auth-foot{margin-top:6px}
+.auth-warning-ic{flex:none;color:var(--amber);font-weight:900}
+.install-guide-compact{margin-top:7px;padding:6px 11px;border-radius:13px;font-size:13px}
+.install-guide-compact summary{display:flex;align-items:center;justify-content:center;gap:7px;
+  min-height:28px;line-height:1.3;overflow-wrap:anywhere}
+.install-guide-chevron{flex:none;color:var(--brand-dark);font-weight:900;transition:transform .18s ease}
+.install-guide-compact[open] .install-guide-chevron{transform:rotate(180deg)}
+.auth-recovery-code h1{overflow-wrap:anywhere}
+.recovery-card{flex:none;margin-top:12px;padding:16px 14px 14px;border-radius:20px;text-align:center;
+  background:linear-gradient(160deg,var(--brand-soft),var(--card) 82%);
+  border:1px solid color-mix(in srgb,var(--brand) 38%,var(--line));box-shadow:var(--shadow)}
+.recovery-card-label{display:block;color:var(--brand-dark);font-size:12px;font-weight:900;
+  letter-spacing:.08em;text-transform:uppercase}
+.recovery-code-big{margin:9px 0 12px;padding:15px 10px;border-radius:16px;background:var(--card);
+  border:2px dashed var(--brand);color:var(--navy);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:clamp(21px,6.4vw,29px);line-height:1.25;letter-spacing:.06em;overflow-wrap:anywhere}
+.recovery-copy{min-height:50px;font-size:16px}
+.recovery-done{margin-top:10px;min-height:50px}
+
+/* Scan/upload source sheet */
+.scan-source-panel{border-radius:22px 22px 0 0}
+.scan-source-sub{text-align:center;color:var(--muted);font-size:13.5px;line-height:1.45;
+  margin:2px 6px 12px;overflow-wrap:anywhere}
+.scan-source-actions{display:grid;gap:9px}
+.scan-source-btn{display:flex;width:100%;min-height:54px;justify-content:flex-start;gap:11px;
+  padding:10px 14px;font-size:16px;white-space:normal;text-align:left}
+.scan-source-ic{flex:none;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:rgba(255,255,255,.22);font-size:18px}
+.scan-source-btn.secondary .scan-source-ic{background:var(--card)}
+.scan-source-note{text-align:center;margin:11px 4px 2px;overflow-wrap:anywhere}
+/* Entry sheet photo row: sirf Upload/Scan buttons ka polish, layout wahi */
+#photo-row .btn{border-radius:999px;overflow-wrap:anywhere}
+
+/* Crop: blue polish, hint wraps instead of cutting, actions stay sticky */
+.crop-panel-polish .crop-toggle button.on{background:var(--brand-grad);color:#fff}
+.crop-panel-polish .crop-hint{white-space:normal;overflow:visible;text-overflow:clip;border-radius:16px}
+.crop-panel-polish .crop-stage polygon{fill:rgba(23,105,194,.14);stroke:#2E86DE}
+.crop-panel-polish .crop-handle{border-color:#2E86DE;box-shadow:0 4px 14px rgba(0,0,0,.38)}
+.crop-panel-polish .crop-go{background:var(--brand-grad)}
+
+/* Scan progress: scanning line over the existing progress bar */
+.scanstatus.show{border:1px solid color-mix(in srgb,var(--brand) 30%,var(--line));border-radius:16px}
+.scan-progress-head{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.scan-progress-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--brand);
+  animation:scan-dot-pulse 1s ease-in-out infinite}
+@keyframes scan-dot-pulse{0%,100%{opacity:.35;transform:scale(.82)}50%{opacity:1;transform:scale(1.12)}}
+.scan-progress{position:relative;height:12px}
+.scan-progress i{transition:width .25s ease}
+.scan-line{position:absolute;top:-3px;bottom:-3px;width:3px;border-radius:999px;background:var(--accent);
+  box-shadow:0 0 10px color-mix(in srgb,var(--accent) 70%,transparent);
+  animation:scan-line-move 1.35s ease-in-out infinite alternate}
+@keyframes scan-line-move{from{left:2%}to{left:calc(98% - 3px)}}
+.scan-cancel-btn{min-height:38px;padding:6px 13px;margin-left:0}
+@media (prefers-reduced-motion:reduce){.scan-progress-dot,.scan-line{animation:none}.scan-line{left:50%}}
+
+/* Split receipt: merchant+total summary, cleaner tap-edit item rows */
+.receipt-summary-card{border-radius:18px;padding:13px;
+  background:linear-gradient(160deg,var(--brand-soft),var(--card) 82%);
+  border-color:color-mix(in srgb,var(--brand) 30%,var(--line))}
+.receipt-summary-ic{flex:none;width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--card);border:1px solid var(--line);font-size:22px}
+.receipt-summary-label{display:block;color:var(--brand-dark);font-size:11.5px;font-weight:900;
+  letter-spacing:.07em;text-transform:uppercase}
+.receipt-merchant-name{display:block;font-size:17px;line-height:1.3;overflow-wrap:anywhere}
+.receipt-summary-meta{overflow-wrap:anywhere;line-height:1.45}
+.receipt-summary-total{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:1px;min-width:0}
+.receipt-summary-total small{color:var(--muted);font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em}
+.receipt-summary-total .receipt-total-head{color:var(--navy);font-size:20px;overflow-wrap:anywhere;text-align:right}
+.receipt-totals-note{overflow-wrap:anywhere;line-height:1.45}
+.receipt-edit-hint{display:flex;align-items:center;gap:6px}
+.receipt-items{border-top:0;display:grid;gap:8px}
+.receipt-item-card{border:1px solid var(--line);border-radius:16px;padding:10px;background:var(--card)}
+.receipt-item-card.selected{border-color:color-mix(in srgb,var(--brand) 45%,var(--line));
+  box-shadow:inset 3px 0 0 var(--brand)}
+.receipt-item-card.off{background:var(--field)}
+.receipt-editable{border-style:dashed}
+.receipt-editable:focus{outline:none;border-style:solid;border-color:var(--brand);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 25%,transparent)}
+.receipt-item-main .receipt-name{min-width:0}
+.receipt-shared{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.4}
+.receipt-assign-chip{padding-right:8px}
+.receipt-assign-chip span{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.receipt-assign-tick{flex:none;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--brand-grad);color:#fff;font-size:12px;font-weight:900}
+.receipt-charge-card{border:1px solid var(--line);border-radius:16px;padding:10px;background:var(--card);margin-top:8px}
+.receipt-footer-card{border:1px solid color-mix(in srgb,var(--brand) 32%,var(--line));border-radius:16px;
+  padding:10px 12px;background:var(--brand-soft)}
+.receipt-preview .memberbal{overflow-wrap:anywhere}
+
+/* Admin: blue stat cards, compact rows, search, ⋯ menu */
+.admin-stats{gap:8px}
+.admin-stat{background:linear-gradient(160deg,var(--brand-soft),var(--card) 88%);
+  border-color:color-mix(in srgb,var(--brand) 34%,var(--line));border-radius:16px;padding:11px 6px}
+.admin-stat b{color:var(--brand-dark);overflow-wrap:anywhere}
+.admin-stat-main{background:var(--brand-grad);border-color:transparent}
+.admin-stat-main b{color:#fff}
+.admin-stat-main small{color:rgba(255,255,255,.88)}
+.admin-search-box{display:flex;align-items:center;gap:8px;background:var(--field);
+  border:1px solid var(--line);border-radius:999px;padding:3px 6px 3px 13px;min-width:0}
+.admin-search-box input{flex:1;min-width:0;border:0;background:transparent;padding:9px 4px}
+.admin-search-box input:focus{outline:none}
+.admin-search-box:focus-within{border-color:var(--brand);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 25%,transparent)}
+.admin-search-count{margin:7px 2px 0;font-size:12.5px}
+.admin-account{display:flex;align-items:flex-start;gap:10px;padding:10px 0}
+.admin-account[hidden]{display:none}
+.admin-avatar{width:38px;height:38px;margin:0;border:0;font-size:13px;flex:none}
+.admin-account-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.admin-account-main b,.admin-account-main span{overflow-wrap:anywhere;line-height:1.35}
+.admin-account-meta{font-size:12px;text-align:left}
+.admin-you{flex:none;border-radius:999px;padding:5px 9px;background:var(--brand-soft);
+  color:var(--brand-dark);font-size:12px;font-weight:800;white-space:normal;text-align:center}
+.admin-menu-wrap{position:relative;flex:none}
+.admin-menu-btn{width:38px;height:38px}
+.admin-menu{position:absolute;right:0;top:calc(100% + 5px);z-index:45;min-width:188px;max-width:calc(100vw - 28px);
+  background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:6px}
+.admin-menu[hidden]{display:none}
+.admin-menu button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--ink);
+  font:inherit;font-size:15px;font-weight:650;padding:11px 12px;border-radius:9px;cursor:pointer;overflow-wrap:anywhere}
+.admin-menu button:active{background:var(--brand-soft)}
+.admin-menu .danger-item{color:var(--red)}
+.admin-no-results{padding:12px 2px;text-align:center}
+
+/* Insights + History polish (labels/features unchanged) */
+.insights-summary{border-radius:20px;padding:15px 14px;margin:6px 0 10px;
+  background:linear-gradient(160deg,var(--brand-soft),var(--card) 82%);
+  border:1px solid color-mix(in srgb,var(--brand) 30%,var(--line))}
+.insights-summary-label{display:block;color:var(--brand-dark);font-size:12px;font-weight:900;
+  letter-spacing:.07em;text-transform:uppercase}
+.insights-summary strong{display:block;color:var(--navy);font-size:clamp(28px,8vw,36px);line-height:1.15;
+  overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.insights-summary>span:last-child{display:block;color:var(--muted);font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
+.insights-card{border-radius:18px}
+.insights-card h2{margin-top:0}
+.insights-row,.insights-member{display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.insights-row:last-child,.insights-member:last-child{border-bottom:0}
+.insights-cat-ic{flex:none;width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:19px}
+.insights-member .avatar{width:38px;height:38px;margin:0;border:0;font-size:13px;flex:none}
+.insights-row-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.insights-row-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;min-width:0}
+.insights-row-top b{min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.insights-row-top b:last-child{flex:none;text-align:right;font-variant-numeric:tabular-nums}
+.insights-bar{display:block;height:9px;margin:0}
+.history-summary{display:flex;align-items:center;gap:11px;border-radius:18px;padding:12px 13px;margin:6px 0 10px;
+  background:linear-gradient(160deg,var(--brand-soft),var(--card) 82%);
+  border:1px solid color-mix(in srgb,var(--brand) 30%,var(--line))}
+.history-summary-ic{flex:none;width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--card);border:1px solid var(--line);font-size:20px}
+.history-summary b{display:block;color:var(--navy);overflow-wrap:anywhere}
+.history-summary small{display:block;color:var(--muted);font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.history-timeline .act-card{border-radius:18px}
+
+@media (max-width:420px){
+  .admin-stats{grid-template-columns:1fr 1fr}
+  .receipt-summary-card{gap:9px;padding:11px}
+  .receipt-summary-ic{width:40px;height:40px;font-size:20px}
+  .receipt-summary-total .receipt-total-head{font-size:18px}
+  .insights-row-top{gap:7px}
+}
+@media (max-width:360px){
+  .nl-preview-card{padding:10px;gap:8px}
+  .auth-warning-compact{font-size:11px;padding:6px 8px}
+  .install-guide-compact{padding:6px 9px}
+  .recovery-card{padding:13px 11px 11px}
+  .scan-source-btn{min-height:50px;padding:9px 11px}
+  .receipt-item-card{padding:9px 8px}
+  .admin-account{gap:8px}
+  .admin-avatar{width:34px;height:34px}
+  .insights-summary,.history-summary{padding:12px 11px}
+}
+
+/* ss-v1.12.33 Install app page (local, no deploy): English-only hero,
+   platform cards, exact action paths and numbered APK warning steps. */
+.install-hero{border-radius:22px;padding:18px 16px 16px;margin-top:10px;overflow:hidden;
+  background:linear-gradient(155deg,var(--brand-soft),var(--card) 72%);
+  border-color:color-mix(in srgb,var(--brand) 32%,var(--line))}
+.install-hero-icon{display:block;width:76px;height:76px;border-radius:20px;margin:0 auto 12px;
+  box-shadow:0 12px 28px rgba(194,65,12,.28)}
+.install-hero-copy{text-align:center;min-width:0}
+.install-eyebrow{display:inline-flex;padding:5px 10px;border-radius:999px;background:var(--card);
+  border:1px solid var(--line);color:var(--brand-dark);font-size:12px;font-weight:900;
+  letter-spacing:.04em;text-transform:uppercase}
+.install-hero-copy h2{margin:10px 0 5px;color:var(--navy);font-size:27px;line-height:1.15;overflow-wrap:anywhere}
+.install-hero-copy p{margin:0 auto;max-width:480px;color:var(--muted);font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.install-benefits{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin:14px 0}
+.install-benefits span{padding:7px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);
+  color:var(--brand-dark);font-size:12.5px;font-weight:800;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+.install-primary{width:100%;min-height:52px;font-size:16px}
+.install-status{display:flex;align-items:flex-start;gap:10px;padding:12px;border-radius:16px;
+  background:var(--card);border:1px solid var(--line);text-align:left;min-width:0}
+.install-status>span:first-child{flex:none;width:28px;height:28px;border-radius:50%;display:flex;
+  align-items:center;justify-content:center;background:var(--brand-soft);color:var(--brand-dark);font-weight:900}
+.install-status.installed>span:first-child{background:color-mix(in srgb,var(--green) 16%,var(--card));color:var(--green)}
+.install-status>span:last-child{min-width:0;display:flex;flex-direction:column;gap:2px}
+.install-status b{color:var(--navy);overflow-wrap:anywhere}
+.install-status small,.install-status-note{color:var(--muted);font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
+.install-status-note{margin:8px 2px 0;text-align:center}
+.install-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:18px 2px 2px;min-width:0}
+.install-section-head b{color:var(--navy);font-size:18px;overflow-wrap:anywhere}
+.install-section-head small{color:var(--muted);text-align:right;line-height:1.35;overflow-wrap:anywhere}
+.install-platform-card{border-radius:20px;padding:15px 14px;margin:10px 0}
+.install-card-head{display:flex;align-items:center;gap:11px;min-width:0}
+.install-card-head>span:last-child{min-width:0;display:flex;flex-direction:column;gap:1px}
+.install-card-head b{color:var(--navy);font-size:18px;line-height:1.25;overflow-wrap:anywhere}
+.install-card-head small{color:var(--muted);font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+.install-platform-badge{flex:none;min-width:58px;padding:8px 9px;border-radius:13px;text-align:center;
+  background:var(--brand-grad);color:#fff;font-size:13px;font-weight:900;line-height:1.2}
+.install-platform-badge.android{background:linear-gradient(135deg,#15803d,#166534)}
+.install-platform-badge.apk{background:var(--cta-grad)}
+.install-path{display:flex;align-items:center;gap:6px;margin:14px 0 4px;padding:10px;border-radius:15px;
+  background:var(--field);border:1px solid var(--line);min-width:0}
+.install-path>span{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:5px;
+  color:var(--navy);font-size:12.5px;font-weight:850;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+.install-path>i{flex:none;color:var(--brand-dark);font-style:normal;font-weight:900}
+.install-path svg,.install-mini-guide svg{flex:none;width:17px;height:17px;vertical-align:-3px}
+.install-dots{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;
+  border-radius:50%;background:var(--card);border:1px solid var(--line);color:var(--navy);font-size:18px;line-height:1}
+.install-steps{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:0}
+.install-step{display:flex;align-items:flex-start;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);min-width:0}
+.install-step:last-child{border-bottom:0;padding-bottom:2px}
+.install-step-number{flex:none;width:27px;height:27px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--brand-grad);color:#fff;font-size:13px;font-weight:900}
+.install-step-icon{flex:none;width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+  background:var(--brand-soft);color:var(--brand-dark)}
+.install-step-icon svg{width:20px;height:20px}
+.install-step-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.install-step-copy b{color:var(--navy);line-height:1.35;overflow-wrap:anywhere}
+.install-step-copy small{color:var(--muted);font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
+.install-card-note{margin:12px 0 0;padding:10px 11px;border-radius:13px;background:var(--brand-soft);
+  color:var(--brand-dark);font-size:13.5px;font-weight:700;line-height:1.45;overflow-wrap:anywhere}
+.install-apk-intro{margin:12px 0;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.install-download-btn{width:100%;min-height:52px;font-size:16px;text-decoration:none}
+.install-download-btn svg,.android-download svg{width:20px;height:20px;flex:none}
+.install-download-note{margin:7px 0 0;text-align:center;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.install-subhead{margin:17px 0 2px;color:var(--navy);font-size:16px;overflow-wrap:anywhere}
+.install-why{display:flex;align-items:flex-start;gap:10px;margin-top:13px;padding:12px;border-radius:15px;
+  background:color-mix(in srgb,var(--amber) 10%,var(--card));border:1px solid color-mix(in srgb,var(--amber) 35%,var(--line))}
+.install-why>span{flex:none;width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+  background:var(--card);color:var(--amber)}
+.install-why svg{width:20px;height:20px}
+.install-why p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
+.install-why b{color:var(--navy)}
+.install-footnote{margin:14px 4px 4px;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
+.install-mini-guide p{overflow-wrap:anywhere}
+.install-mini-guide .install-dots{width:20px;height:20px;font-size:16px;vertical-align:-5px}
+.android-app .install-warning-steps{margin-top:4px}
+@media (max-width:420px){
+  .install-hero{padding:16px 13px 14px}
+  .install-hero-copy h2{font-size:24px}
+  .install-section-head{align-items:flex-start;flex-direction:column;gap:2px}
+  .install-section-head small{text-align:left}
+  .install-path{gap:4px;padding:9px 7px}
+  .install-path>span{font-size:11.5px}
+  .install-platform-card{padding:14px 12px}
+}
+@media (max-width:360px){
+  .install-benefits span{font-size:11.5px;padding:6px 8px}
+  .install-platform-badge{min-width:52px;padding:7px 6px;font-size:12px}
+  .install-step{gap:8px}
+  .install-step-icon{width:31px;height:31px}
+  .install-path>i{font-size:13px}
+}
+
+/* ss-v1.12.33 login/signup install guide (local, no deploy): same cards,
+   exact paths and numbered steps as Install page, compact + expandable.
+   Closed by default; open guide scrolls internally so auth stays zero-scroll,
+   and the existing keyboard rule hides the whole guide while typing. */
+.auth-wrap>.install-guide-compact{flex:none;padding:0;overflow:hidden;border-radius:16px;
+  background:linear-gradient(155deg,var(--brand-soft),var(--card) 76%);
+  border-color:color-mix(in srgb,var(--brand) 30%,var(--line));box-shadow:var(--shadow)}
+.auth-wrap>.install-guide-compact>summary{display:flex;align-items:center;gap:10px;min-height:52px;
+  padding:7px 11px;text-align:left;cursor:pointer}
+.install-guide-summary-icon{flex:none;width:36px;height:36px;border-radius:12px;display:flex;
+  align-items:center;justify-content:center;background:var(--cta-grad);color:#fff}
+.install-guide-summary-icon svg{width:20px;height:20px}
+.install-guide-summary-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.install-guide-summary-copy b{color:var(--navy);font-size:14.5px;line-height:1.3;overflow-wrap:anywhere}
+.install-guide-summary-copy small{color:var(--muted);font-size:12px;font-weight:700;line-height:1.3}
+.auth-wrap>.install-guide-compact>summary .install-guide-chevron{width:28px;height:28px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--line)}
+.auth-wrap:has(>.install-guide-compact[open]){justify-content:flex-start}
+.auth-wrap:has(>.install-guide-compact[open]) .auth-warning{display:none}
+.auth-wrap>.install-guide-compact[open]{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.auth-wrap>.install-guide-compact[open]>summary{position:sticky;top:0;z-index:3;
+  background:linear-gradient(155deg,var(--brand-soft),var(--card) 82%);
+  border-bottom:1px solid var(--line)}
+.install-auth-body{padding:10px 10px 12px;min-width:0}
+.install-auth-benefits{margin:0 0 9px;gap:6px}
+.install-auth-benefits span{padding:6px 8px;font-size:11.5px}
+.install-auth-body .install-primary{min-height:48px}
+.install-auth-body .install-status{margin-bottom:9px;padding:10px}
+.install-auth-section-head{margin:9px 2px 0}
+.install-auth-section-head b{font-size:16px}
+.install-auth-body .install-platform-card{margin:8px 0;padding:12px 11px;border-radius:17px;box-shadow:none}
+.install-auth-body .install-card-head{gap:9px}
+.install-auth-body .install-card-head b{font-size:16px}
+.install-auth-body .install-platform-badge{min-width:54px;padding:7px 7px}
+.install-auth-body .install-path{margin-top:11px;padding:8px 7px;border-radius:13px}
+.install-auth-body .install-step{gap:8px;padding:9px 0}
+.install-auth-body .install-step-number{width:25px;height:25px}
+.install-auth-body .install-step-icon{width:31px;height:31px;border-radius:10px}
+.install-auth-body .install-step-copy small{font-size:12.5px}
+.install-auth-body .install-card-note{margin-top:10px;padding:9px 10px;font-size:12.5px}
+.install-auth-apk{margin:8px 0 0;padding:12px 11px;border:1px solid var(--line);border-radius:17px;background:var(--card)}
+.install-auth-apk .install-apk-intro{margin:10px 0;font-size:13.5px}
+.install-auth-apk .android-download{min-height:48px;padding:10px 12px;border:0;background:var(--cta-grad);
+  color:#fff;font-weight:900;white-space:normal;text-align:center;overflow-wrap:anywhere}
+.install-auth-apk .android-download:disabled{opacity:.72}
+.install-warning-guide{margin-top:9px;padding:0;overflow:hidden;border-radius:14px;background:var(--field)}
+.install-warning-guide>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  min-height:44px;padding:8px 11px;text-align:left;color:var(--navy)}
+.install-warning-guide .install-steps{padding:0 11px}
+.install-warning-guide .install-why{margin:10px 11px 11px;padding:10px}
+.install-auth-body .install-footnote{margin:11px 3px 1px;font-size:12.5px}
+@media (max-height:720px){
+  .auth-wrap>.install-guide-compact>summary{min-height:44px;padding:5px 9px}
+  .install-guide-summary-icon{width:32px;height:32px;border-radius:10px}
+  .install-guide-summary-copy small{display:none}
+}
+@media (max-width:360px){
+  .install-auth-body{padding:9px 8px 11px}
+  .install-auth-body .install-platform-card,.install-auth-apk{padding:11px 9px}
+  .install-auth-benefits span{font-size:11px;padding:5px 7px}
+  .install-guide-summary-copy b{font-size:14px}
+}
+
+/* ss-v1.12.33 menu popup fix (local, no deploy): card ke overflow-x:clip
+   se friend/admin menu agle card ke peeche kat raha tha. Menu wale card
+   overflow visible + open haal me sabse upar; neeche jagah na ho to
+   JS .menu-up lagakar menu button ke upar khulta hai. */
+.friend-card,.admin-card{overflow:visible}
+.friend-card{position:relative}
+.friend-card:has(.friend-menu:not([hidden])),
+.admin-account:has(.admin-menu:not([hidden])){position:relative;z-index:60}
+.friend-menu,.admin-menu{z-index:70}
+.friend-menu.menu-up,.admin-menu.menu-up{top:auto;bottom:calc(100% + 5px)}
+.detail-menu{z-index:70}
+.detail-menu.menu-up{top:auto;bottom:4px}
+.menu{z-index:70}
+
+/* Other members' settlements: read-only information block */
+.other-settlements{padding:6px 16px 10px}
+.other-settlements-note{margin:10px 0 4px;color:var(--muted);font-size:13.5px}
+.other-settlement-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding:12px 0;border-top:1px solid var(--line)}
+.other-settlement-main{min-width:0;overflow-wrap:anywhere}
+.other-settlement-row strong{white-space:nowrap;font-variant-numeric:tabular-nums}
+.other-settlement-meta{grid-column:1/-1;color:var(--muted);font-size:13.5px;overflow-wrap:anywhere}
+

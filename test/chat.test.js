@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import worker from '../src/worker.js';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 const require = createRequire(import.meta.url);
 require('../public/route.js');
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql']) {
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -146,12 +147,12 @@ test('chat export + account delete erases body + list delete cascades', async ()
 });
 
 test('chat UI: badges, banner, polling, offline Sending, empty, busy, route', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = readAppSource();
+  const css = readStyleSource();
   const privacy = readFileSync(new URL('../public/privacy.html', import.meta.url), 'utf8');
   for (const marker of [
     'mainbtns mainbtns-4', 'id="chat-btn"', 'data-open-chat', 'home-chat-line',
-    "navItem('lists', 'Lists', chatUnreadTotal()", 'chat-banner', 'showChatBanner',
+    "navItem('lists', 'Splits', chatUnreadTotal()", 'chat-banner', 'showChatBanner',
     'No messages yet', 'Say hello', 'tk-chat-cache', 'chat-skeleton', 'chat-hello', 'Sending…', 'chatPending',
     "kind: 'chat'", 'maxlength="1000"', '0/1000', 'Load older messages',
     '<textarea id="chat-input"', 'enterkeyhint="enter"',
@@ -174,5 +175,5 @@ test('chat UI: badges, banner, polling, offline Sending, empty, busy, route', ()
   assert.ok(privacy.includes('List chat'));
   assert.ok(privacy.includes('visible only to that list'));
   assert.equal(globalThis.TKRoute.normalizeRoute({ tab: 'list', listId: 'x', listTab: 'chat' }).listTab, 'chat');
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
 });

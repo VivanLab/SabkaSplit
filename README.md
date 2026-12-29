@@ -2,13 +2,13 @@
 
 **Split bills, not friendships.** (Renamed from Travel Khata on 2026-12-25, user final.)
 
-Free public expense-splitting web app (Splitser-like, India-first). Anyone can
+Free public expense-splitting + daily cashbook web app (Splitser-like, India-first). Splits + Cashbook, one free app. Anyone can
 signup. No ads, no Premium paywall, no payment gateway — UPI settlement via
 QR + `upi://` deep link, money moves bank-to-bank outside the app.
 
 **Status: LIVE at https://travel-khata.wingames.workers.dev
-(live version `ss-v1.12.43`, deployed 2026-12-29: Safe Chat Phase 1/2 + Web Push; Google login active and
-consent screen In production). Local queued `ss-v1.12.43` (not deployed): chat/DM keyboard open hone par footer bottom par keyboard ke peeche hidden rehta hai, composer keyboard ke upar aur header fixed rehta hai; chat toolbar Search/Mute/Expense-Payment pills hata kar composer + menu me shift (search, mute/unmute, expense card, payment request, split amount), pinned bar wahi rehta hai; composer touch/focus par footer synchronously hide (flash nahi), composer keyboard se flush (gap 0). Push diagnosis 2026-12-29: live D1 me push_subscriptions 0 the — phone server par register hi nahi hua tha; fix local: boot par subscription server resync, VAPID key mismatch par resubscribe, Preferences me Send test button + /api/push/test. User ko deploy ke baad Home Screen app se Account → Preferences → Phone notifications Enable + Send test karna hoga. `ss-v1.12.38` removes Hindi/Hinglish from user-visible UI (professional English only); `ss-v1.12.34` added busy Add/Accept states, replaces the UPI-app Pay button with
+(live version `ss-v1.12.44`, deployed 2026-12-30: Cashbook + Safe Chat PIN lock + split small modules; Google login active and
+consent screen In production). ss-v1.12.44: Cashbook tab (footer Splits | Safe Chat | + | Cashbook | Settings; Activity moved into Settings; Preferences default home Splits/Cashbook per device+account; books with opening balance, cash in hand/today, OUT/IN calculator entry Cash/Online/note/date/bill photo, search/edit/delete, reports date range/daywise/PDF, members/invite/chat reuse, offline queue client_uuid dedupe; migrations `0016`+`0017` applied live 2026-12-29; split home/balances/Activity exclude cash books) + Safe Chat PIN lock (Settings → Safe Chat lock row with lock icon; optional 4-digit PIN hashed server-side PBKDF2,  PIN asked on Safe Chat tab, DM and list chat entry, relocks on leaving chat area/background; 5 wrong tries = 15-min lockout; change/remove need current PIN or password; forgot PIN reset by account password/recovery code, Google-only within 10 min of fresh sign-in; home/banner previews hidden while locked) + chat composer keyboard-open gap fix + keyboard par header visible rakhne ke liye shell visualViewport top/height se align (transform nahi, blank/gap regression guard) — keyboard state me home-indicator safe-area margin hata kar composer iOS accessory bar ke bilkul upar (4px), keyboard band par safe-area margin wapas; simple dvh flex shell unchanged. Queued earlier: chat/DM keyboard open hone par footer bottom par keyboard ke peeche hidden rehta hai, composer keyboard ke upar aur header fixed rehta hai; chat toolbar Search/Mute/Expense-Payment pills hata kar composer + menu me shift (search, mute/unmute, expense card, payment request, split amount), pinned bar wahi rehta hai; composer touch/focus par footer synchronously hide (flash nahi), composer keyboard se flush (gap 0). Push diagnosis 2026-12-29: live D1 me push_subscriptions 0 the — phone server par register hi nahi hua tha; fix local: boot par subscription server resync, VAPID key mismatch par resubscribe, Preferences me Send test button + /api/push/test. User ko deploy ke baad Home Screen app se Account → Preferences → Phone notifications Enable + Send test karna hoga. `ss-v1.12.38` removes Hindi/Hinglish from user-visible UI (professional English only); `ss-v1.12.34` added busy Add/Accept states, replaces the UPI-app Pay button with
 “Scan to Pay (100% Safe)”, and adds per-list text chat with in-app
 notifications only on the home list card, list Chat badge, app-open banner,
 and footer Lists badge — chat does not create Activity/History entries.
@@ -27,9 +27,15 @@ Migrations `0011_list_chat.sql` and `0012_friend_dm.sql` applied live 2026-12-29
 
 ## Architecture
 
-- **Cloudflare Worker** (`src/worker.js`, plain JS, no framework) — JSON API
-  under `/api/*`, everything else served from Static Assets.
-- **Frontend** (`public/`) — vanilla JS SPA, English UI, compact header, icon-orange identity,
+- **Cloudflare Worker** (`src/worker.js` entry + small ES modules
+  `core/config/users/chat/books/push/routes-*.js`, plain JS, no framework) —
+  JSON API under `/api/*`, everything else served from Static Assets.
+  Deploy script uploads every `src/*.js` module.
+- **Frontend** (`public/`) — vanilla JS SPA split into small classic scripts
+  (`app-core/chat/auth/shell/activity/views/detail/receipt.js`, then
+  `cashbook.js`, boot in `app.js`) and CSS parts (`style.css` …
+  `style-6.css`), always loaded in that exact order from `index.html` +
+  `sw.js` shell. English UI, compact header, icon-orange identity,
   dark mode, mobile bottom bar, PWA manifest + service worker
   (`public/sw.js`, cache version matches app version — bump on every shell change).
 - **D1** (migrations in `migrations/`) — users, sessions, rate_limits, lists,

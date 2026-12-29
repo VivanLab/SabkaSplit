@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+import { readAppSource, readStyleSource } from './source-bundle.js';
+const app = readAppSource();
+const css = readStyleSource();
 
 test('sticky: har screen ka header wrapper hai', () => {
   for (const cls of ['home-sticky', 'list-sticky', 'friends-sticky', 'activity-sticky', 'account-sticky'])
@@ -29,8 +30,8 @@ test('sticky: css position/top/safe-area/z-index sheets-footer ke neeche', () =>
   assert.ok(css.includes('backdrop-filter:blur(14px)'));
   assert.ok(css.includes('.list-sticky .menu{top:calc(100% + 4px)'));
 });
-test('sticky: version ss-v1.12.43', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
+test('sticky: version ss-v1.12.44', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
 });
 test('sticky shell: page band, sirf beech ka content scroll', () => {
   assert.ok(css.includes('html,body{height:100%;overflow:hidden}'));
@@ -44,19 +45,23 @@ test('sticky shell: page band, sirf beech ka content scroll', () => {
 });
 
 test('chat shell: header flush fixed, sirf messages scroll, composer/footer safe', () => {
-  assert.ok(css.includes('height:100dvh;overflow:hidden;display:flex;flex-direction:column;padding:0 14px}'));
+  assert.ok(css.includes('height:var(--chat-vv-height,100dvh);overflow:hidden;display:flex;flex-direction:column;padding:0 14px}'));
   assert.ok(css.includes('body.chat-mode .chat-sticky{position:relative;top:0;flex:none;z-index:35;margin:0 -14px;'));
   assert.ok(css.includes('body.chat-mode .chat-messages{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:clip;'));
   assert.ok(css.includes('body.chat-mode .chat-composer{position:static;left:auto;transform:none;width:auto;flex:none;margin-top:8px}'));
   assert.ok(css.includes('body.chat-mode .bottombar.floating-nav{display:none!important}'));
-  assert.ok(!css.includes('--chat-vh') && !css.includes('--chat-top'));
+  assert.ok(css.includes('top:var(--chat-vv-top,0px)'));
   assert.ok(app.includes('box.scrollTop = box.scrollHeight'));
   assert.ok(!app.includes('scrollAppTo(document.body.scrollHeight)'));
 });
 
-test('chat keyboard: simple dvh flex, footer hidden in chat, no viewport hacks', () => {
+test('chat keyboard: shell visible viewport se align, header top par rehta hai', () => {
   assert.ok(css.includes('body.chat-mode .bottombar.floating-nav{display:none!important}'));
-  assert.ok(css.includes('body.chat-mode #app>.wrap{position:fixed;inset:0;'));
-  assert.ok(!app.includes("setProperty('--chat-vh'"));
+  assert.ok(css.includes('body.chat-mode #app>.wrap{position:fixed;left:0;right:0;top:var(--chat-vv-top,0px);'));
+  assert.ok(app.includes("setProperty('--chat-vv-top'") && app.includes("setProperty('--chat-vv-height'"));
+  assert.ok(app.includes('vv.offsetTop') && app.includes('vv.height > 200'));
   assert.ok(css.includes('body.chat-mode .chat-composer{position:static;left:auto;transform:none;width:auto;flex:none;margin-top:8px}'));
+  // Keyboard open: safe-area dobara nahi, accessory bar ke upar gap nahi.
+  assert.ok(css.includes('body.chat-mode.chat-keyboard .chat-composer{margin-bottom:4px}'));
+  assert.ok(css.includes('body.chat-mode .chat-composer{margin-bottom:calc(8px + env(safe-area-inset-bottom))}'));
 });

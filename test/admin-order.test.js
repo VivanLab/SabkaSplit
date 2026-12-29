@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/worker.js';
+import { readAppSource } from './source-bundle.js';
 
 function makeEnv(vars = {}) {
   const db = new DatabaseSync(':memory:');
   for (const f of ['0001_init.sql', '0002_google_login.sql', '0003_friends.sql',
     '0004_list_icon_color.sql', '0005_offline_client_uuid.sql',
-    '0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql']) {
+    '0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -50,7 +51,7 @@ test('entries: newest first within a day, day order preserved', async () => {
   const detail = await call(env, `/api/lists/${id}`, { cookie: a.cookie });
   assert.deepEqual(detail.data.entries.map((e) => e.description),
     ['New same day', 'Old same day', 'Yesterday newest']);
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   assert.ok(app.includes('(b.created_at || 0) - (a.created_at || 0)'),
     'client sorts within day by created_at, not random id');
 });
@@ -86,7 +87,7 @@ test('admin: only ADMIN_EMAILS owner sees stats + accounts, no secrets/UPI/hisaa
   }
   const boot = await call(env, '/api/bootstrap', { cookie: owner.cookie });
   assert.equal(boot.data.user.is_admin, true);
-  assert.equal(boot.data.version, 'ss-v1.12.43');
+  assert.equal(boot.data.version, 'ss-v1.12.44');
 });
 
 test('admin: unset ADMIN_EMAILS means nobody is admin', async () => {
@@ -95,7 +96,7 @@ test('admin: unset ADMIN_EMAILS means nobody is admin', async () => {
   assert.equal(a.data.user.is_admin, false);
   const denied = await call(env, '/api/admin/accounts', { cookie: a.cookie });
   assert.equal(denied.status, 403);
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   assert.ok(app.includes("if (!state.me?.is_admin) return '';"), 'Admin UI hidden for non-admin');
   assert.ok(!app.includes("navItem('admin'"), 'Admin footer tab removed for everyone');
   assert.ok(!app.includes('has-admin'), 'footer back to 5 tabs');

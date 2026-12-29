@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { readAppSource, readWorkerSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/route.js'); // globalThis.TKRoute
 const TKRoute = globalThis.TKRoute;
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+const app = readAppSource();
 const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-const worker = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
+const worker = readWorkerSource();
 
 test('route: har tab save/restore hota hai', () => {
   for (const tab of ['lists', 'friends', 'payments', 'activity', 'account']) {
@@ -24,7 +25,7 @@ test('route: list + subview (balances/insights/history/search) restore', () => {
   for (const listTab of ['entries', 'balance', 'insights', 'history', 'search']) {
     const saved = TKRoute.routeFromState(
       { tab: 'list', list: { list: { id: 'jibhi' } }, listTab }, 340);
-    assert.deepEqual(saved, { tab: 'list', listId: 'jibhi', listTab, scrollY: 340 });
+    assert.deepEqual(saved, { tab: 'list', listId: 'jibhi', cashbookId: null, cashbookView: 'home', listTab, scrollY: 340 });
     const { route, staleList } = TKRoute.resolveRoute(saved, [{ id: 'jibhi' }]);
     assert.equal(staleList, false);
     assert.deepEqual(route, saved);
@@ -60,11 +61,11 @@ test('route: refresh wahi screen rakhta hai — snapshot list screen nahi banati
   assert.ok(app.includes('clearSnapshot(); clearRoute();'));
 });
 
-test('route: version markers ss-v1.12.43', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.43'"));
-  assert.ok(index.includes('/route.js?v=ss-v1.12.43'));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.43'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.43'"));
-  assert.ok(sw.includes("'/route.js?v=ss-v1.12.43'"));
+test('route: version markers ss-v1.12.44', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.44'"));
+  assert.ok(index.includes('/route.js?v=ss-v1.12.44'));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.44'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.44'"));
+  assert.ok(sw.includes("'/route.js?v=ss-v1.12.44'"));
 });

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/autocrop.js');
@@ -112,9 +113,9 @@ test('detect: fallback — poora safed frame / andhera / chhoti image = null', (
 });
 
 test('UI wiring: auto-detect on load, Auto re-run, Full reset, version', async () => {
-  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = await readAppSource();
   const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
   assert.ok(app.includes('loadAutoCrop'));
   assert.ok(app.includes('detectReceiptCorners'));
   assert.ok(app.includes('Receipt detected — drag the corners to adjust'));
@@ -141,8 +142,8 @@ test('warp: Mannat-like bill — sirf crop quad upload hota hai, table bahar', (
 });
 
 test('crop layout: one page, tall image contained, actions visible', async () => {
-  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = await readAppSource();
+  const css = await readStyleSource();
   assert.ok(app.includes('crop-stage-wrap'));
   assert.ok(app.includes('crop-actions'));
   assert.ok(app.includes("setProperty('--crop-ar'"));

@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/worker.js';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 
 function makeEnv(extra = {}) {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql'])
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql'])
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   const wrap = (sql, params = []) => ({
     bind: (...p) => wrap(sql, p),
@@ -87,8 +88,8 @@ test('reset: rate limit 5/hour per email', async () => {
 });
 
 test('eye toggle: login/signup/change/delete/reset sab pwField se', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = readAppSource();
+  const css = readStyleSource();
   assert.ok(app.includes('data-eye'));
   assert.ok(app.includes("pwField('password', 'Password'"));
   assert.ok(app.includes("pwField('current_password'"));

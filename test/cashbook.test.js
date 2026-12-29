@@ -1,0 +1,146 @@
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/worker.js';
+import { readAppSource } from './source-bundle.js';
+
+function makeEnv() {
+  const db = new DatabaseSync(':memory:');
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql']) {
+    db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
+  }
+  const wrap = (sql, params = []) => ({
+    bind: (...p) => wrap(sql, p),
+    first: async () => db.prepare(sql).get(...params) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...params) }),
+    run: async () => { const r = db.prepare(sql).run(...params); return { success: true, meta: { changes: Number(r.changes) } }; },
+    _exec: () => db.prepare(sql).run(...params),
+  });
+  return { db, DB: { prepare: (sql) => wrap(sql), batch: async (s) => { for (const x of s) x._exec(); return []; } } };
+}
+let env, A, B, C, bookId, idB;
+async function call(path, { method = 'GET', body, cookie } = {}) {
+  const res = await worker.fetch(new Request('http://localhost' + path, {
+    method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }), env);
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data, res, cookie: (res.headers.get('set-cookie') || '').split(';')[0] || cookie };
+}
+const today = new Date().toISOString().slice(0, 10);
+before(async () => {
+  env = makeEnv();
+  A = await call('/api/signup', { method: 'POST', body: { name: 'Owner Cash', email: 'cash-a@test.in', password: 'password123' } });
+  B = await call('/api/signup', { method: 'POST', body: { name: 'Staff Cash', email: 'cash-b@test.in', password: 'password123' } });
+  C = await call('/api/signup', { method: 'POST', body: { name: 'Outsider Cash', email: 'cash-c@test.in', password: 'password123' } });
+  const meB = await call('/api/me', { cookie: B.cookie });
+  idB = meB.data.user.id;
+  const created = await call('/api/cashbooks', { method: 'POST', cookie: A.cookie,
+    body: { name: 'Hospital Counter', opening_balance_paise: 100000, friend_ids: [idB] } });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  bookId = created.data.cashbook.id;
+});
+
+test('cashbook: opening + IN/OUT cash/online balances, today, split home untouched', async () => {
+  const inn = await call(`/api/cashbooks/${bookId}/entries`, { method: 'POST', cookie: B.cookie,
+    body: { type: 'in', amount_paise: 85800, mode: 'cash', note: 'OPD fees', entry_date: today, client_uuid: 'cash-uuid-1' } });
+  assert.equal(inn.status, 201, JSON.stringify(inn.data));
+  const dup = await call(`/api/cashbooks/${bookId}/entries`, { method: 'POST', cookie: B.cookie,
+    body: { type: 'in', amount_paise: 85800, mode: 'cash', note: 'OPD fees', entry_date: today, client_uuid: 'cash-uuid-1' } });
+  assert.equal(dup.data.deduped, true, 'offline retry duplicate nahi');
+  await call(`/api/cashbooks/${bookId}/entries`, { method: 'POST', cookie: A.cookie,
+    body: { type: 'out', amount_paise: 55500, mode: 'cash', note: 'Medicine', entry_date: today } });
+  await call(`/api/cashbooks/${bookId}/entries`, { method: 'POST', cookie: A.cookie,
+    body: { type: 'in', amount_paise: 20000, mode: 'online', note: 'UPI fees', entry_date: today } });
+  const detail = await call(`/api/cashbooks/${bookId}?today=${today}`, { cookie: A.cookie });
+  assert.equal(detail.data.summary.cash_in_hand_paise, 100000 + 85800 - 55500);
+  assert.equal(detail.data.summary.net_balance_paise, 100000 + 85800 + 20000 - 55500);
+  assert.equal(detail.data.summary.online_balance_paise, 20000);
+  assert.equal(detail.data.summary.today_balance_paise, 85800 + 20000 - 55500);
+  assert.equal(detail.data.entries.length, 3);
+  const books = await call(`/api/cashbooks?today=${today}`, { cookie: B.cookie });
+  assert.equal(books.data.cashbooks[0].cash_in_hand_paise, 130300);
+  const lists = await call('/api/lists', { cookie: A.cookie });
+  assert.ok(!lists.data.lists.some((l) => l.id === bookId), 'cash book split home me nahi');
+  const activity = await call('/api/activity', { cookie: A.cookie });
+  assert.ok(!activity.data.rows.some((r) => r.list_id === bookId), 'cash book Activity me nahi');
+});
+
+test('cashbook: member-only, search, edit, delete, split entry blocked', async () => {
+  assert.equal((await call(`/api/cashbooks/${bookId}`, { cookie: C.cookie })).status, 403);
+  assert.equal((await call(`/api/cashbooks/${bookId}/entries`, { method: 'POST', cookie: C.cookie,
+    body: { type: 'in', amount_paise: 100, entry_date: today } })).status, 403);
+  const search = await call(`/api/cashbooks/${bookId}?q=medicine`, { cookie: A.cookie });
+  assert.equal(search.data.entries.length, 1);
+  const entry = search.data.entries[0];
+  const edited = await call(`/api/cashbooks/${bookId}/entries/${entry.id}`, { method: 'PATCH', cookie: B.cookie,
+    body: { type: 'out', amount_paise: 60000, mode: 'online', note: 'Medicine bill', entry_date: today } });
+  assert.equal(edited.data.entry.amount_paise, 60000);
+  const splitBlocked = await call(`/api/lists/${bookId}/entries`, { method: 'POST', cookie: A.cookie,
+    body: { type: 'expense', description: 'x', amount_paise: 100, payer_id: 'x', entry_date: today, split_type: 'equal', splits: [] } });
+  assert.equal(splitBlocked.status, 400);
+  const del = await call(`/api/cashbooks/${bookId}/entries/${entry.id}`, { method: 'DELETE', cookie: A.cookie, body: {} });
+  assert.equal(del.data.deleted, true);
+  const detail = await call(`/api/cashbooks/${bookId}?today=${today}`, { cookie: A.cookie });
+  assert.equal(detail.data.summary.total_out_paise, 0);
+});
+
+test('cashbook: report daywise + PDF + share in chat + export', async () => {
+  const report = await call(`/api/cashbooks/${bookId}/report?from=${today}&to=${today}`, { cookie: A.cookie });
+  assert.equal(report.data.report.total_in_paise, 105800);
+  assert.equal(report.data.report.net_balance_paise, 105800);
+  assert.equal(report.data.report.days[0].running_balance_paise, 205800);
+  const detail = await call(`/api/cashbooks/${bookId}`, { cookie: A.cookie });
+  const entry = detail.data.entries[0];
+  const shared = await call(`/api/cashbooks/${bookId}/entries/${entry.id}/share-chat`,
+    { method: 'POST', cookie: A.cookie, body: {} });
+  assert.equal(shared.status, 201, JSON.stringify(shared.data));
+  assert.match(shared.data.message.body, /Cash IN/);
+  const exp = await call('/api/me/export.json', { cookie: A.cookie });
+  assert.equal(exp.data.cashbooks.length, 1);
+  assert.equal(exp.data.cashbooks[0].entries.length, 2);
+  const ctx = { console }; ctx.globalThis = ctx; vm.createContext(ctx);
+  vm.runInContext(readFileSync(new URL('../public/pdf.js', import.meta.url), 'utf8'), ctx);
+  const bytes = ctx.TKPDF.buildCashbookPdfBytes({
+    book: { name: 'Hospital Counter' }, report: report.data.report, generatedAt: new Date(),
+  });
+  const text = Buffer.from(bytes).toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.4'));
+  assert.match(text, /Cashbook report/);
+  assert.match(text, /Rs\. 1,058/);
+  assert.equal(ctx.TKPDF.cashbookPdfFilename('Hospital Counter', new Date('2026-12-29T12:00:00')),
+    'SabkaSplit-Cashbook-Hospital-Counter-2026-12-29.pdf');
+});
+
+test('cashbook: owner settings/delete guard, invite join kind', async () => {
+  const denied = await call(`/api/cashbooks/${bookId}`, { method: 'PATCH', cookie: B.cookie,
+    body: { name: 'Hacked', opening_balance_paise: 0 } });
+  assert.equal(denied.status, 403);
+  const detail = await call(`/api/cashbooks/${bookId}`, { cookie: A.cookie });
+  const joined = await call(`/api/join/${detail.data.cashbook.invite_token}`,
+    { method: 'POST', cookie: C.cookie, body: {} });
+  assert.equal(joined.data.list.kind, 'cashbook');
+  const wrong = await call(`/api/cashbooks/${bookId}`, { method: 'DELETE', cookie: A.cookie,
+    body: { confirm_name: 'wrong' } });
+  assert.equal(wrong.status, 400);
+});
+
+test('footer Splits/Safe Chat/Cashbook/Settings, Activity in Settings, default home, branding', () => {
+  const app = readAppSource() + readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8');
+  const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const route = readFileSync(new URL('../public/route.js', import.meta.url), 'utf8');
+  assert.match(app, /navItem\('lists', 'Splits'/);
+  assert.match(app, /navItem\('cashbook', 'Cashbook'/);
+  assert.match(app, /navItem\('account', 'Settings'\)/);
+  assert.doesNotMatch(app, /navItem\('activity', 'Activity'\)/);
+  assert.match(app, /id="goto-activity"/);
+  assert.match(app, /data-default-home="cashbook"/);
+  assert.match(app, /tk-default-home:/);
+  assert.match(app, /Plus a daily Cashbook/);
+  assert.match(index, /Split Bills UPI \+ Cashbook/);
+  assert.match(route, /'cashbook'/);
+  assert.match(app, /Cash OUT/); assert.match(app, /Cash IN/);
+  assert.match(app, /kind: 'cashbook'/, 'offline queue branch');
+});

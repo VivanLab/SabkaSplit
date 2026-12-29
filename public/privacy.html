@@ -6,8 +6,8 @@
 
 <h2>What we store</h2>
 <p>Your name, email address, username, optional UPI ID and optional mobile number, and the lists, expenses,
-income, transfers, settlements, friends, history, list chat and direct messages you create in the app.
-Passwords are stored only as a one-way hash (PBKDF2); we cannot read your password.
+income, transfers, settlements, friends, history, list chat, direct messages and cash books (cash in/out entries, notes, dates and bill photos) you create in the app.
+Passwords are stored only as a one-way hash (PBKDF2); we cannot read your password. If you set a Safe Chat PIN lock, the PIN is stored the same way, only as a hash, and is never included in your data export.
 If you sign in with Google (when available), we store your Google account ID,
 verified email and name.</p>
 <h2>List chat</h2>
@@ -16,7 +16,7 @@ stored on Cloudflare so members can read them later and see unread badges inside
 the app. You can delete your own messages; the list owner can delete any message
 in their list. Deleting a message erases its text. Deleting your account erases
 the text of messages you sent. Pinned messages are visible to the conversation. Clearing or deleting a chat hides earlier messages only from your side; other people still see them, and a new message can bring the chat back. Deleting a list deletes its chat. Chat messages
-are included in your data export. If you enable phone notifications, a short message preview is sent to your phone through your browser's push service; muted and deleted chats stay silent, and you can turn notifications off anytime in Account → Preferences.</p>
+are included in your data export. If you enable phone notifications, a short message preview is sent to your phone through your browser's push service; muted and deleted chats stay silent, and you can turn notifications off anytime in Settings → Preferences.</p>
 <h2>Direct messages</h2>
 <p>Direct Safe Chat messages are available only between accepted friends and are visible
 only to the two people in the conversation. You can delete your own messages.
@@ -28,6 +28,12 @@ Replies, reactions, shared expense cards, payment-request cards and mute choices
 entry, a compressed copy (maximum 20KB, location/metadata removed) is stored with
 that entry and is visible only to members of that list. Deleting the entry or the
 list deletes the photo. Photos are included in your data export.</p>
+<h2>Cashbook</h2>
+<p>Cash book entries and bill photos are visible only to that book's members.
+Members can add, edit and delete entries; the book creator can delete the whole
+book, which deletes its entries, photos and chat for everyone. Cash books are
+included in your data export. The app only records cash in and out — it does
+not hold or move money.</p>
 <h2>Payments</h2>
 <p>SabkaSplit does not process, hold or guarantee money. UPI payments move
 bank-to-bank in your own UPI app; the app only records who marked a payment as
@@ -48,8 +54,8 @@ Friend search works by exact username only — there is no public directory.</p>
 <p>Data is stored on Cloudflare (Workers + D1 database) over encrypted connections.
 Backups of the database are kept by the app owner for recovery.</p>
 <h2>Your choices</h2>
-<p>Export all your data anytime from Account → Export my data.
-Delete your account from Account → Delete my account; your personal data is
+<p>Export all your data anytime from Settings → Export my data.
+Delete your account from Settings → Delete my account; your personal data is
 erased, and shared lists keep an anonymous "Deleted user" placeholder so other
 members' balances stay correct. Deleting a list (owner only) permanently
 deletes that list for everyone.</p>
@@ -59,12 +65,12 @@ are deleted with their data:</b> your name, email, username, UPI ID, mobile numb
 friends, direct messages, chat message text you sent and receipt photos you uploaded are erased, lists only you are in are
 deleted, and shared lists keep an anonymous "Deleted user" placeholder so other
 members' balances stay correct. Signing in resets the 2-year clock. Export your
-data from Account before then if you need a copy.</p>
+data from Settings before then if you need a copy.</p>
 <h2>Children</h2><p>SabkaSplit is not directed at children under 13.</p>
 <h2>Changes</h2><p>If this policy changes, the updated date above will change.
 Continued use after a change means you accept the updated policy.</p>
 <h2>Contact</h2>
 <p class="note">Contact email: <b>[OWNER: add support email here before public launch]</b>.
-Until then, use Account → Export my data / Delete my account inside the app for
+Until then, use Settings → Export my data / Delete my account inside the app for
 data requests.</p>
 <p><a href="/">← Back to SabkaSplit</a></p></body></html>

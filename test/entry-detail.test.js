@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/entry-detail.js');
@@ -73,8 +74,8 @@ test('audit lines: created only, edited when updated later, pending has none', (
 });
 
 test('detail UI wiring: tap opens detail, menu Edit/Duplicate/Delete, duplicate is new+today', async () => {
-  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = await readAppSource();
+  const css = await readStyleSource();
   const index = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
   for (const marker of [
@@ -94,6 +95,6 @@ test('detail UI wiring: tap opens detail, menu Edit/Duplicate/Delete, duplicate 
   for (const marker of ['.detail-card', '.detail-menu', '.you-badge', '.detail-person']) {
     assert.ok(css.includes(marker), marker);
   }
-  assert.ok(index.includes('/entry-detail.js?v=ss-v1.12.43'));
-  assert.ok(sw.includes("'/entry-detail.js?v=ss-v1.12.43'"));
+  assert.ok(index.includes('/entry-detail.js?v=ss-v1.12.44'));
+  assert.ok(sw.includes("'/entry-detail.js?v=ss-v1.12.44'"));
 });

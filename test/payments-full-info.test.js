@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-const app = fs.readFileSync('public/app.js', 'utf8');
-const css = fs.readFileSync('public/style.css', 'utf8');
+import { readAppSource, readStyleSource } from './source-bundle.js';
+const app = readAppSource();
+const css = readStyleSource();
 const slice = (a, b) => app.slice(app.indexOf(a), app.indexOf(b, app.indexOf(a)));
 
 test('payments full info: inline who/list/UPI/actions, no list tap needed', () => {

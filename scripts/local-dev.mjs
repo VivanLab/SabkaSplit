@@ -25,12 +25,15 @@ if (fresh) {
   db.exec(readFileSync(new URL('../migrations/0013_safe_chat_phase1.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0014_safe_chat_phase2.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0015_web_push.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0016_safe_chat_pin.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0017_cashbook.sql', import.meta.url), 'utf8'));
 }
 // Purani local DB par naye column (live D1 migration jaisa hi).
 {
   const cols = db.prepare('PRAGMA table_info(lists)').all().map((c) => c.name);
   const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!userCols.includes('mobile_number')) db.exec('ALTER TABLE users ADD COLUMN mobile_number TEXT');
+  if (!userCols.includes('safe_chat_pin_hash')) db.exec('ALTER TABLE users ADD COLUMN safe_chat_pin_hash TEXT');
   if (!cols.includes('icon')) db.exec('ALTER TABLE lists ADD COLUMN icon TEXT');
   if (!cols.includes('color')) db.exec('ALTER TABLE lists ADD COLUMN color TEXT');
   db.exec(readFileSync(new URL('../migrations/0008_entry_photos.sql', import.meta.url), 'utf8'));
@@ -42,6 +45,7 @@ if (fresh) {
   }
   db.exec(readFileSync(new URL('../migrations/0014_safe_chat_phase2.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0015_web_push.sql', import.meta.url), 'utf8'));
+  if (!cols.includes('kind')) db.exec(readFileSync(new URL('../migrations/0017_cashbook.sql', import.meta.url), 'utf8'));
 }
 
 const wrap = (sql, params = []) => ({

@@ -84,16 +84,24 @@ def main() -> int:
             data = open(full, "rb").read()
             h = hashlib.sha256(data).hexdigest()[:32]
             manifest["/" + name] = {"hash": h, "size": len(data)}
+            gz = base64.b64encode(gzip.compress(data, 9)).decode()
             files[h] = {
                 "name": filename,
                 "ct": CT.get(filename.rsplit(".", 1)[-1], "application/octet-stream"),
-                "gz": base64.b64encode(gzip.compress(data, 9)).decode(),
+                # Badi file connector argv me nahi jaati (app.js >128KB gz-b64):
+                # wo GitHub raw se fetch hoti hai, hash verify ke saath. Isliye
+                # deploy se pehle GitHub push zaroori hai.
+                "gz": gz if len(gz) <= 120000 else "",
+                "url": ("https://raw.githubusercontent.com/VivanLab/SabkaSplit/main/public/" + name)
+                       if len(gz) > 120000 else "",
             }
+    # Worker ab chhote ES modules me hai; src ke saare .js upload hote hain
+    # taaki naya module judne par deploy script chup-chaap purana na reh jaye.
     mods = {
         n: base64.b64encode(
             gzip.compress(open(os.path.join(ROOT, "src", n), "rb").read(), 9)
         ).decode()
-        for n in ["worker.js", "money.js", "webpush.js"]
+        for n in sorted(os.listdir(os.path.join(ROOT, "src"))) if n.endswith(".js")
     }
 
     # Phase 1: manifest only.
@@ -128,7 +136,13 @@ async () => {
   const FILES=%s, GROUP=%s, JWT=%s;
 %s
   const form=new FormData();
-  for(const h of GROUP){const f=FILES[h];const raw=await gunzip(f.gz);
+  for(const h of GROUP){const f=FILES[h];let raw;
+    if(f.url){const r=await fetch(f.url);if(!r.ok)return{stage:'fetch-large-asset',status:r.status,file:f.name};
+      raw=new Uint8Array(await r.arrayBuffer());
+      const digest=await crypto.subtle.digest('SHA-256',raw);
+      const hex=[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
+      if(hex!==h)return{stage:'large-asset-hash-mismatch',file:f.name,expected:h,got:hex};}
+    else raw=await gunzip(f.gz);
     form.append(h,new Blob([b64of(raw)],{type:f.ct}),f.name);}
   const res=await fetch(
     `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/assets/upload?base64=true`,

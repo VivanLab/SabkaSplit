@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 
-const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+const css = readStyleSource();
+const app = readAppSource();
 const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
 
@@ -30,10 +31,10 @@ test('typography: text cut nahi — wrap rules, category button ellipsis gaya', 
   assert.match(css, /@media \(max-width:360px\)\{[\s\S]*?\.category-grid\{grid-template-columns:1fr\}/);
 });
 
-test('footer: exact sequence Lists Safe Chat + Activity Account, 5 barabar column', () => {
+test('footer: exact sequence Splits Safe Chat + Cashbook Settings, 5 barabar column', () => {
   const nav = app.slice(app.indexOf('<nav class="bottombar floating-nav"'));
-  const order = ["navItem('lists', 'Lists', chatUnreadTotal()", "navItem('friends', 'Safe Chat'", 'id="nav-plus"',
-    "navItem('activity', 'Activity')", "navItem('account', 'Account')"];
+  const order = ["navItem('lists', 'Splits', chatUnreadTotal()", "navItem('friends', 'Safe Chat'", 'id="nav-plus"',
+    "navItem('cashbook', 'Cashbook'", "navItem('account', 'Settings')"];
   let last = -1;
   for (const marker of order) {
     const at = nav.indexOf(marker);

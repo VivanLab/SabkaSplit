@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/receipt.js');
@@ -172,14 +173,14 @@ test('charges: service, tip, discount, VAT parsed with signs', () => {
 test('fallback: fewer than 2 items keeps total-only flow', async () => {
   const r = parseReceiptText('Petrol Pump\nPetrol 1 1000.00 1000.00\nTotal 1000.00');
   assert.ok(r.items.length < 2);
-  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = await readAppSource();
   assert.match(app, /parsed\.items && parsed\.items\.length >= 2/);
   assert.match(app, /Fallback: total-only scan flow/);
 });
 
 test('crop + split receipt UI markers', async () => {
-  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = await readAppSource();
+  const css = await readStyleSource();
   for (const marker of [
     'Drag the corners to fit the receipt', 'Crop receipt', 'Full photo',
     'warpQuadPixels', 'warpReceiptCrop', 'openReceiptCrop(file',
@@ -221,7 +222,7 @@ Gross Amount 694.00
 });
 
 test('v1.10.8 inline editable amounts + labelled Edit items + total sync markers', async () => {
-  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = await readAppSource();
   for (const marker of [
     '✎ Edit items', 'Tap any name, qty or ₹ amount to edit it.',
     'data-receipt-field="amount" data-receipt-item="${i}" data-calc',

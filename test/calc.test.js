@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 
@@ -63,8 +64,8 @@ test('calculator: seedha amount expression nahi hai', () => {
 });
 
 test('calculator UI: toolbar, Done, hint, save-par-hisaab markers', async () => {
-  const app = await readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = await readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = await readAppSource();
+  const css = await readStyleSource();
   const index = await readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const sw = await readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   // Operator toolbar + Done + live preview hint
@@ -81,7 +82,7 @@ test('calculator UI: toolbar, Done, hint, save-par-hisaab markers', async () => 
   assert.ok(app.includes('data-field="exact" data-calc'));
   // calc.js app.js se pehle load, SW shell me bhi, version v1.9.1
   assert.ok(index.indexOf('/calc.js') < index.indexOf('/app.js'));
-  assert.ok(sw.includes('/calc.js?v=ss-v1.12.43'));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
+  assert.ok(sw.includes('/calc.js?v=ss-v1.12.44'));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
   assert.ok(css.includes('.calcbar') && css.includes('.calc-op'));
 });

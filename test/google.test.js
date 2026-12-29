@@ -28,6 +28,8 @@ function makeEnv(extra = {}) {
   db.exec(readFileSync(new URL('../migrations/0013_safe_chat_phase1.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0014_safe_chat_phase2.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0015_web_push.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0016_safe_chat_pin.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0017_cashbook.sql', import.meta.url), 'utf8'));
   const wrap = (sql, params = []) => ({
     bind: (...p) => wrap(sql, p),
     first: async () => db.prepare(sql).get(...params) ?? null,

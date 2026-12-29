@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/balances.js'); // globalThis.TKBalances
@@ -82,8 +83,8 @@ test('balance bar: sabse bade ke hisaab se %, chhota bhi dikhe', () => {
 });
 
 test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = readAppSource();
+  const css = readStyleSource();
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   for (const marker of ['settle-summary', 'bal-card', 'bal-flow', 'bal-person', 'bal-arrow',
@@ -128,9 +129,9 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   assert.match(css, /\.settle-summary\{[^}]*linear-gradient/);
   assert.ok(app.includes("state.listTab === 'entries'"), 'scan FAB sirf entries par');
   assert.match(css, /\.bal-btns\{[^}]*grid-template-columns:repeat\(2/);
-  assert.ok(index.includes('/balances.js?v=ss-v1.12.43'));
-  assert.ok(sw.includes("'/balances.js?v=ss-v1.12.43'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
+  assert.ok(index.includes('/balances.js?v=ss-v1.12.44'));
+  assert.ok(sw.includes("'/balances.js?v=ss-v1.12.44'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
 });
 
 

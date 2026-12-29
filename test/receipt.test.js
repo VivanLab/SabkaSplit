@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readAppSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/receipt.js'); // sets globalThis.TKReceipt (browser global)
@@ -353,7 +354,7 @@ test('voting: consensus of two reads beats one outlier', () => {
 
 test('camera/gallery inputs: capture only on camera input', async () => {
   const { readFile } = await import('node:fs/promises');
-  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = await readAppSource();
   assert.match(app, /id="scan-src-camera-file" accept="image\/\*" capture="environment"/);
   assert.match(app, /id="scan-src-gallery-file" accept="image\/\*" hidden/);
   assert.match(app, /Take photo/);

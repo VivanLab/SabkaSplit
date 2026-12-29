@@ -1,21 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readAppSource, readStyleSource, readWorkerSource } from './source-bundle.js';
 
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+const app = readAppSource();
+const css = readStyleSource();
 const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-const worker = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
+const worker = readWorkerSource();
 
 test('footer: floating pill nav, SVG icons, active pill, badge, aria', () => {
   for (const marker of [
-    'bottombar floating-nav', 'aria-label="Primary"', 'navItem(\'lists\', \'Lists\', chatUnreadTotal()',
-    'navItem(\'friends\', \'Safe Chat\'', 'navItem(\'activity\', \'Activity\')',
-    'navItem(\'account\', \'Account\')', 'class="navicon"', 'class="navlabel"',
+    'bottombar floating-nav', 'aria-label="Primary"', 'navItem(\'lists\', \'Splits\', chatUnreadTotal()',
+    'navItem(\'friends\', \'Safe Chat\'', 'navItem(\'cashbook\', \'Cashbook\'',
+    'navItem(\'account\', \'Settings\')', 'class="navicon"', 'class="navlabel"',
     'class="navbadge"', 'aria-current="page"', 'stroke="currentColor"',
     'NAV_ICONS = {', 'lists: navIcon', 'friends: navIcon',
-    'activity: navIcon', 'account: navIcon', 'camera: navIcon',
+    'cashbook: navIcon', 'account: navIcon', 'camera: navIcon',
   ]) assert.ok(app.includes(marker), `app.js me ${marker}`);
   assert.ok(!app.includes('📋<br>Lists'), 'purana emoji footer gaya');
   assert.ok(!app.includes('👥<br>Friends'), 'purana emoji footer gaya');
@@ -55,9 +56,9 @@ test('footer: content/scan/toast footer ke peeche nahi chhupte, version markers'
   assert.match(css, /#toast\{bottom:calc\(112px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /html\[data-theme="dark"\] \.bottombar\.floating-nav/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.43'"));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.43'));
-  assert.ok(index.includes('/style.css?v=ss-v1.12.43'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.43'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.44'"));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.44'));
+  assert.ok(index.includes('/style.css?v=ss-v1.12.44'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.44'"));
 });

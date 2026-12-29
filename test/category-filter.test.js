@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 const require = createRequire(import.meta.url);
 require('../public/category-filter.js');
 const F = globalThis.TKCategoryFilter;
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+const app = readAppSource();
+const css = readStyleSource();
 const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
 const entries = [
@@ -37,7 +38,7 @@ test('category filter: compact second header tab, picker, clear chip, sticky', (
   assert.ok(app.indexOf('id="category-filter-btn"') < app.lastIndexOf('${inner}`;'));
   assert.ok(css.includes('.mainbtns-2{grid-template-columns:'));
   assert.ok(css.includes('.filter-chip{'));
-  assert.ok(index.includes('/category-filter.js?v=ss-v1.12.43'));
-  assert.ok(sw.includes("'/category-filter.js?v=ss-v1.12.43'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
+  assert.ok(index.includes('/category-filter.js?v=ss-v1.12.44'));
+  assert.ok(sw.includes("'/category-filter.js?v=ss-v1.12.44'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
 });

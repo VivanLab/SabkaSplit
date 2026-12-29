@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/worker.js';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/names.js'); // globalThis.TKNames (activity se pehle)
@@ -75,8 +76,8 @@ test('activity: relative time + din groups (Today/Yesterday/date)', () => {
 });
 
 test('activity UI: timeline markers, nowrap amount/date, tap-to-open', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = readAppSource();
+  const css = readStyleSource();
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   for (const marker of ['activityTimeline', 'activityRowHtml', 'data-activity-list',
@@ -87,14 +88,14 @@ test('activity UI: timeline markers, nowrap amount/date, tap-to-open', () => {
   assert.match(css, /\.act-amt\{[^}]*white-space:nowrap/);
   assert.match(css, /\.act-dayhead\{[^}]*position:sticky/);
   assert.match(css, /\.act-time\{[^}]*white-space:nowrap/);
-  assert.ok(index.includes('/activity.js?v=ss-v1.12.43'));
-  assert.ok(sw.includes("'/activity.js?v=ss-v1.12.43'"));
+  assert.ok(index.includes('/activity.js?v=ss-v1.12.44'));
+  assert.ok(sw.includes("'/activity.js?v=ss-v1.12.44'"));
 });
 
 // ---- Account profile Edit mode ----
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql', '0002_google_login.sql', '0003_friends.sql', '0004_list_icon_color.sql', '0005_offline_client_uuid.sql', '0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql']) {
+  for (const f of ['0001_init.sql', '0002_google_login.sql', '0003_friends.sql', '0004_list_icon_color.sql', '0005_offline_client_uuid.sql', '0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -108,7 +109,7 @@ function makeEnv() {
 }
 
 test('profile edit: UI markers — Edit button, readonly view, Save/Cancel, email locked', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   for (const marker of ['id="profile-edit"', '✎ Edit', 'id="profile-cancel"',
     'id="profile-save"', 'profileEdit', 'Email is your login ID, so it stays locked here',
     "state.profileEdit ? '' : 'readonly'"]) {

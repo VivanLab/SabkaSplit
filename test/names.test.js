@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { readAppSource, readStyleSource, readWorkerSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/names.js'); // globalThis.TKNames
@@ -68,11 +69,11 @@ test('names: Activity title/avatar me bhi title pehla naam nahi banta', () => {
 });
 
 test('names UI: home greeting full name + wrap layout + version/shell markers', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = readAppSource();
+  const css = readStyleSource();
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-  const worker = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
+  const worker = readWorkerSource();
 
   assert.ok(app.includes('Hello, ${esc(greetingName(state.me.name))}'));
   assert.ok(app.includes('class="topline home-topline"'));
@@ -82,10 +83,10 @@ test('names UI: home greeting full name + wrap layout + version/shell markers', 
   assert.match(css, /\.home-topline \.hello-name\{[^}]*white-space:normal/);
   assert.match(css, /\.home-topline \.hello-name\{[^}]*overflow:visible/);
   assert.match(css, /\.topline \.net\{[^}]*white-space:nowrap/);
-  assert.ok(index.includes('/names.js?v=ss-v1.12.43'));
+  assert.ok(index.includes('/names.js?v=ss-v1.12.44'));
   assert.ok(index.indexOf('/names.js') < index.indexOf('/activity.js'));
   assert.ok(index.indexOf('/names.js') < index.indexOf('/app.js'));
-  assert.ok(sw.includes("'/names.js?v=ss-v1.12.43'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.43'"));
+  assert.ok(sw.includes("'/names.js?v=ss-v1.12.44'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.44'"));
 });

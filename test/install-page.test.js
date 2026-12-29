@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readAppSource, readStyleSource } from './source-bundle.js';
 
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+const app = readAppSource() + readFileSync(new URL('../public/install.js', import.meta.url), 'utf8');
+const css = readStyleSource();
 const start = app.indexOf('function installButtonHtml()');
 const end = app.indexOf('// ---------- boot ----------', start);
 const install = app.slice(start, end);
@@ -43,7 +44,7 @@ test('install page: sticky, no-cut and theme-safe CSS', () => {
     '@media (max-width:360px)', 'overflow-wrap:anywhere'])
     assert.ok(css.includes(x), x);
   assert.ok(app.includes('stickyhead account-sticky'));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
 });
 
 test('auth install guide: same English cards, compact expandable, keyboard-safe', () => {

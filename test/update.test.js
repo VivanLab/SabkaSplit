@@ -2,26 +2,27 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { readAppSource, readStyleSource, readWorkerSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/update.js'); // globalThis.SSUpdate (+ TKUpdate alias)
 const TKUpdate = globalThis.SSUpdate;
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+const app = readAppSource() + readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8');
+const css = readStyleSource();
 const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-const worker = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
+const worker = readWorkerSource();
 
 test('update: version compare ss-v format me sahi hai', () => {
   assert.deepEqual(TKUpdate.parseVersion('ss-v1.10.10'), [1, 10, 10]);
   assert.equal(TKUpdate.compareVersions('ss-v1.10.10', 'ss-v1.10.6'), 1);
   assert.equal(TKUpdate.compareVersions('ss-v1.10.6', 'ss-v1.10.10'), -1);
   assert.equal(TKUpdate.compareVersions('ss-v2.0.0', 'ss-v1.99.99'), 1);
-  assert.equal(TKUpdate.compareVersions('ss-v1.12.43', 'ss-v1.12.43'), 0);
-  assert.equal(TKUpdate.compareVersions('ss-v1.12.43', 'ss-v1.10.10'), 1);
+  assert.equal(TKUpdate.compareVersions('ss-v1.12.44', 'ss-v1.12.44'), 0);
+  assert.equal(TKUpdate.compareVersions('ss-v1.12.44', 'ss-v1.10.10'), 1);
   assert.equal(TKUpdate.isNewerVersion('garbage', 'ss-v1.10.10'), false);
-  assert.equal(TKUpdate.compareVersions('ss-v1.12.43', 'tk-v1.12.28'), 1);
-  assert.equal(TKUpdate.isNewerVersion('ss-v1.12.43', 'tk-v1.12.28'), true);
+  assert.equal(TKUpdate.compareVersions('ss-v1.12.44', 'tk-v1.12.28'), 1);
+  assert.equal(TKUpdate.isNewerVersion('ss-v1.12.44', 'tk-v1.12.28'), true);
   assert.equal(globalThis.TKUpdate, TKUpdate);
 });
 
@@ -78,7 +79,7 @@ test('sw: skipWaiting, claim, old cache cleanup, HTML network-first, assets SWR'
   assert.ok(sw.includes('async function staleWhileRevalidate(event)'));
   assert.ok(sw.includes("e.request.mode === 'navigate'"));
   assert.ok(sw.includes("url.pathname.startsWith('/api/')"));
-  assert.ok(sw.includes("'/update.js?v=ss-v1.12.43'"));
+  assert.ok(sw.includes("'/update.js?v=ss-v1.12.44'"));
 });
 
 test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', () => {
@@ -87,17 +88,17 @@ test('headers/version: sw/html no-cache, versioned assets immutable, v1.10.8', (
   assert.ok(worker.includes("'service-worker-allowed', '/'"));
   assert.ok(worker.includes("'no-cache, must-revalidate'"));
   assert.ok(worker.includes("'public, max-age=31536000, immutable'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.43'"));
-  assert.ok(index.includes('/update.js?v=ss-v1.12.43'));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.43'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.43'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.44'"));
+  assert.ok(index.includes('/update.js?v=ss-v1.12.44'));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.44'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.44'"));
 });
 
 test('refresh: list ke andar + Activity header par bhi pill, shared helper', () => {
   // Ek hi helper, home/account/list/activity sab wahi use karte hain.
   assert.ok(app.includes('function refreshButtonHtml(extraClass'));
-  assert.equal((app.match(/refreshButtonHtml\(/g) || []).length, 11); // def + update banner + 6 headers + list subview + account info + admin
+  assert.equal((app.match(/refreshButtonHtml\(/g) || []).length, 13); // def + update banner + headers incl. cashbook list/book + list subview + account info + admin
   // List entries view: balance line ke right.
   assert.ok(app.includes('class="balanceline-text"'));
   const bal = app.slice(app.indexOf('class="balanceline"'), app.indexOf('pendingMine.length'));

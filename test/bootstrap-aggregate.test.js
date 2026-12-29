@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/worker.js';
 import { computeBalances } from '../src/money.js';
+import { readAppSource } from './source-bundle.js';
 
 // v1.11.3 bootstrap optimization safety: SQL aggregates in
 // listsWithBalances must produce IDENTICAL paise to the old
@@ -12,7 +13,7 @@ import { computeBalances } from '../src/money.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push']) {
+  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push','0016_safe_chat_pin','0017_cashbook']) {
     db.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'));
   }
   const counter = { rows: 0 };
@@ -176,7 +177,7 @@ test('SQL aggregates == old computeBalances path (MA -77880, income/transfer, se
   const withPending = oldExpected([me, 'manoj', 'deleted1'], [...mixedEntries, pending], mixedSettlements, me);
   const pendingEffect = pending.amount_paise - 10000; // payer +amount, own share -10000
   assert.equal(byId.mixed.my_net_paise + pendingEffect, withPending.my_net_paise);
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   assert.ok(app.includes('function mergedLists()'), 'client pending merge intact');
   assert.ok(app.includes('out.my_net_paise += entryEffectFor(x.entry, state.me.id)'));
 });

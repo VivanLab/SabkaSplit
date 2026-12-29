@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
-const worker = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
+import { readAppSource, readStyleSource, readWorkerSource } from './source-bundle.js';
+const app = readAppSource();
+const css = readStyleSource();
+const worker = readWorkerSource();
 
 test('entry save is a clear Save pill with instant saving state', () => {
   assert.match(app, /class="save-pill" id="sheet-save"[^>]*>Save<\/button>/);

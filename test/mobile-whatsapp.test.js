@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/worker.js';
+import { readAppSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/balances.js');
@@ -14,7 +15,7 @@ function makeEnv(vars = {}) {
   for (const f of ['0001_init.sql', '0002_google_login.sql', '0003_friends.sql',
     '0004_list_icon_color.sql', '0005_offline_client_uuid.sql',
     '0006_password_reset_tokens.sql', '0008_entry_photos.sql',
-    '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql']) {
+    '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -101,7 +102,7 @@ test('mobile profile: save/clear/validation + shared-list-only privacy', async (
 });
 
 test('whatsapp UI: profile field + ask/remind buttons + copy fallback', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   const privacy = readFileSync(new URL('../public/privacy.html', import.meta.url), 'utf8');
   for (const x of ['name="mobile_number"', 'Mobile number for WhatsApp reminders (optional)',
     'Ask on WhatsApp', 'data-whatsapp-remind=', 'WhatsApp reminder',

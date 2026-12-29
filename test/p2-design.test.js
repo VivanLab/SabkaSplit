@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-const app = fs.readFileSync('public/app.js', 'utf8');
-const css = fs.readFileSync('public/style.css', 'utf8');
+import { readAppSource, readStyleSource } from './source-bundle.js';
+const app = readAppSource();
+const css = readStyleSource();
 const slice = (a, b) => app.slice(app.indexOf(a), app.indexOf(b, app.indexOf(a)));
 
 test('p2 activity: new header, today changes line, clear settlement pill', () => {
@@ -126,8 +127,8 @@ test('p2 UPI sheet: big amount+receiver, QR card, PIN line, part payment, Pay vs
     assert.ok(css.includes(x), x);
 });
 
-test('p2 version ss-v1.12.43, no-cut widths, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
+test('p2 version ss-v1.12.44, no-cut widths, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
   assert.ok(css.includes('ss-v1.12.27 P2 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

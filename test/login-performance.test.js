@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/worker.js';
+import { readAppSource, readStyleSource, readWorkerSource } from './source-bundle.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push']) {
+  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push','0016_safe_chat_pin','0017_cashbook']) {
     db.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'));
   }
   let queries = 0;
@@ -50,7 +51,7 @@ test('login: lists response me hi, kam queries, wrong password 401', async () =>
   assert.equal(login.data.user.email, 'la@test.in');
   assert.equal(login.data.lists.length, 1, 'home lists login ke saath hi');
   assert.equal(login.data.lists[0].name, 'Trip');
-  assert.equal(login.data.version, 'ss-v1.12.43');
+  assert.equal(login.data.version, 'ss-v1.12.44');
   // rate-limit(1) + user(1) + session(1) + lists+members ek query(1)
   assert.ok(count() <= 4, `login queries=${count()}`);
   console.log(`login local: ${ms.toFixed(1)}ms queries=${count()}`);
@@ -66,15 +67,15 @@ test('bootstrap 401 me config, alag /api/config call nahi chahiye', async () => 
   assert.equal(boot.status, 401);
   assert.equal(boot.data.google_login, false);
   assert.equal(boot.data.email_reset, false);
-  assert.equal(boot.data.version, 'ss-v1.12.43');
+  assert.equal(boot.data.version, 'ss-v1.12.44');
 });
 
 test('login UI: instant loading, double-tap guard, visible error, timeout', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
-  const workerSrc = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("VERSION = 'ss-v1.12.43'"));
-  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.43'"));
+  const app = readAppSource();
+  const css = readStyleSource();
+  const workerSrc = readWorkerSource();
+  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
+  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.44'"));
   assert.ok(app.includes('let authBusy = false'));
   assert.ok(app.includes('if (authBusy) return'));
   assert.ok(app.includes("'Logging in…'"));
@@ -108,8 +109,8 @@ test('login UI: instant loading, double-tap guard, visible error, timeout', () =
 });
 
 test('auth zero-scroll + optimistic login paint', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = readAppSource();
+  const css = readStyleSource();
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   assert.ok(css.includes('body.auth-mode{position:fixed;inset:0'));
   assert.ok(css.includes('height:var(--auth-vh,100dvh)'));
@@ -125,7 +126,7 @@ test('auth zero-scroll + optimistic login paint', () => {
 });
 
 test('logout -> login same session: home render, auth DOM par dedupe nahi', async () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   // Root cause: logout ke baad renderAuth DOM badal deta tha par
   // lastRenderedHtml purani Account screen ka rehta tha; same user dobara
   // login kare to render() html wahi samajh kar DOM badalna skip kar deta
@@ -149,7 +150,7 @@ test('logout -> login same session: home render, auth DOM par dedupe nahi', asyn
   assert.equal(wrong.status, 401, 'wrong password login page par hi rakhe');
   const login = await call(env, '/api/login', { method: 'POST', body: { email: 'cycle@test.in', password: 'password123' } });
   assert.equal(login.status, 200);
-  assert.equal(login.data.version, 'ss-v1.12.43');
+  assert.equal(login.data.version, 'ss-v1.12.44');
   const boot = await call(env, '/api/bootstrap', { cookie: login.cookie });
   assert.equal(boot.status, 200, 'naya session turant kaam kare, restart nahi');
   assert.equal(boot.data.user.email, 'cycle@test.in');

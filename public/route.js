@@ -10,9 +10,9 @@
 })(typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
   'use strict';
 
-  const TABS = ['lists', 'list', 'friends', 'payments', 'activity', 'admin', 'account'];
+  const TABS = ['lists', 'list', 'friends', 'cashbook', 'payments', 'activity', 'admin', 'account'];
   const LIST_TABS = ['entries', 'balance', 'insights', 'history', 'search', 'chat'];
-  const DEFAULT_ROUTE = { tab: 'lists', listId: null, listTab: 'entries', scrollY: 0 };
+  const DEFAULT_ROUTE = { tab: 'lists', listId: null, cashbookId: null, cashbookView: 'home', listTab: 'entries', scrollY: 0 };
 
   function normalizeRoute(raw) {
     if (!raw || typeof raw !== 'object') return { ...DEFAULT_ROUTE };
@@ -22,9 +22,12 @@
       : null;
     // List tab bina list id ke matlab nahi rakhta — home par bhejo.
     if (tab === 'list' && !listId) return { ...DEFAULT_ROUTE };
+    const cashbookId = (typeof raw.cashbookId === 'string' && raw.cashbookId) ? raw.cashbookId : null;
     return {
       tab,
       listId: tab === 'list' ? listId : null,
+      cashbookId: tab === 'cashbook' ? cashbookId : null,
+      cashbookView: raw.cashbookView === 'reports' ? 'reports' : 'home',
       listTab: LIST_TABS.includes(raw.listTab) ? raw.listTab : 'entries',
       scrollY: Number.isFinite(raw.scrollY) && raw.scrollY > 0 ? Math.round(raw.scrollY) : 0,
     };
@@ -35,6 +38,8 @@
     return normalizeRoute({
       tab: state.tab,
       listId: state.tab === 'list' ? state.list?.list?.id : null,
+      cashbookId: state.tab === 'cashbook' ? state.cashbook?.cashbook?.id : null,
+      cashbookView: state.cashbookView,
       listTab: state.listTab,
       scrollY,
     });
@@ -42,7 +47,7 @@
 
   function routeKey(route) {
     const r = normalizeRoute(route);
-    return [r.tab, r.listId || '', r.tab === 'list' ? r.listTab : ''].join('|');
+    return [r.tab, r.listId || '', r.cashbookId || '', r.tab === 'list' ? r.listTab : r.tab === 'cashbook' ? r.cashbookView : ''].join('|');
   }
 
   // Saved list ab user ki lists me hai ya nahi. Nahi hai (delete ho gayi /

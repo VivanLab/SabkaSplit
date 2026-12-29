@@ -1,7 +1,7 @@
 // SabkaSplit service worker. Bump CACHE_VERSION on every deploy that
 // changes the app shell, so phones get the new version (not a stale shell).
-const CACHE_VERSION = 'ss-v1.12.43';
-const SHELL = ['/', '/index.html', '/style.css?v=ss-v1.12.43', '/app.js?v=ss-v1.12.43', '/names.js?v=ss-v1.12.43', '/calc.js?v=ss-v1.12.43', '/photo.js?v=ss-v1.12.43', '/activity.js?v=ss-v1.12.43', '/balances.js?v=ss-v1.12.43', '/category-filter.js?v=ss-v1.12.43', '/entry-detail.js?v=ss-v1.12.43', '/route.js?v=ss-v1.12.43', '/update.js?v=ss-v1.12.43', '/fonts/inter-latin.woff2','/fonts/inter-latin-ext.woff2','/fonts/noto-devanagari.woff2','/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+const CACHE_VERSION = 'ss-v1.12.44';
+const SHELL = ['/', '/index.html', '/style.css?v=ss-v1.12.44', '/style-2.css?v=ss-v1.12.44', '/style-3.css?v=ss-v1.12.44', '/style-4.css?v=ss-v1.12.44', '/style-5.css?v=ss-v1.12.44', '/style-6.css?v=ss-v1.12.44', '/install.js?v=ss-v1.12.44', '/app-core.js?v=ss-v1.12.44', '/app-chat.js?v=ss-v1.12.44', '/app-auth.js?v=ss-v1.12.44', '/app-shell.js?v=ss-v1.12.44', '/app-activity.js?v=ss-v1.12.44', '/app-views.js?v=ss-v1.12.44', '/app-detail.js?v=ss-v1.12.44', '/app-receipt.js?v=ss-v1.12.44', '/cashbook.js?v=ss-v1.12.44', '/app.js?v=ss-v1.12.44', '/names.js?v=ss-v1.12.44', '/calc.js?v=ss-v1.12.44', '/photo.js?v=ss-v1.12.44', '/activity.js?v=ss-v1.12.44', '/balances.js?v=ss-v1.12.44', '/category-filter.js?v=ss-v1.12.44', '/entry-detail.js?v=ss-v1.12.44', '/route.js?v=ss-v1.12.44', '/update.js?v=ss-v1.12.44', '/fonts/inter-latin.woff2','/fonts/inter-latin-ext.woff2','/fonts/noto-devanagari.woff2','/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 // Heavy lazy libs (receipt/autocrop/qrcode/pdf ~141KB) precache NAHI hote:
 // pehle istemal par load hokar staleWhileRevalidate se cache ho jate hain.
 // qrcode.js / receipt.js / autocrop.js are lazy-loaded on demand and cached then.
