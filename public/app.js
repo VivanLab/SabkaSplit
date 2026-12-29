@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.42';
+const VERSION = 'ss-v1.12.43';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -759,7 +759,7 @@ const requireOnline = (what) => {
 };
 
 
-// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.42 local) ----------
+// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.43 local) ----------
 // Polling adaptive: chat khuli + visible = 5s; warna badge 30s (unread ho)
 // ya 60s (na ho), sirf app visible + online. Background me poll band.
 let chatPollTimer = null;
@@ -2246,27 +2246,7 @@ function syncAuthViewport() {
 let chatComposerFocused = false;
 let chatBlurTimer = 0;
 let chatFullViewportHeight = 0;
-function syncChatViewport() {
-  const vv = window.visualViewport;
-  const h = vv?.height || window.innerHeight;
-  const offsetTop = vv?.offsetTop || 0;
-  // iOS keyboard khulte hi kabhi innerHeight bhi visual height ke barabar
-  // sikud jata hai, isliye sirf innerHeight - vv.height se keyboard 0
-  // dikhta tha aur fixed footer keyboard ke upar uth aata tha. Keyboard
-  // band hote hue dekhi gayi sabse badi height ko baseline rakho.
-  if (!chatComposerFocused) {
-    chatFullViewportHeight = Math.max(chatFullViewportHeight, window.innerHeight, h + offsetTop);
-  }
-  const fullHeight = Math.max(chatFullViewportHeight, window.innerHeight);
-  const kb = vv ? Math.max(0, fullHeight - h - offsetTop) : 0;
-  const touchKeyboard = chatComposerFocused &&
-    (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
-  document.documentElement.style.setProperty('--chat-vh', `${Math.round(h)}px`);
-  document.documentElement.style.setProperty('--chat-top', `${Math.round(offsetTop)}px`);
-  document.documentElement.style.setProperty('--kb', `${Math.round(kb)}px`);
-  document.body.classList.toggle('chat-keyboard', kb > 80 || touchKeyboard);
-}
-try {
+function syncChatViewport() { /* native 100dvh resize; no JS viewport hacks */ }try {
   window.visualViewport?.addEventListener('resize', () => {
     if (document.body.classList.contains('auth-mode')) syncAuthViewport();
     if (document.body.classList.contains('chat-mode')) syncChatViewport();
@@ -2452,6 +2432,10 @@ function render() {
   if (state.tab === 'admin' && !state.me.is_admin) state.tab = 'lists';
   setAuthMode(false);
   const chatOpen = state.tab === 'dm' || (state.tab === 'list' && state.listTab === 'chat');
+  // Typing ke time full DOM replace = textarea focus/keyboard gayab (iOS).
+  // Poll/sync render ko yahin roko; messages drawChatMessages se update hote hain.
+  if (chatOpen && document.activeElement?.id === 'chat-input'
+    && document.getElementById('chat-input')) { syncChatViewport(); return; }
   document.body.classList.toggle('chat-mode', chatOpen);
   if (!chatOpen) {
     chatComposerFocused = false;
