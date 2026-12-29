@@ -6,7 +6,7 @@ import worker from '../src/worker.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm']) {
+  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push']) {
     db.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'));
   }
   let queries = 0;
@@ -79,8 +79,8 @@ test('perf markers: cache, instant open, lazy precache band, version', () => {
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   const workerSrc = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("VERSION = 'ss-v1.12.38'"));
-  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.38'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.39'"));
+  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.39'"));
   assert.ok(app.includes('GET_CACHE_TTL_MS = 15000'));
   assert.ok(app.includes('invalidateGetCache'));
   assert.ok(app.includes("api('/api/activity')"));

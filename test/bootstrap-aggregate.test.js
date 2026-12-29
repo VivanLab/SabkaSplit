@@ -12,7 +12,7 @@ import { computeBalances } from '../src/money.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm']) {
+  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push']) {
     db.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'));
   }
   const counter = { rows: 0 };
@@ -155,7 +155,7 @@ test('SQL aggregates == old computeBalances path (MA -77880, income/transfer, se
 
   // Backward compat: old fields + additive chat summary, no entries shipped.
   assert.deepEqual(Object.keys(byId.ma).sort(),
-    ['chat_last_message', 'chat_last_read_created_at', 'chat_unread_count', 'color', 'created_at', 'entry_count', 'icon', 'id', 'member_count', 'member_names',
+    ['chat_hidden', 'chat_last_message', 'chat_last_read_created_at', 'chat_muted', 'chat_unread_count', 'color', 'created_at', 'entry_count', 'icon', 'id', 'member_count', 'member_names',
      'my_net_paise', 'name', 'owner_id', 'spent_by_me_paise', 'total_spent_paise'].sort());
   assert.ok(!('entries' in byId.ma));
 

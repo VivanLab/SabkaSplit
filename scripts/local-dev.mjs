@@ -22,6 +22,9 @@ if (fresh) {
   db.exec(readFileSync(new URL('../migrations/0010_mobile_number.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0011_list_chat.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0012_friend_dm.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0013_safe_chat_phase1.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0014_safe_chat_phase2.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0015_web_push.sql', import.meta.url), 'utf8'));
 }
 // Purani local DB par naye column (live D1 migration jaisa hi).
 {
@@ -33,6 +36,12 @@ if (fresh) {
   db.exec(readFileSync(new URL('../migrations/0008_entry_photos.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0011_list_chat.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0012_friend_dm.sql', import.meta.url), 'utf8'));
+  const chatCols = db.prepare('PRAGMA table_info(chat_messages)').all().map((c) => c.name);
+  if (!chatCols.includes('kind')) {
+    db.exec(readFileSync(new URL('../migrations/0013_safe_chat_phase1.sql', import.meta.url), 'utf8'));
+  }
+  db.exec(readFileSync(new URL('../migrations/0014_safe_chat_phase2.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0015_web_push.sql', import.meta.url), 'utf8'));
 }
 
 const wrap = (sql, params = []) => ({
@@ -45,6 +54,9 @@ const wrap = (sql, params = []) => ({
 const env = {
   // Google login local test: GOOGLE_CLIENT_ID/SECRET env se (redirect URI
   // Google console me http://localhost:8791/api/auth/google/callback jodo).
+  VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY,
+  VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY,
+  VAPID_SUBJECT: process.env.VAPID_SUBJECT,
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
   DB: { prepare: (sql) => wrap(sql), batch: async (s) => { for (const x of s) x._exec(); return []; } },

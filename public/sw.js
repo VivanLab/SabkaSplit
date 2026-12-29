@@ -1,7 +1,7 @@
 // SabkaSplit service worker. Bump CACHE_VERSION on every deploy that
 // changes the app shell, so phones get the new version (not a stale shell).
-const CACHE_VERSION = 'ss-v1.12.38';
-const SHELL = ['/', '/index.html', '/style.css?v=ss-v1.12.38', '/app.js?v=ss-v1.12.38', '/names.js?v=ss-v1.12.38', '/calc.js?v=ss-v1.12.38', '/photo.js?v=ss-v1.12.38', '/activity.js?v=ss-v1.12.38', '/balances.js?v=ss-v1.12.38', '/category-filter.js?v=ss-v1.12.38', '/entry-detail.js?v=ss-v1.12.38', '/route.js?v=ss-v1.12.38', '/update.js?v=ss-v1.12.38', '/fonts/inter-latin.woff2','/fonts/inter-latin-ext.woff2','/fonts/noto-devanagari.woff2','/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+const CACHE_VERSION = 'ss-v1.12.39';
+const SHELL = ['/', '/index.html', '/style.css?v=ss-v1.12.39', '/app.js?v=ss-v1.12.39', '/names.js?v=ss-v1.12.39', '/calc.js?v=ss-v1.12.39', '/photo.js?v=ss-v1.12.39', '/activity.js?v=ss-v1.12.39', '/balances.js?v=ss-v1.12.39', '/category-filter.js?v=ss-v1.12.39', '/entry-detail.js?v=ss-v1.12.39', '/route.js?v=ss-v1.12.39', '/update.js?v=ss-v1.12.39', '/fonts/inter-latin.woff2','/fonts/inter-latin-ext.woff2','/fonts/noto-devanagari.woff2','/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 // Heavy lazy libs (receipt/autocrop/qrcode/pdf ~141KB) precache NAHI hote:
 // pehle istemal par load hokar staleWhileRevalidate se cache ho jate hain.
 // qrcode.js / receipt.js / autocrop.js are lazy-loaded on demand and cached then.
@@ -71,4 +71,40 @@ self.addEventListener('fetch', (e) => {
     || url.pathname === '/'
     || url.pathname.endsWith('.html');
   e.respondWith(isHtml ? networkFirst(e.request) : staleWhileRevalidate(e));
+});
+
+// Web Push: phone notification when SabkaSplit is closed/background.
+self.addEventListener('push', (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch { data = {}; }
+  const title = data.title || 'SabkaSplit';
+  const options = {
+    body: data.body || 'You have a new Safe Chat message',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: data.tag || 'sabkasplit-chat',
+    renotify: true,
+    data: { url: data.url || '/' },
+  };
+  e.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    windows.forEach((client) => client.postMessage({ type: 'push-received' }));
+    await self.registration.showNotification(title, options);
+  })());
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const target = e.notification.data?.url || '/';
+  e.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of windows) {
+      if ('focus' in client) {
+        await client.focus();
+        client.postMessage({ type: 'open-push', url: target });
+        return;
+      }
+    }
+    await self.clients.openWindow(target);
+  })());
 });

@@ -8,14 +8,18 @@
 //   ADMIN_EMAILS — owner-only Admin page ke liye comma-separated login
 //     emails. Secret setting me rakho; code/GitHub me kabhi mat likho.
 //     Set na ho to Admin kisi ko nahi dikhta aur API 403 deti hai.
+//   VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY (JWK JSON) + VAPID_SUBJECT —
+//     Web Push ke liye. Teeno set hon tabhi phone notification active;
+//     private key kabhi code/chat me nahi (scripts/generate-vapid.mjs).
 //   RESEND_API_KEY + RESEND_FROM — email password-reset link ke liye.
 //     Dono set hon tabhi email reset active; warna UI saaf bolta hai
 //     ki email reset abhi active nahi, recovery code use karo.
+import { sendWebPush, vapidConfigured, unb64url } from './webpush.js';
 import { computeSplits, computeBalances, minimizeSettlements, suggestCategory, CATEGORIES, validUpiId } from './money.js';
 
 const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = 'ss-v1.12.38';
+const APP_VERSION = 'ss-v1.12.39';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 const GOOGLE_ONLY = '!google-only!';
@@ -33,10 +37,12 @@ const appConfig = (env) => ({
   google_login: googleConfigured(env),
   email_reset: emailResetConfigured(env),
   android_drive_url: androidDriveUrl(env),
+  web_push: vapidConfigured(env),
+  vapid_public_key: vapidConfigured(env) ? String(env.VAPID_PUBLIC_KEY).trim() : '',
 });
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     // Android TWA (Bubblewrap) Digital Asset Links — app aur site ek hi
     // malik ke hain, isiliye app me browser URL bar nahi dikhta.
@@ -52,7 +58,7 @@ export default {
     }
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await handleApi(request, env, url);
+        return await handleApi(request, env, url, ctx);
       } catch (err) {
         return json({ error: 'Server error: ' + (err.message || 'unknown') }, 500);
       }
@@ -265,6 +271,15 @@ async function eraseAccount(env, userId) {
     env.DB.prepare(`UPDATE chat_messages SET body = '', deleted_at = COALESCE(deleted_at, ?),
       deleted_by = COALESCE(deleted_by, ?) WHERE sender_id = ?`).bind(now(), userId, userId),
     env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM chat_reactions WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM chat_mutes WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM dm_reactions WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM dm_mutes WHERE user_id = ? OR friend_id = ?').bind(userId, userId),
+    env.DB.prepare('DELETE FROM chat_pins WHERE pinned_by = ?').bind(userId),
+    env.DB.prepare('DELETE FROM chat_clears WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM dm_pins WHERE user_a = ? OR user_b = ? OR pinned_by = ?').bind(userId, userId, userId),
+    env.DB.prepare('DELETE FROM dm_clears WHERE user_id = ? OR friend_id = ?').bind(userId, userId),
+    env.DB.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM dm_messages WHERE user_a = ? OR user_b = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM dm_reads WHERE user_id = ? OR friend_id = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM user_blocks WHERE blocker_id = ? OR blocked_id = ?').bind(userId, userId),
@@ -642,23 +657,153 @@ async function listEntries(env, listId) {
 
 // ---------- per-list chat ----------
 const CHAT_MAX_CHARS = 1000;
+const CHAT_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const parseChatPayload = (m) => {
+  if (m.deleted_at || !m.payload_json) return null;
+  try { return JSON.parse(m.payload_json); } catch { return null; }
+};
+const chatReplyShape = (m) => m.reply_to_id ? {
+  id: m.reply_to_id,
+  sender_id: m.reply_sender_id || null,
+  sender_name: m.reply_sender_name || 'Deleted user',
+  body: m.reply_deleted_at ? '' : (m.reply_body || ''),
+  deleted: Boolean(m.reply_deleted_at),
+} : null;
 const chatMessageShape = (m) => ({
   id: m.id, list_id: m.list_id, sender_id: m.sender_id,
   sender_name: m.sender_name || 'Deleted user', sender_username: m.sender_username || null,
   client_uuid: m.client_uuid || null,
   body: m.deleted_at ? '' : m.body,
+  kind: m.deleted_at ? 'text' : (m.kind || 'text'),
+  payload: parseChatPayload(m),
+  reply_to_id: m.reply_to_id || null, reply: chatReplyShape(m),
+  reactions: m.reactions || [],
+  edited_at: m.edited_at || null,
   deleted: Boolean(m.deleted_at), deleted_at: m.deleted_at || null,
   created_at: m.created_at,
 });
+const CHAT_SELECT = `SELECT cm.*, u.name AS sender_name, u.username AS sender_username,
+  rm.sender_id AS reply_sender_id, rm.body AS reply_body,
+  rm.deleted_at AS reply_deleted_at, ru.name AS reply_sender_name
+  FROM chat_messages cm LEFT JOIN users u ON u.id = cm.sender_id
+  LEFT JOIN chat_messages rm ON rm.id = cm.reply_to_id AND rm.list_id = cm.list_id
+  LEFT JOIN users ru ON ru.id = rm.sender_id`;
+const DM_SELECT = `SELECT dm.*, u.name AS sender_name, u.username AS sender_username,
+  rm.sender_id AS reply_sender_id, rm.body AS reply_body,
+  rm.deleted_at AS reply_deleted_at, ru.name AS reply_sender_name
+  FROM dm_messages dm LEFT JOIN users u ON u.id = dm.sender_id
+  LEFT JOIN dm_messages rm ON rm.id = dm.reply_to_id
+    AND rm.user_a = dm.user_a AND rm.user_b = dm.user_b
+  LEFT JOIN users ru ON ru.id = rm.sender_id`;
+async function attachReactions(env, table, rows, userId) {
+  if (!rows.length) return rows;
+  const ids = rows.map((r) => r.id);
+  const marks = ids.map(() => '?').join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT message_id, emoji, COUNT(*) AS count,
+       MAX(CASE WHEN user_id = ? THEN 1 ELSE 0 END) AS mine
+     FROM ${table} WHERE message_id IN (${marks})
+     GROUP BY message_id, emoji ORDER BY MIN(created_at)`)
+    .bind(userId, ...ids).all();
+  const byMessage = new Map();
+  for (const r of results) {
+    if (!byMessage.has(r.message_id)) byMessage.set(r.message_id, []);
+    byMessage.get(r.message_id).push({ emoji: r.emoji, count: Number(r.count), mine: Boolean(r.mine) });
+  }
+  for (const row of rows) row.reactions = byMessage.get(row.id) || [];
+  return rows;
+}
+const rupeesText = (paise) => '₹' + (Number(paise || 0) / 100)
+  .toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+async function buildChatCard(env, me, body, { listId = null, friendId = null } = {}) {
+  const kind = String(body.kind || 'text');
+  if (kind === 'text') return { kind, body: String(body.body || '').trim(), payload: null };
+  if (kind === 'expense') {
+    const entryId = String(body.entry_id || '');
+    const cardListId = listId || String(body.list_id || '');
+    if (!entryId || !cardListId) return { error: 'Choose an expense to share' };
+    const entry = await env.DB.prepare(
+      `SELECT e.*, l.name AS list_name, payer.name AS payer_name
+       FROM entries e JOIN lists l ON l.id = e.list_id
+       LEFT JOIN users payer ON payer.id = e.payer_id
+       WHERE e.id = ? AND e.list_id = ? AND e.deleted_at IS NULL`)
+      .bind(entryId, cardListId).first();
+    if (!entry) return { error: 'Expense not found', status: 404 };
+    const memberIds = friendId ? [me.id, friendId] : [me.id];
+    for (const memberId of memberIds) {
+      const member = await env.DB.prepare(
+        'SELECT 1 AS ok FROM list_members WHERE list_id = ? AND user_id = ?')
+        .bind(cardListId, memberId).first();
+      if (!member) return { error: 'This expense can be shared only with members of its list', status: 403 };
+    }
+    const payload = { entry_id: entry.id, list_id: cardListId, list_name: entry.list_name,
+      description: entry.description, amount_paise: entry.amount_paise,
+      category: entry.category, type: entry.type, payer_id: entry.payer_id,
+      payer_name: entry.payer_name || 'Deleted user', entry_date: entry.entry_date };
+    return { kind, payload,
+      body: `Expense · ${entry.description} · ${rupeesText(entry.amount_paise)}` };
+  }
+  if (kind === 'payment_request') {
+    const amount = Number(body.amount_paise);
+    const targetId = friendId || String(body.target_user_id || '');
+    const cardListId = listId || (body.list_id ? String(body.list_id) : null);
+    if (!Number.isInteger(amount) || amount <= 0 || amount > 1000000000) {
+      return { error: 'Enter a valid payment amount' };
+    }
+    if (!targetId || targetId === me.id) return { error: 'Choose who should pay' };
+    const target = await env.DB.prepare('SELECT id, name FROM users WHERE id = ?').bind(targetId).first();
+    if (!target) return { error: 'User not found', status: 404 };
+    if (cardListId) {
+      for (const memberId of [me.id, targetId]) {
+        const member = await env.DB.prepare(
+          'SELECT 1 AS ok FROM list_members WHERE list_id = ? AND user_id = ?')
+          .bind(cardListId, memberId).first();
+        if (!member) return { error: 'Payment request can go only to a member of this list', status: 403 };
+      }
+    }
+    const list = cardListId
+      ? await env.DB.prepare('SELECT name FROM lists WHERE id = ?').bind(cardListId).first() : null;
+    const payload = { amount_paise: amount, target_user_id: target.id,
+      target_name: target.name, requester_id: me.id, requester_name: me.name,
+      list_id: cardListId, list_name: list?.name || null,
+      note: String(body.note || '').trim().slice(0, 200) };
+    return { kind, payload, body: `Payment request · ${rupeesText(amount)}` };
+  }
+  return { error: 'Unsupported message type' };
+}
+async function toggleReaction(env, table, messageId, userId, emoji) {
+  if (!CHAT_REACTIONS.includes(emoji)) return { error: 'Choose a valid reaction' };
+  const existing = await env.DB.prepare(
+    `SELECT emoji FROM ${table} WHERE message_id = ? AND user_id = ?`)
+    .bind(messageId, userId).first();
+  if (existing?.emoji === emoji) {
+    await env.DB.prepare(`DELETE FROM ${table} WHERE message_id = ? AND user_id = ?`)
+      .bind(messageId, userId).run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO ${table} (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji,
+         created_at = excluded.created_at`)
+      .bind(messageId, userId, emoji, now()).run();
+  }
+  const rows = [{ id: messageId }];
+  await attachReactions(env, table, rows, userId);
+  return { reactions: rows[0].reactions };
+}
+const likePattern = (q) => '%' + q.replace(/[\%_]/g, (c) => '\\' + c) + '%';
 async function chatSummary(env, listId, userId) {
   const row = await env.DB.prepare(
     `SELECT
        (SELECT COUNT(*) FROM chat_messages cm
          LEFT JOIN chat_reads cr ON cr.list_id = cm.list_id AND cr.user_id = ?
+         LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ?
          WHERE cm.list_id = ? AND cm.deleted_at IS NULL AND cm.sender_id <> ?
            AND (cm.created_at > COALESCE(cr.last_read_created_at, 0)
              OR (cm.created_at = COALESCE(cr.last_read_created_at, 0)
-               AND cm.id > COALESCE(cr.last_read_message_id, '')))) AS unread_count,
+               AND cm.id > COALESCE(cr.last_read_message_id, '')))
+           AND (cm.created_at > COALESCE(cc.cleared_at, 0)
+             OR (cm.created_at = COALESCE(cc.cleared_at, 0)
+               AND cm.id > COALESCE(cc.cleared_message_id, '')))) AS unread_count,
        (SELECT cr2.last_read_created_at FROM chat_reads cr2
          WHERE cr2.list_id = ? AND cr2.user_id = ?) AS last_read_created_at,
        (SELECT CASE WHEN COUNT(*) = 0 THEN 0
@@ -666,20 +811,57 @@ async function chatSummary(env, listId, userId) {
         FROM list_members lm3
         LEFT JOIN chat_reads cr3 ON cr3.list_id = lm3.list_id AND cr3.user_id = lm3.user_id
         WHERE lm3.list_id = ? AND lm3.user_id <> ?) AS seen_up_to_created_at,
+       (SELECT COALESCE(mu.muted, 0) FROM chat_mutes mu WHERE mu.list_id = ? AND mu.user_id = ?) AS muted,
+       (SELECT COALESCE(cc.hidden, 0) FROM chat_clears cc WHERE cc.list_id = ? AND cc.user_id = ?) AS hidden,
        lm.id AS last_message_id, lm.body AS last_message_body,
        lm.sender_id AS last_message_sender_id, lm.created_at AS last_message_at,
-       lu.name AS last_message_sender_name
+       lu.name AS last_message_sender_name,
+       pm.id AS pin_id, pm.list_id AS pin_list_id, pm.sender_id AS pin_sender_id,
+       pm.body AS pin_body, pm.kind AS pin_kind, pm.payload_json AS pin_payload_json,
+       pm.reply_to_id AS pin_reply_to_id, pm.edited_at AS pin_edited_at,
+       pm.created_at AS pin_created_at, pu.name AS pin_sender_name,
+       pu.username AS pin_sender_username, prm.sender_id AS pin_reply_sender_id,
+       prm.body AS pin_reply_body, prm.deleted_at AS pin_reply_deleted_at,
+       pru.name AS pin_reply_sender_name
      FROM lists l
      LEFT JOIN chat_messages lm ON lm.id = (
-       SELECT id FROM chat_messages WHERE list_id = ? AND deleted_at IS NULL
-       ORDER BY created_at DESC, id DESC LIMIT 1)
+       SELECT cm.id FROM chat_messages cm
+       LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ?
+       WHERE cm.list_id = ? AND cm.deleted_at IS NULL
+         AND (cm.created_at > COALESCE(cc.cleared_at, 0)
+           OR (cm.created_at = COALESCE(cc.cleared_at, 0)
+             AND cm.id > COALESCE(cc.cleared_message_id, '')))
+       ORDER BY cm.created_at DESC, cm.id DESC LIMIT 1)
      LEFT JOIN users lu ON lu.id = lm.sender_id
+     LEFT JOIN chat_pins pin ON pin.list_id = l.id
+     LEFT JOIN chat_clears pcc ON pcc.list_id = l.id AND pcc.user_id = ?
+     LEFT JOIN chat_messages pm ON pm.id = pin.message_id AND pm.deleted_at IS NULL
+       AND (pm.created_at > COALESCE(pcc.cleared_at, 0)
+         OR (pm.created_at = COALESCE(pcc.cleared_at, 0)
+           AND pm.id > COALESCE(pcc.cleared_message_id, '')))
+     LEFT JOIN users pu ON pu.id = pm.sender_id
+     LEFT JOIN chat_messages prm ON prm.id = pm.reply_to_id AND prm.list_id = pm.list_id
+     LEFT JOIN users pru ON pru.id = prm.sender_id
      WHERE l.id = ?`)
-    .bind(userId, listId, userId, listId, userId, listId, userId, listId, listId).first();
+    .bind(userId, userId, listId, userId, listId, userId, listId, userId,
+      listId, userId, listId, userId, userId, listId, userId, listId).first();
+  const pinned = row?.pin_id ? {
+    id: row.pin_id, list_id: row.pin_list_id, sender_id: row.pin_sender_id,
+    sender_name: row.pin_sender_name, sender_username: row.pin_sender_username,
+    body: row.pin_body, kind: row.pin_kind, payload_json: row.pin_payload_json,
+    reply_to_id: row.pin_reply_to_id, edited_at: row.pin_edited_at,
+    created_at: row.pin_created_at, reply_sender_id: row.pin_reply_sender_id,
+    reply_body: row.pin_reply_body, reply_deleted_at: row.pin_reply_deleted_at,
+    reply_sender_name: row.pin_reply_sender_name,
+  } : null;
+  if (pinned) await attachReactions(env, 'chat_reactions', [pinned], userId);
   return {
     unread_count: Number(row?.unread_count || 0),
     last_read_created_at: Number(row?.last_read_created_at || 0),
     seen_up_to_created_at: Number(row?.seen_up_to_created_at || 0),
+    muted: Boolean(row?.muted),
+    hidden: Boolean(row?.hidden) && !row?.last_message_id,
+    pinned_message: pinned ? chatMessageShape(pinned) : null,
     last_message: row?.last_message_id ? {
       id: row.last_message_id, body: row.last_message_body,
       sender_id: row.last_message_sender_id,
@@ -720,6 +902,10 @@ const dmMessageShape = (m) => ({
   sender_name: m.sender_name || 'Deleted user', sender_username: m.sender_username || null,
   client_uuid: m.client_uuid || null,
   body: m.deleted_at ? '' : m.body,
+  kind: m.deleted_at ? 'text' : (m.kind || 'text'),
+  payload: parseChatPayload(m),
+  reply_to_id: m.reply_to_id || null, reply: chatReplyShape(m),
+  reactions: m.reactions || [], edited_at: m.edited_at || null,
   deleted: Boolean(m.deleted_at), deleted_at: m.deleted_at || null,
   created_at: m.created_at,
 });
@@ -729,29 +915,71 @@ async function dmSummary(env, meId, friendId) {
     `SELECT
        (SELECT COUNT(*) FROM dm_messages dm
          LEFT JOIN dm_reads dr ON dr.user_id = ? AND dr.friend_id = ?
+         LEFT JOIN dm_clears dc ON dc.user_id = ? AND dc.friend_id = ?
          WHERE dm.user_a = ? AND dm.user_b = ? AND dm.deleted_at IS NULL AND dm.sender_id <> ?
            AND (dm.created_at > COALESCE(dr.last_read_created_at, 0)
              OR (dm.created_at = COALESCE(dr.last_read_created_at, 0)
-               AND dm.id > COALESCE(dr.last_read_message_id, '')))) AS unread_count,
+               AND dm.id > COALESCE(dr.last_read_message_id, '')))
+           AND (dm.created_at > COALESCE(dc.cleared_at, 0)
+             OR (dm.created_at = COALESCE(dc.cleared_at, 0)
+               AND dm.id > COALESCE(dc.cleared_message_id, '')))) AS unread_count,
        (SELECT dr2.last_read_created_at FROM dm_reads dr2
          WHERE dr2.user_id = ? AND dr2.friend_id = ?) AS last_read_created_at,
        (SELECT dr3.last_read_created_at FROM dm_reads dr3
          WHERE dr3.user_id = ? AND dr3.friend_id = ?) AS seen_up_to_created_at,
+       (SELECT COALESCE(mu.muted, 0) FROM dm_mutes mu WHERE mu.user_id = ? AND mu.friend_id = ?) AS muted,
+       (SELECT COALESCE(dc.hidden, 0) FROM dm_clears dc WHERE dc.user_id = ? AND dc.friend_id = ?) AS hidden,
        lm.id AS last_message_id, lm.body AS last_message_body,
        lm.sender_id AS last_message_sender_id, lm.created_at AS last_message_at,
-       lu.name AS last_message_sender_name
+       lu.name AS last_message_sender_name,
+       pm.id AS pin_id, pm.sender_id AS pin_sender_id, pm.body AS pin_body,
+       pm.kind AS pin_kind, pm.payload_json AS pin_payload_json,
+       pm.reply_to_id AS pin_reply_to_id, pm.edited_at AS pin_edited_at,
+       pm.created_at AS pin_created_at, pu.name AS pin_sender_name,
+       pu.username AS pin_sender_username, prm.sender_id AS pin_reply_sender_id,
+       prm.body AS pin_reply_body, prm.deleted_at AS pin_reply_deleted_at,
+       pru.name AS pin_reply_sender_name
      FROM users u
      LEFT JOIN dm_messages lm ON lm.id = (
-       SELECT id FROM dm_messages WHERE user_a = ? AND user_b = ? AND deleted_at IS NULL
-       ORDER BY created_at DESC, id DESC LIMIT 1)
+       SELECT dm.id FROM dm_messages dm
+       LEFT JOIN dm_clears dc ON dc.user_id = ? AND dc.friend_id = ?
+       WHERE dm.user_a = ? AND dm.user_b = ? AND dm.deleted_at IS NULL
+         AND (dm.created_at > COALESCE(dc.cleared_at, 0)
+           OR (dm.created_at = COALESCE(dc.cleared_at, 0)
+             AND dm.id > COALESCE(dc.cleared_message_id, '')))
+       ORDER BY dm.created_at DESC, dm.id DESC LIMIT 1)
      LEFT JOIN users lu ON lu.id = lm.sender_id
+     LEFT JOIN dm_pins pin ON pin.user_a = ? AND pin.user_b = ?
+     LEFT JOIN dm_clears pdc ON pdc.user_id = ? AND pdc.friend_id = ?
+     LEFT JOIN dm_messages pm ON pm.id = pin.message_id AND pm.deleted_at IS NULL
+       AND (pm.created_at > COALESCE(pdc.cleared_at, 0)
+         OR (pm.created_at = COALESCE(pdc.cleared_at, 0)
+           AND pm.id > COALESCE(pdc.cleared_message_id, '')))
+     LEFT JOIN users pu ON pu.id = pm.sender_id
+     LEFT JOIN dm_messages prm ON prm.id = pm.reply_to_id
+       AND prm.user_a = pm.user_a AND prm.user_b = pm.user_b
+     LEFT JOIN users pru ON pru.id = prm.sender_id
      WHERE u.id = ?`)
-    .bind(meId, friendId, a, b, meId, meId, friendId, friendId, meId, a, b, friendId).first();
+    .bind(meId, friendId, meId, friendId, a, b, meId, meId, friendId,
+      friendId, meId, meId, friendId, meId, friendId,
+      meId, friendId, a, b, a, b, meId, friendId, friendId).first();
+  const pinned = row?.pin_id ? {
+    id: row.pin_id, sender_id: row.pin_sender_id, sender_name: row.pin_sender_name,
+    sender_username: row.pin_sender_username, body: row.pin_body, kind: row.pin_kind,
+    payload_json: row.pin_payload_json, reply_to_id: row.pin_reply_to_id,
+    edited_at: row.pin_edited_at, created_at: row.pin_created_at,
+    reply_sender_id: row.pin_reply_sender_id, reply_body: row.pin_reply_body,
+    reply_deleted_at: row.pin_reply_deleted_at, reply_sender_name: row.pin_reply_sender_name,
+  } : null;
+  if (pinned) await attachReactions(env, 'dm_reactions', [pinned], meId);
   return {
     friend_id: friendId,
     unread_count: Number(row?.unread_count || 0),
     last_read_created_at: Number(row?.last_read_created_at || 0),
     seen_up_to_created_at: Number(row?.seen_up_to_created_at || 0),
+    muted: Boolean(row?.muted),
+    hidden: Boolean(row?.hidden) && !row?.last_message_id,
+    pinned_message: pinned ? dmMessageShape(pinned) : null,
     last_message: row?.last_message_id ? {
       id: row.last_message_id, body: row.last_message_body,
       sender_id: row.last_message_sender_id,
@@ -795,7 +1023,11 @@ async function dmAccess(env, meId, friendId) {
 async function deleteDmBetween(env, a, b) {
   const [x, y] = dmPair(a, b);
   await env.DB.batch([
+    env.DB.prepare('DELETE FROM dm_reactions WHERE message_id IN (SELECT id FROM dm_messages WHERE user_a = ? AND user_b = ?)').bind(x, y),
+    env.DB.prepare('DELETE FROM dm_pins WHERE user_a = ? AND user_b = ?').bind(x, y),
+    env.DB.prepare(`DELETE FROM dm_clears WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)`).bind(a, b, b, a),
     env.DB.prepare('DELETE FROM dm_messages WHERE user_a = ? AND user_b = ?').bind(x, y),
+    env.DB.prepare(`DELETE FROM dm_mutes WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)`).bind(a, b, b, a),
     env.DB.prepare(`DELETE FROM dm_reads
       WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)`).bind(a, b, b, a),
   ]);
@@ -860,12 +1092,18 @@ async function listsWithBalances(env, userId) {
               + COALESCE(ta.settlement_effect_paise, 0) AS my_net_paise,
             (SELECT COUNT(*) FROM chat_messages cm
               LEFT JOIN chat_reads cr ON cr.list_id = cm.list_id AND cr.user_id = ?
+              LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ?
               WHERE cm.list_id = l.id AND cm.deleted_at IS NULL AND cm.sender_id <> ?
                 AND (cm.created_at > COALESCE(cr.last_read_created_at, 0)
                   OR (cm.created_at = COALESCE(cr.last_read_created_at, 0)
-                    AND cm.id > COALESCE(cr.last_read_message_id, '')))) AS chat_unread_count,
+                    AND cm.id > COALESCE(cr.last_read_message_id, '')))
+                AND (cm.created_at > COALESCE(cc.cleared_at, 0)
+                  OR (cm.created_at = COALESCE(cc.cleared_at, 0)
+                    AND cm.id > COALESCE(cc.cleared_message_id, '')))) AS chat_unread_count,
             (SELECT cr2.last_read_created_at FROM chat_reads cr2
               WHERE cr2.list_id = l.id AND cr2.user_id = ?) AS chat_last_read_created_at,
+            (SELECT COALESCE(mu.muted, 0) FROM chat_mutes mu WHERE mu.list_id = l.id AND mu.user_id = ?) AS chat_muted,
+            (SELECT COALESCE(cc.hidden, 0) FROM chat_clears cc WHERE cc.list_id = l.id AND cc.user_id = ?) AS chat_hidden,
             lm.id AS chat_last_message_id, lm.body AS chat_last_message_body,
             lm.sender_id AS chat_last_message_sender_id,
             lm.created_at AS chat_last_message_at,
@@ -876,11 +1114,16 @@ async function listsWithBalances(env, userId) {
      LEFT JOIN split_agg sa ON sa.list_id = l.id
      LEFT JOIN settlement_agg ta ON ta.list_id = l.id
      LEFT JOIN chat_messages lm ON lm.id = (
-       SELECT id FROM chat_messages WHERE list_id = l.id AND deleted_at IS NULL
-       ORDER BY created_at DESC, id DESC LIMIT 1)
+       SELECT cm.id FROM chat_messages cm
+       LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ?
+       WHERE cm.list_id = l.id AND cm.deleted_at IS NULL
+         AND (cm.created_at > COALESCE(cc.cleared_at, 0)
+           OR (cm.created_at = COALESCE(cc.cleared_at, 0)
+             AND cm.id > COALESCE(cc.cleared_message_id, '')))
+       ORDER BY cm.created_at DESC, cm.id DESC LIMIT 1)
      LEFT JOIN users lu ON lu.id = lm.sender_id
      ORDER BY l.created_at DESC`)
-    .bind(userId, userId, userId, userId, userId, userId, userId, userId, userId, userId).all();
+    .bind(userId, userId, userId, userId, userId, userId, userId, userId, userId, userId, userId, userId, userId, userId).all();
   // Member names isi ek query me (char(31) separator): pehle dusri D1
   // query jaati thi, login/bootstrap par wahi ek round-trip bacha.
   for (const list of lists) {
@@ -888,6 +1131,8 @@ async function listsWithBalances(env, userId) {
     delete list.member_names_csv;
     list.chat_unread_count = Number(list.chat_unread_count || 0);
     list.chat_last_read_created_at = Number(list.chat_last_read_created_at || 0);
+    list.chat_muted = Boolean(list.chat_muted);
+    list.chat_hidden = Boolean(list.chat_hidden) && !list.chat_last_message_id;
     list.chat_last_message = list.chat_last_message_id ? {
       id: list.chat_last_message_id, body: list.chat_last_message_body,
       sender_id: list.chat_last_message_sender_id,
@@ -901,8 +1146,75 @@ async function listsWithBalances(env, userId) {
   return lists;
 }
 
+
+// ---------- Web Push ----------
+const pushPreview = (row) => {
+  if (row.kind === 'expense_card') return 'Shared an expense';
+  if (row.kind === 'payment_request') return 'Sent a payment request';
+  const text = String(row.body || 'New message').replace(/\s+/g, ' ').trim();
+  return text.length > 120 ? text.slice(0, 117) + '…' : text;
+};
+async function deliverPush(env, userIds, payload) {
+  if (!vapidConfigured(env) || !userIds.length) return;
+  const marks = userIds.map(() => '?').join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IN (${marks})`)
+    .bind(...userIds).all();
+  await Promise.allSettled(results.map(async (sub) => {
+    const sent = await sendWebPush(env,
+      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+    if (sent.gone) {
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id).run();
+    }
+  }));
+}
+async function pushListMessage(env, listId, sender, row) {
+  const { results } = await env.DB.prepare(
+    `SELECT lm.user_id, l.name AS list_name FROM list_members lm
+     JOIN lists l ON l.id = lm.list_id
+     WHERE lm.list_id = ? AND lm.user_id <> ?
+       AND NOT EXISTS (SELECT 1 FROM chat_mutes mu WHERE mu.list_id = lm.list_id
+         AND mu.user_id = lm.user_id AND mu.muted = 1)
+       AND NOT EXISTS (SELECT 1 FROM chat_clears cc WHERE cc.list_id = lm.list_id
+         AND cc.user_id = lm.user_id AND cc.hidden = 1)`)
+    .bind(listId, sender.id).all();
+  if (!results.length) return;
+  await deliverPush(env, results.map((r) => r.user_id), {
+    title: `${sender.name} · ${results[0].list_name}`,
+    body: pushPreview(row), tag: 'list-' + listId,
+    url: `/?chat=list&list=${encodeURIComponent(listId)}`,
+  });
+}
+async function pushDmMessage(env, friendId, sender, row) {
+  const allowed = await env.DB.prepare(
+    `SELECT 1 AS ok FROM friendships f
+     WHERE f.status = 'accepted'
+       AND ((f.requester_id = ? AND f.addressee_id = ?)
+         OR (f.addressee_id = ? AND f.requester_id = ?))
+       AND NOT EXISTS (SELECT 1 FROM user_blocks b
+         WHERE (b.blocker_id = ? AND b.blocked_id = ?)
+            OR (b.blocker_id = ? AND b.blocked_id = ?))
+       AND NOT EXISTS (SELECT 1 FROM dm_mutes mu
+         WHERE mu.user_id = ? AND mu.friend_id = ? AND mu.muted = 1)
+       AND NOT EXISTS (SELECT 1 FROM dm_clears dc
+         WHERE dc.user_id = ? AND dc.friend_id = ? AND dc.hidden = 1)`)
+    .bind(sender.id, friendId, sender.id, friendId,
+      friendId, sender.id, sender.id, friendId,
+      friendId, sender.id, friendId, sender.id).first();
+  if (!allowed) return;
+  await deliverPush(env, [friendId], {
+    title: sender.name, body: pushPreview(row), tag: 'dm-' + sender.id,
+    url: `/?chat=dm&friend=${encodeURIComponent(sender.id)}`,
+  });
+}
+const queuePush = (ctx, promise) => {
+  const safe = Promise.resolve(promise).catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(safe);
+  return safe;
+};
+
 // ---------- API ----------
-async function handleApi(request, env, url) {
+async function handleApi(request, env, url, ctx) {
   const path = url.pathname;
   const method = request.method;
   const body = ['POST', 'PATCH', 'DELETE'].includes(method) ? await request.json().catch(() => ({})) : {};
@@ -1202,9 +1514,18 @@ async function handleApi(request, env, url) {
         env.DB.prepare('SELECT entry_id, mime, byte_size, width, height, data FROM entry_photos WHERE list_id = ?').bind(l.id).all(),
         env.DB.prepare('SELECT * FROM settlements WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
         env.DB.prepare("SELECT h.*, u.name AS actor_name, u.username AS actor_username FROM history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.list_id = ? AND h.action <> 'chat_message' ORDER BY h.created_at").bind(l.id).all(),
-        env.DB.prepare(`SELECT cm.*, u.name AS sender_name, u.username AS sender_username
+        env.DB.prepare(`SELECT cm.*, u.name AS sender_name, u.username AS sender_username,
+            rm.sender_id AS reply_sender_id, rm.body AS reply_body,
+            rm.deleted_at AS reply_deleted_at, ru.name AS reply_sender_name
           FROM chat_messages cm LEFT JOIN users u ON u.id = cm.sender_id
-          WHERE cm.list_id = ? ORDER BY cm.created_at, cm.id`).bind(l.id).all(),
+          LEFT JOIN chat_messages rm ON rm.id = cm.reply_to_id AND rm.list_id = cm.list_id
+          LEFT JOIN users ru ON ru.id = rm.sender_id
+          LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ?
+          WHERE cm.list_id = ?
+            AND (cm.created_at > COALESCE(cc.cleared_at, 0)
+              OR (cm.created_at = COALESCE(cc.cleared_at, 0)
+                AND cm.id > COALESCE(cc.cleared_message_id, '')))
+          ORDER BY cm.created_at, cm.id`).bind(me.id, l.id).all(),
       ]);
       const photoByEntry = new Map(photos.map((p) => [p.entry_id, {
         mime: p.mime, byte_size: p.byte_size, width: p.width, height: p.height,
@@ -1215,10 +1536,21 @@ async function handleApi(request, env, url) {
     }
     const { results: dmRows } = await env.DB.prepare(
       `SELECT dm.*, u.name AS sender_name, u.username AS sender_username,
+              rm.sender_id AS reply_sender_id, rm.body AS reply_body,
+              rm.deleted_at AS reply_deleted_at, ru.name AS reply_sender_name,
               CASE WHEN dm.user_a = ? THEN dm.user_b ELSE dm.user_a END AS friend_id
        FROM dm_messages dm LEFT JOIN users u ON u.id = dm.sender_id
-       WHERE dm.user_a = ? OR dm.user_b = ? ORDER BY dm.created_at, dm.id`)
-      .bind(me.id, me.id, me.id).all();
+       LEFT JOIN dm_messages rm ON rm.id = dm.reply_to_id
+         AND rm.user_a = dm.user_a AND rm.user_b = dm.user_b
+       LEFT JOIN users ru ON ru.id = rm.sender_id
+       LEFT JOIN dm_clears dc ON dc.user_id = ?
+         AND dc.friend_id = CASE WHEN dm.user_a = ? THEN dm.user_b ELSE dm.user_a END
+       WHERE (dm.user_a = ? OR dm.user_b = ?)
+         AND (dm.created_at > COALESCE(dc.cleared_at, 0)
+           OR (dm.created_at = COALESCE(dc.cleared_at, 0)
+             AND dm.id > COALESCE(dc.cleared_message_id, '')))
+       ORDER BY dm.created_at, dm.id`)
+      .bind(me.id, me.id, me.id, me.id, me.id).all();
     const payload = {
       app: 'SabkaSplit', exported_at: new Date().toISOString(),
       user: publicUser(me, env), lists: outLists,
@@ -1255,6 +1587,45 @@ async function handleApi(request, env, url) {
       { 'set-cookie': 'tk_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0' });
   }
 
+
+  // ----- Web Push subscriptions -----
+  if (path === '/api/push/subscriptions' && ['POST', 'DELETE'].includes(method)) {
+    const endpoint = String(body.endpoint || '').trim();
+    if (method === 'DELETE') {
+      if (endpoint) await env.DB.prepare(
+        'DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?')
+        .bind(me.id, endpoint).run();
+      return json({ ok: true });
+    }
+    if (!vapidConfigured(env)) return bad('Phone notifications are not active yet', 503);
+    let parsed;
+    try { parsed = new URL(endpoint); } catch { return bad('Invalid notification subscription'); }
+    const p256dh = String(body.keys?.p256dh || '').trim();
+    const auth = String(body.keys?.auth || '').trim();
+    let keyBytes, authBytes;
+    try { keyBytes = unb64url(p256dh); authBytes = unb64url(auth); } catch {
+      return bad('Invalid notification subscription');
+    }
+    if (parsed.protocol !== 'https:' || endpoint.length > 2048
+      || keyBytes.length !== 65 || keyBytes[0] !== 4 || authBytes.length !== 16) {
+      return bad('Invalid notification subscription');
+    }
+    if (!(await rateLimit(env, `push-subscribe:${me.id}`, 20, 60 * 60 * 1000))) {
+      return bad('Too many notification changes. Try again later.', 429);
+    }
+    const t = now();
+    await env.DB.prepare(
+      `INSERT INTO push_subscriptions
+         (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id,
+         p256dh = excluded.p256dh, auth = excluded.auth,
+         user_agent = excluded.user_agent, updated_at = excluded.updated_at`)
+      .bind(uid(), me.id, endpoint, p256dh, auth,
+        String(request.headers.get('user-agent') || '').slice(0, 300), t, t).run();
+    return json({ ok: true, subscribed: true });
+  }
+
   // ----- chat in-app notifications -----
   // Badge/home summary + app khula ho tab banner ke liye naye unread.
   // Polling client-side adaptive hai; yahan sirf member lists ka data.
@@ -1270,12 +1641,17 @@ async function handleApi(request, env, url) {
          JOIN lists l ON l.id = cm.list_id
          LEFT JOIN users u ON u.id = cm.sender_id
          LEFT JOIN chat_reads cr ON cr.list_id = cm.list_id AND cr.user_id = ?
+         LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ?
          WHERE cm.deleted_at IS NULL AND cm.sender_id <> ? AND cm.created_at > ?
+           AND NOT EXISTS (SELECT 1 FROM chat_mutes mu WHERE mu.list_id = cm.list_id AND mu.user_id = ? AND mu.muted = 1)
            AND (cm.created_at > COALESCE(cr.last_read_created_at, 0)
              OR (cm.created_at = COALESCE(cr.last_read_created_at, 0)
                AND cm.id > COALESCE(cr.last_read_message_id, '')))
+           AND (cm.created_at > COALESCE(cc.cleared_at, 0)
+             OR (cm.created_at = COALESCE(cc.cleared_at, 0)
+               AND cm.id > COALESCE(cc.cleared_message_id, '')))
          ORDER BY cm.created_at DESC, cm.id DESC LIMIT 20`)
-        .bind(me.id, me.id, me.id, after).all(),
+        .bind(me.id, me.id, me.id, me.id, after, me.id).all(),
       env.DB.prepare(
         `SELECT dm.*, u.name AS sender_name, u.username AS sender_username
          FROM dm_messages dm
@@ -1284,13 +1660,18 @@ async function handleApi(request, env, url) {
              OR (f.addressee_id = ? AND f.requester_id = dm.sender_id))
          LEFT JOIN users u ON u.id = dm.sender_id
          LEFT JOIN dm_reads dr ON dr.user_id = ? AND dr.friend_id = dm.sender_id
+         LEFT JOIN dm_clears dc ON dc.user_id = ? AND dc.friend_id = dm.sender_id
          WHERE (dm.user_a = ? OR dm.user_b = ?) AND dm.deleted_at IS NULL
            AND dm.sender_id <> ? AND dm.created_at > ?
+           AND NOT EXISTS (SELECT 1 FROM dm_mutes mu WHERE mu.user_id = ? AND mu.friend_id = dm.sender_id AND mu.muted = 1)
            AND (dm.created_at > COALESCE(dr.last_read_created_at, 0)
              OR (dm.created_at = COALESCE(dr.last_read_created_at, 0)
                AND dm.id > COALESCE(dr.last_read_message_id, '')))
+           AND (dm.created_at > COALESCE(dc.cleared_at, 0)
+             OR (dm.created_at = COALESCE(dc.cleared_at, 0)
+               AND dm.id > COALESCE(dc.cleared_message_id, '')))
          ORDER BY dm.created_at DESC, dm.id DESC LIMIT 20`)
-        .bind(me.id, me.id, me.id, me.id, me.id, me.id, after).all(),
+        .bind(me.id, me.id, me.id, me.id, me.id, me.id, me.id, after, me.id).all(),
       env.DB.prepare(
         `SELECT u.id FROM friendships f JOIN users u
            ON u.id = CASE WHEN f.requester_id = ? THEN f.addressee_id ELSE f.requester_id END
@@ -1302,13 +1683,13 @@ async function handleApi(request, env, url) {
       list_id: l.id, list_name: l.name,
       unread_count: l.chat_unread_count || 0,
       last_read_created_at: l.chat_last_read_created_at || 0,
-      last_message: l.chat_last_message || null,
+      last_message: l.chat_last_message || null, muted: Boolean(l.chat_muted), hidden: Boolean(l.chat_hidden),
     }));
     return json({
-      total_unread: summaries.reduce((sum, x) => sum + x.unread_count, 0),
+      total_unread: summaries.reduce((sum, x) => sum + (x.muted || x.hidden ? 0 : x.unread_count), 0),
       lists: summaries,
       new_messages: fresh.map((m) => ({ ...chatMessageShape(m), list_name: m.list_name })),
-      dm_total_unread: dmSummaries.reduce((sum, x) => sum + x.unread_count, 0),
+      dm_total_unread: dmSummaries.reduce((sum, x) => sum + (x.muted || x.hidden ? 0 : x.unread_count), 0),
       dm: dmSummaries,
       new_dm_messages: freshDm.map((m) => ({ ...dmMessageShape(m), friend_id: m.sender_id })),
       server_time: now(),
@@ -1364,7 +1745,9 @@ async function handleApi(request, env, url) {
       friends: friends.map((r) => ({ ...shape(r), net_paise: balances.get(r.id) || 0,
         dm_unread_count: dmByFriend.get(r.id)?.unread_count || 0,
         dm_last_read_created_at: dmByFriend.get(r.id)?.last_read_created_at || 0,
-        dm_last_message: dmByFriend.get(r.id)?.last_message || null })),
+        dm_last_message: dmByFriend.get(r.id)?.last_message || null,
+        dm_muted: Boolean(dmByFriend.get(r.id)?.muted),
+        dm_hidden: Boolean(dmByFriend.get(r.id)?.hidden) })),
       incoming: rows.filter((r) => r.status === 'pending' && r.addressee_id === me.id).map(shape),
       outgoing: rows.filter((r) => r.status === 'pending' && r.requester_id === me.id).map(shape),
     });
@@ -1433,7 +1816,7 @@ async function handleApi(request, env, url) {
   }
 
 
-  const dmMatch = path.match(/^\/api\/friends\/([A-Za-z0-9-]+)\/messages(?:\/(read|[A-Za-z0-9-]+))?$/);
+  const dmMatch = path.match(/^\/api\/friends\/([A-Za-z0-9-]+)\/messages(?:\/(read|mute|pin|clear|delete-chat|unhide|[A-Za-z0-9-]+(?:\/react)?))?$/);
   if (dmMatch) {
     const friendId = dmMatch[1];
     const friend = await dmAccess(env, me.id, friendId);
@@ -1441,45 +1824,64 @@ async function handleApi(request, env, url) {
     const [a, b] = dmPair(me.id, friendId);
     if (!dmMatch[2] && method === 'GET') {
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50) || 50));
+      const q = String(url.searchParams.get('q') || '').trim().slice(0, 100);
       const afterAt = Number(url.searchParams.get('after_created_at') || 0) || 0;
       const afterId = String(url.searchParams.get('after_id') || '');
       const beforeAt = Number(url.searchParams.get('before_created_at') || 0) || 0;
       const beforeId = String(url.searchParams.get('before_id') || '');
       let rows;
-      const base = `SELECT dm.*, u.name AS sender_name, u.username AS sender_username
-        FROM dm_messages dm LEFT JOIN users u ON u.id = dm.sender_id
-        WHERE dm.user_a = ? AND dm.user_b = ?`;
-      if (afterAt) {
+      const base = `${DM_SELECT}
+        LEFT JOIN dm_clears dc ON dc.user_id = ? AND dc.friend_id = ?
+        WHERE dm.user_a = ? AND dm.user_b = ?
+          AND (dm.created_at > COALESCE(dc.cleared_at, 0)
+            OR (dm.created_at = COALESCE(dc.cleared_at, 0)
+              AND dm.id > COALESCE(dc.cleared_message_id, '')))`;
+      if (q) {
+        rows = (await env.DB.prepare(`${base} AND dm.deleted_at IS NULL
+          AND (dm.body LIKE ? ESCAPE char(92) OR dm.payload_json LIKE ? ESCAPE char(92))
+          ORDER BY dm.created_at DESC, dm.id DESC LIMIT ?`)
+          .bind(me.id, friendId, a, b, likePattern(q), likePattern(q), limit).all()).results.reverse();
+      } else if (afterAt) {
         rows = (await env.DB.prepare(`${base}
           AND (dm.created_at > ? OR (dm.created_at = ? AND dm.id > ?))
           ORDER BY dm.created_at ASC, dm.id ASC LIMIT ?`)
-          .bind(a, b, afterAt, afterAt, afterId, limit).all()).results;
+          .bind(me.id, friendId, a, b, afterAt, afterAt, afterId, limit).all()).results;
       } else if (beforeAt) {
         rows = (await env.DB.prepare(`${base}
           AND (dm.created_at < ? OR (dm.created_at = ? AND dm.id < ?))
           ORDER BY dm.created_at DESC, dm.id DESC LIMIT ?`)
-          .bind(a, b, beforeAt, beforeAt, beforeId, limit).all()).results.reverse();
+          .bind(me.id, friendId, a, b, beforeAt, beforeAt, beforeId, limit).all()).results.reverse();
       } else {
         rows = (await env.DB.prepare(`${base}
           ORDER BY dm.created_at DESC, dm.id DESC LIMIT ?`)
-          .bind(a, b, limit).all()).results.reverse();
+          .bind(me.id, friendId, a, b, limit).all()).results.reverse();
       }
-      return json({ friend, messages: rows.map(dmMessageShape),
-        dm: await dmSummary(env, me.id, friendId), has_more: rows.length === limit });
+      await attachReactions(env, 'dm_reactions', rows, me.id);
+      return json({ friend, messages: rows.map(dmMessageShape), search: Boolean(q),
+        dm: await dmSummary(env, me.id, friendId), has_more: !q && rows.length === limit });
     }
     if (!dmMatch[2] && method === 'POST') {
-      const text = String(body.body || '').trim();
+      const card = await buildChatCard(env, me, body, { friendId });
+      if (card.error) return bad(card.error, card.status || 400);
+      const text = card.body;
       if (!text) return bad('Write a message first');
       if (text.length > CHAT_MAX_CHARS) return bad(`Message is too long (maximum ${CHAT_MAX_CHARS} characters)`);
+      const replyToId = body.reply_to_id ? String(body.reply_to_id) : null;
+      if (replyToId) {
+        const reply = await env.DB.prepare(
+          'SELECT id FROM dm_messages WHERE id = ? AND user_a = ? AND user_b = ? AND deleted_at IS NULL')
+          .bind(replyToId, a, b).first();
+        if (!reply) return bad('Reply message not found', 404);
+      }
       const clientUuid = body.client_uuid ? String(body.client_uuid) : null;
       if (clientUuid && !/^[A-Za-z0-9-]{8,80}$/.test(clientUuid)) return bad('Invalid client_uuid');
+      const fetchByUuid = async () => clientUuid ? env.DB.prepare(
+        `${DM_SELECT} WHERE dm.client_uuid = ?`).bind(clientUuid).first() : null;
       if (clientUuid) {
-        const dup = await env.DB.prepare(
-          `SELECT dm.*, u.name AS sender_name, u.username AS sender_username
-           FROM dm_messages dm LEFT JOIN users u ON u.id = dm.sender_id
-           WHERE dm.client_uuid = ?`).bind(clientUuid).first();
+        const dup = await fetchByUuid();
         if (dup) {
           if (dup.user_a === a && dup.user_b === b && dup.sender_id === me.id) {
+            await attachReactions(env, 'dm_reactions', [dup], me.id);
             return json({ message: dmMessageShape(dup), deduped: true }, 200);
           }
           return bad('This message belongs to another conversation or user', 409);
@@ -1491,43 +1893,124 @@ async function handleApi(request, env, url) {
       const id = uid(); const t = now();
       try {
         await env.DB.prepare(
-          `INSERT INTO dm_messages (id, user_a, user_b, sender_id, client_uuid, body, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`)
-          .bind(id, a, b, me.id, clientUuid, text, t).run();
+          `INSERT INTO dm_messages
+             (id, user_a, user_b, sender_id, client_uuid, body, created_at,
+              reply_to_id, kind, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(id, a, b, me.id, clientUuid, text, t, replyToId, card.kind,
+            card.payload ? JSON.stringify(card.payload) : null).run();
       } catch (err) {
         if (clientUuid && /unique|constraint/i.test(err.message || '')) {
-          const dup = await env.DB.prepare(
-            `SELECT dm.*, u.name AS sender_name, u.username AS sender_username
-             FROM dm_messages dm LEFT JOIN users u ON u.id = dm.sender_id
-             WHERE dm.client_uuid = ?`).bind(clientUuid).first();
+          const dup = await fetchByUuid();
           if (dup && dup.user_a === a && dup.user_b === b && dup.sender_id === me.id) {
             return json({ message: dmMessageShape(dup), deduped: true }, 200);
           }
         }
         throw err;
       }
-      // Sender ka unread apne message se nahi badhta; read-cursor ki extra query nahi.
-      return json({ message: {
-        id, sender_id: me.id, sender_name: me.name, sender_username: me.username || null,
-        client_uuid: clientUuid, body: text, deleted: false, deleted_at: null, created_at: t,
-      } }, 201);
+      const row = await env.DB.prepare(`${DM_SELECT} WHERE dm.id = ?`).bind(id).first();
+      queuePush(ctx, pushDmMessage(env, friendId, me, row));
+      return json({ message: dmMessageShape(row) }, 201);
     }
     if (dmMatch[2] === 'read' && method === 'POST') {
       return json({ ok: true, dm: await markDmRead(env, me.id, friendId,
         body.message_id ? String(body.message_id) : null) });
     }
-    if (dmMatch[2] && dmMatch[2] !== 'read' && method === 'DELETE') {
+    if (dmMatch[2] === 'mute' && method === 'POST') {
+      const muted = body.muted === false ? 0 : 1;
+      await env.DB.prepare(
+        `INSERT INTO dm_mutes (user_id, friend_id, muted, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(user_id, friend_id) DO UPDATE SET muted = excluded.muted,
+           updated_at = excluded.updated_at`)
+        .bind(me.id, friendId, muted, now()).run();
+      return json({ ok: true, dm: await dmSummary(env, me.id, friendId) });
+    }
+    if (dmMatch[2] === 'pin' && method === 'POST') {
+      const messageId = body.message_id ? String(body.message_id) : null;
+      if (!messageId) {
+        await env.DB.prepare('DELETE FROM dm_pins WHERE user_a = ? AND user_b = ?').bind(a, b).run();
+      } else {
+        const msg = await env.DB.prepare(
+          'SELECT id FROM dm_messages WHERE id = ? AND user_a = ? AND user_b = ? AND deleted_at IS NULL')
+          .bind(messageId, a, b).first();
+        if (!msg) return bad('Message not found', 404);
+        await env.DB.prepare(
+          `INSERT INTO dm_pins (user_a, user_b, message_id, pinned_by, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_a, user_b) DO UPDATE SET message_id = excluded.message_id,
+             pinned_by = excluded.pinned_by, created_at = excluded.created_at`)
+          .bind(a, b, messageId, me.id, now()).run();
+      }
+      return json({ ok: true, dm: await dmSummary(env, me.id, friendId) });
+    }
+    if ((dmMatch[2] === 'clear' || dmMatch[2] === 'delete-chat') && method === 'POST') {
+      const latest = await env.DB.prepare(
+        `SELECT id, created_at FROM dm_messages WHERE user_a = ? AND user_b = ?
+         ORDER BY created_at DESC, id DESC LIMIT 1`).bind(a, b).first();
+      const hidden = dmMatch[2] === 'delete-chat' ? 1 : 0;
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO dm_clears (user_id, friend_id, cleared_at, cleared_message_id, hidden, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, friend_id) DO UPDATE SET
+             cleared_at = MAX(cleared_at, excluded.cleared_at),
+             cleared_message_id = CASE WHEN excluded.cleared_at >= cleared_at
+               THEN excluded.cleared_message_id ELSE cleared_message_id END,
+             hidden = excluded.hidden, updated_at = excluded.updated_at`)
+          .bind(me.id, friendId, latest?.created_at || now(), latest?.id || null, hidden, now()),
+        env.DB.prepare(
+          `INSERT INTO dm_reads (user_id, friend_id, last_read_created_at, last_read_message_id, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, friend_id) DO UPDATE SET
+             last_read_created_at = MAX(last_read_created_at, excluded.last_read_created_at),
+             last_read_message_id = excluded.last_read_message_id, updated_at = excluded.updated_at`)
+          .bind(me.id, friendId, latest?.created_at || now(), latest?.id || null, now()),
+      ]);
+      return json({ ok: true, cleared: true, deleted: Boolean(hidden),
+        dm: await dmSummary(env, me.id, friendId) });
+    }
+    if (dmMatch[2] === 'unhide' && method === 'POST') {
+      await env.DB.prepare('UPDATE dm_clears SET hidden = 0, updated_at = ? WHERE user_id = ? AND friend_id = ?')
+        .bind(now(), me.id, friendId).run();
+      return json({ ok: true, dm: await dmSummary(env, me.id, friendId) });
+    }
+    const dmAction = dmMatch[2]?.match(/^([A-Za-z0-9-]+)(\/react)?$/);
+    if (dmAction) {
       const msg = await env.DB.prepare(
         'SELECT * FROM dm_messages WHERE id = ? AND user_a = ? AND user_b = ?')
-        .bind(dmMatch[2], a, b).first();
+        .bind(dmAction[1], a, b).first();
       if (!msg) return bad('Message not found', 404);
-      if (msg.sender_id !== me.id) return bad('You can delete only your own messages', 403);
-      if (!msg.deleted_at) {
-        await env.DB.prepare(
-          `UPDATE dm_messages SET body = '', deleted_at = ?, deleted_by = ? WHERE id = ?`)
-          .bind(now(), me.id, msg.id).run();
+      if (dmAction[2] && method === 'POST') {
+        if (msg.deleted_at) return bad('This message was deleted', 409);
+        const out = await toggleReaction(env, 'dm_reactions', msg.id, me.id, String(body.emoji || ''));
+        if (out.error) return bad(out.error);
+        return json({ ok: true, message_id: msg.id, reactions: out.reactions });
       }
-      return json({ ok: true, deleted: true, message_id: msg.id });
+      if (!dmAction[2] && method === 'PATCH') {
+        if (msg.sender_id !== me.id) return bad('You can edit only your own messages', 403);
+        if (msg.deleted_at || (msg.kind || 'text') !== 'text') return bad('This message cannot be edited', 409);
+        if (now() - msg.created_at > 15 * 60 * 1000) return bad('Messages can be edited only within 15 minutes', 409);
+        const text = String(body.body || '').trim();
+        if (!text) return bad('Write a message first');
+        if (text.length > CHAT_MAX_CHARS) return bad(`Message is too long (maximum ${CHAT_MAX_CHARS} characters)`);
+        await env.DB.prepare('UPDATE dm_messages SET body = ?, edited_at = ? WHERE id = ?')
+          .bind(text, now(), msg.id).run();
+        const row = await env.DB.prepare(`${DM_SELECT} WHERE dm.id = ?`).bind(msg.id).first();
+        await attachReactions(env, 'dm_reactions', [row], me.id);
+        return json({ ok: true, message: dmMessageShape(row) });
+      }
+      if (!dmAction[2] && method === 'DELETE') {
+        if (msg.sender_id !== me.id) return bad('You can delete only your own messages', 403);
+        if (!msg.deleted_at) {
+          await env.DB.batch([
+            env.DB.prepare('DELETE FROM dm_reactions WHERE message_id = ?').bind(msg.id),
+            env.DB.prepare('DELETE FROM dm_pins WHERE message_id = ?').bind(msg.id),
+            env.DB.prepare(`UPDATE dm_messages SET body = '', payload_json = NULL,
+              deleted_at = ?, deleted_by = ? WHERE id = ?`).bind(now(), me.id, msg.id),
+          ]);
+        }
+        return json({ ok: true, deleted: true, message_id: msg.id });
+      }
     }
     return bad('Not found', 404);
   }
@@ -1700,8 +2183,12 @@ async function handleApi(request, env, url) {
       // splits -> settlements -> history -> entries -> members -> list
       // (invite token list row ke saath gaya). Friendships/other lists safe.
       await env.DB.batch([
+        env.DB.prepare('DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE list_id = ?)').bind(listId),
         env.DB.prepare('DELETE FROM chat_messages WHERE list_id = ?').bind(listId),
         env.DB.prepare('DELETE FROM chat_reads WHERE list_id = ?').bind(listId),
+        env.DB.prepare('DELETE FROM chat_mutes WHERE list_id = ?').bind(listId),
+        env.DB.prepare('DELETE FROM chat_pins WHERE list_id = ?').bind(listId),
+        env.DB.prepare('DELETE FROM chat_clears WHERE list_id = ?').bind(listId),
         env.DB.prepare('DELETE FROM entry_photos WHERE list_id = ?').bind(listId),
         env.DB.prepare(`DELETE FROM entry_splits WHERE entry_id IN
                         (SELECT id FROM entries WHERE list_id = ?)`).bind(listId),
@@ -1734,6 +2221,8 @@ async function handleApi(request, env, url) {
       }
       await env.DB.batch([
         env.DB.prepare('DELETE FROM chat_reads WHERE list_id = ? AND user_id = ?').bind(listId, me.id),
+        env.DB.prepare('DELETE FROM chat_mutes WHERE list_id = ? AND user_id = ?').bind(listId, me.id),
+        env.DB.prepare('DELETE FROM chat_clears WHERE list_id = ? AND user_id = ?').bind(listId, me.id),
         env.DB.prepare('DELETE FROM list_members WHERE list_id = ? AND user_id = ?').bind(listId, me.id),
       ]);
       await logHistory(env, listId, me.id, 'member_leave', `${me.name} left the list`);
@@ -1806,51 +2295,63 @@ async function handleApi(request, env, url) {
     // ----- per-list text chat -----
     if (sub === '/messages' && method === 'GET') {
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50) || 50));
+      const q = String(url.searchParams.get('q') || '').trim().slice(0, 100);
       const afterAt = Number(url.searchParams.get('after_created_at') || 0) || 0;
       const afterId = String(url.searchParams.get('after_id') || '');
       const beforeAt = Number(url.searchParams.get('before_created_at') || 0) || 0;
       const beforeId = String(url.searchParams.get('before_id') || '');
       let rows;
-      if (afterAt) {
+      if (q) {
         rows = (await env.DB.prepare(
-          `SELECT cm.*, u.name AS sender_name, u.username AS sender_username
-           FROM chat_messages cm LEFT JOIN users u ON u.id = cm.sender_id
-           WHERE cm.list_id = ?
+          `${CHAT_SELECT} LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ? WHERE cm.list_id = ? AND (cm.created_at > COALESCE(cc.cleared_at, 0) OR (cm.created_at = COALESCE(cc.cleared_at, 0) AND cm.id > COALESCE(cc.cleared_message_id, ''))) AND cm.deleted_at IS NULL
+             AND (cm.body LIKE ? ESCAPE char(92) OR cm.payload_json LIKE ? ESCAPE char(92))
+           ORDER BY cm.created_at DESC, cm.id DESC LIMIT ?`)
+          .bind(me.id, listId, likePattern(q), likePattern(q), limit).all()).results.reverse();
+      } else if (afterAt) {
+        rows = (await env.DB.prepare(
+          `${CHAT_SELECT} LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ? WHERE cm.list_id = ? AND (cm.created_at > COALESCE(cc.cleared_at, 0) OR (cm.created_at = COALESCE(cc.cleared_at, 0) AND cm.id > COALESCE(cc.cleared_message_id, '')))
              AND (cm.created_at > ? OR (cm.created_at = ? AND cm.id > ?))
            ORDER BY cm.created_at ASC, cm.id ASC LIMIT ?`)
-          .bind(listId, afterAt, afterAt, afterId, limit).all()).results;
+          .bind(me.id, listId, afterAt, afterAt, afterId, limit).all()).results;
       } else if (beforeAt) {
         rows = (await env.DB.prepare(
-          `SELECT cm.*, u.name AS sender_name, u.username AS sender_username
-           FROM chat_messages cm LEFT JOIN users u ON u.id = cm.sender_id
-           WHERE cm.list_id = ?
+          `${CHAT_SELECT} LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ? WHERE cm.list_id = ? AND (cm.created_at > COALESCE(cc.cleared_at, 0) OR (cm.created_at = COALESCE(cc.cleared_at, 0) AND cm.id > COALESCE(cc.cleared_message_id, '')))
              AND (cm.created_at < ? OR (cm.created_at = ? AND cm.id < ?))
            ORDER BY cm.created_at DESC, cm.id DESC LIMIT ?`)
-          .bind(listId, beforeAt, beforeAt, beforeId, limit).all()).results.reverse();
+          .bind(me.id, listId, beforeAt, beforeAt, beforeId, limit).all()).results.reverse();
       } else {
         rows = (await env.DB.prepare(
-          `SELECT cm.*, u.name AS sender_name, u.username AS sender_username
-           FROM chat_messages cm LEFT JOIN users u ON u.id = cm.sender_id
-           WHERE cm.list_id = ?
+          `${CHAT_SELECT} LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ? WHERE cm.list_id = ? AND (cm.created_at > COALESCE(cc.cleared_at, 0) OR (cm.created_at = COALESCE(cc.cleared_at, 0) AND cm.id > COALESCE(cc.cleared_message_id, '')))
            ORDER BY cm.created_at DESC, cm.id DESC LIMIT ?`)
-          .bind(listId, limit).all()).results.reverse();
+          .bind(me.id, listId, limit).all()).results.reverse();
       }
+      await attachReactions(env, 'chat_reactions', rows, me.id);
       const chat = await chatSummary(env, listId, me.id);
-      return json({ messages: rows.map(chatMessageShape), chat, has_more: rows.length === limit });
+      return json({ messages: rows.map(chatMessageShape), chat, search: Boolean(q),
+        has_more: !q && rows.length === limit });
     }
     if (sub === '/messages' && method === 'POST') {
-      const text = String(body.body || '').trim();
+      const card = await buildChatCard(env, me, body, { listId });
+      if (card.error) return bad(card.error, card.status || 400);
+      const text = card.body;
       if (!text) return bad('Write a message first');
       if (text.length > CHAT_MAX_CHARS) return bad(`Message is too long (maximum ${CHAT_MAX_CHARS} characters)`);
+      const replyToId = body.reply_to_id ? String(body.reply_to_id) : null;
+      if (replyToId) {
+        const reply = await env.DB.prepare(
+          'SELECT id FROM chat_messages WHERE id = ? AND list_id = ? AND deleted_at IS NULL')
+          .bind(replyToId, listId).first();
+        if (!reply) return bad('Reply message not found', 404);
+      }
       const clientUuid = body.client_uuid ? String(body.client_uuid) : null;
       if (clientUuid && !/^[A-Za-z0-9-]{8,80}$/.test(clientUuid)) return bad('Invalid client_uuid');
+      const fetchByUuid = async () => clientUuid ? env.DB.prepare(
+        `${CHAT_SELECT} WHERE cm.client_uuid = ?`).bind(clientUuid).first() : null;
       if (clientUuid) {
-        const dup = await env.DB.prepare(
-          `SELECT cm.*, u.name AS sender_name, u.username AS sender_username
-           FROM chat_messages cm LEFT JOIN users u ON u.id = cm.sender_id
-           WHERE cm.client_uuid = ?`).bind(clientUuid).first();
+        const dup = await fetchByUuid();
         if (dup) {
           if (dup.list_id === listId && dup.sender_id === me.id) {
+            await attachReactions(env, 'chat_reactions', [dup], me.id);
             return json({ message: chatMessageShape(dup), deduped: true }, 200);
           }
           return bad('This message belongs to another list or user', 409);
@@ -1862,49 +2363,126 @@ async function handleApi(request, env, url) {
       const id = uid(); const t = now();
       try {
         await env.DB.prepare(
-          `INSERT INTO chat_messages (id, list_id, sender_id, client_uuid, body, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`)
-          .bind(id, listId, me.id, clientUuid, text, t).run();
+          `INSERT INTO chat_messages
+             (id, list_id, sender_id, client_uuid, body, created_at,
+              reply_to_id, kind, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(id, listId, me.id, clientUuid, text, t, replyToId, card.kind,
+            card.payload ? JSON.stringify(card.payload) : null).run();
       } catch (err) {
         if (clientUuid && /unique|constraint/i.test(err.message || '')) {
-          const dup = await env.DB.prepare(
-            `SELECT cm.*, u.name AS sender_name, u.username AS sender_username
-             FROM chat_messages cm LEFT JOIN users u ON u.id = cm.sender_id
-             WHERE cm.client_uuid = ?`).bind(clientUuid).first();
+          const dup = await fetchByUuid();
           if (dup && dup.list_id === listId && dup.sender_id === me.id) {
             return json({ message: chatMessageShape(dup), deduped: true }, 200);
           }
         }
         throw err;
       }
-      // Chat Activity/History me nahi jata; notification sirf home card,
-      // Chat badge, in-app banner aur footer Lists badge par hai.
-      // Sender ka unread apne message se nahi badhta; read-cursor ki extra query nahi.
-      return json({ message: {
-        id, list_id: listId, sender_id: me.id, sender_name: me.name,
-        sender_username: me.username || null, client_uuid: clientUuid,
-        body: text, deleted: false, deleted_at: null, created_at: t,
-      } }, 201);
+      const row = await env.DB.prepare(`${CHAT_SELECT} WHERE cm.id = ?`).bind(id).first();
+      queuePush(ctx, pushListMessage(env, listId, me, row));
+      return json({ message: chatMessageShape(row) }, 201);
     }
     if (sub === '/messages/read' && method === 'POST') {
       const chat = await markChatRead(env, listId, me.id,
         body.message_id ? String(body.message_id) : null);
       return json({ ok: true, chat });
     }
-    const chatDeleteMatch = sub.match(/^\/messages\/([A-Za-z0-9-]+)$/);
-    if (chatDeleteMatch && method === 'DELETE') {
-      const msg = await env.DB.prepare('SELECT * FROM chat_messages WHERE id = ? AND list_id = ?')
-        .bind(chatDeleteMatch[1], listId).first();
-      if (!msg) return bad('Message not found', 404);
-      if (msg.sender_id !== me.id && list.owner_id !== me.id && membership.role !== 'owner') {
-        return bad('Only the sender or list owner can delete this message', 403);
-      }
-      if (!msg.deleted_at) {
+    if (sub === '/messages/mute' && method === 'POST') {
+      const muted = body.muted === false ? 0 : 1;
+      await env.DB.prepare(
+        `INSERT INTO chat_mutes (list_id, user_id, muted, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(list_id, user_id) DO UPDATE SET muted = excluded.muted,
+           updated_at = excluded.updated_at`)
+        .bind(listId, me.id, muted, now()).run();
+      return json({ ok: true, chat: await chatSummary(env, listId, me.id) });
+    }
+    if (sub === '/messages/pin' && method === 'POST') {
+      const messageId = body.message_id ? String(body.message_id) : null;
+      if (!messageId) {
+        await env.DB.prepare('DELETE FROM chat_pins WHERE list_id = ?').bind(listId).run();
+      } else {
+        const msg = await env.DB.prepare(
+          'SELECT id FROM chat_messages WHERE id = ? AND list_id = ? AND deleted_at IS NULL')
+          .bind(messageId, listId).first();
+        if (!msg) return bad('Message not found', 404);
         await env.DB.prepare(
-          `UPDATE chat_messages SET body = '', deleted_at = ?, deleted_by = ? WHERE id = ?`)
-          .bind(now(), me.id, msg.id).run();
+          `INSERT INTO chat_pins (list_id, message_id, pinned_by, created_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(list_id) DO UPDATE SET message_id = excluded.message_id,
+             pinned_by = excluded.pinned_by, created_at = excluded.created_at`)
+          .bind(listId, messageId, me.id, now()).run();
       }
-      return json({ ok: true, deleted: true, message_id: msg.id });
+      return json({ ok: true, chat: await chatSummary(env, listId, me.id) });
+    }
+    if ((sub === '/messages/clear' || sub === '/messages/delete-chat') && method === 'POST') {
+      const latest = await env.DB.prepare(
+        `SELECT id, created_at FROM chat_messages WHERE list_id = ?
+         ORDER BY created_at DESC, id DESC LIMIT 1`).bind(listId).first();
+      const hidden = sub === '/messages/delete-chat' ? 1 : 0;
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO chat_clears (list_id, user_id, cleared_at, cleared_message_id, hidden, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(list_id, user_id) DO UPDATE SET
+             cleared_at = MAX(cleared_at, excluded.cleared_at),
+             cleared_message_id = CASE WHEN excluded.cleared_at >= cleared_at
+               THEN excluded.cleared_message_id ELSE cleared_message_id END,
+             hidden = excluded.hidden, updated_at = excluded.updated_at`)
+          .bind(listId, me.id, latest?.created_at || now(), latest?.id || null, hidden, now()),
+        env.DB.prepare(
+          `INSERT INTO chat_reads (list_id, user_id, last_read_created_at, last_read_message_id, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(list_id, user_id) DO UPDATE SET
+             last_read_created_at = MAX(last_read_created_at, excluded.last_read_created_at),
+             last_read_message_id = excluded.last_read_message_id, updated_at = excluded.updated_at`)
+          .bind(listId, me.id, latest?.created_at || now(), latest?.id || null, now()),
+      ]);
+      return json({ ok: true, cleared: true, deleted: Boolean(hidden),
+        chat: await chatSummary(env, listId, me.id) });
+    }
+    if (sub === '/messages/unhide' && method === 'POST') {
+      await env.DB.prepare('UPDATE chat_clears SET hidden = 0, updated_at = ? WHERE list_id = ? AND user_id = ?')
+        .bind(now(), listId, me.id).run();
+      return json({ ok: true, chat: await chatSummary(env, listId, me.id) });
+    }
+    const chatAction = sub.match(/^\/messages\/([A-Za-z0-9-]+)(\/react)?$/);
+    if (chatAction) {
+      const msg = await env.DB.prepare('SELECT * FROM chat_messages WHERE id = ? AND list_id = ?')
+        .bind(chatAction[1], listId).first();
+      if (!msg) return bad('Message not found', 404);
+      if (chatAction[2] && method === 'POST') {
+        if (msg.deleted_at) return bad('This message was deleted', 409);
+        const out = await toggleReaction(env, 'chat_reactions', msg.id, me.id, String(body.emoji || ''));
+        if (out.error) return bad(out.error);
+        return json({ ok: true, message_id: msg.id, reactions: out.reactions });
+      }
+      if (!chatAction[2] && method === 'PATCH') {
+        if (msg.sender_id !== me.id) return bad('You can edit only your own messages', 403);
+        if (msg.deleted_at || (msg.kind || 'text') !== 'text') return bad('This message cannot be edited', 409);
+        if (now() - msg.created_at > 15 * 60 * 1000) return bad('Messages can be edited only within 15 minutes', 409);
+        const text = String(body.body || '').trim();
+        if (!text) return bad('Write a message first');
+        if (text.length > CHAT_MAX_CHARS) return bad(`Message is too long (maximum ${CHAT_MAX_CHARS} characters)`);
+        await env.DB.prepare('UPDATE chat_messages SET body = ?, edited_at = ? WHERE id = ?')
+          .bind(text, now(), msg.id).run();
+        const row = await env.DB.prepare(`${CHAT_SELECT} WHERE cm.id = ?`).bind(msg.id).first();
+        await attachReactions(env, 'chat_reactions', [row], me.id);
+        return json({ ok: true, message: chatMessageShape(row) });
+      }
+      if (!chatAction[2] && method === 'DELETE') {
+        if (msg.sender_id !== me.id && list.owner_id !== me.id && membership.role !== 'owner') {
+          return bad('Only the sender or list owner can delete this message', 403);
+        }
+        if (!msg.deleted_at) {
+          await env.DB.batch([
+            env.DB.prepare('DELETE FROM chat_reactions WHERE message_id = ?').bind(msg.id),
+            env.DB.prepare('DELETE FROM chat_pins WHERE message_id = ?').bind(msg.id),
+            env.DB.prepare(`UPDATE chat_messages SET body = '', payload_json = NULL,
+              deleted_at = ?, deleted_by = ? WHERE id = ?`).bind(now(), me.id, msg.id),
+          ]);
+        }
+        return json({ ok: true, deleted: true, message_id: msg.id });
+      }
     }
 
     // ----- entries -----

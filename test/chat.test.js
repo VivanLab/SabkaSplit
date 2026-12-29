@@ -9,7 +9,7 @@ require('../public/route.js');
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql', '0012_friend_dm.sql']) {
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -159,7 +159,7 @@ test('chat UI: badges, banner, polling, offline Sending, empty, busy, route', ()
     'input.style.height = Math.min(120, input.scrollHeight)',
     'data-chat-retry', 'data-chat-discard', 'openChatMessageMenu', 'Delete message',
     'pollChatNotifications',
-    '(chatUnreadTotal() + dmUnreadTotal()) ? 30000 : 60000', '}, 5000);',
+    'state.pushSubscribed ? 180000', 'state.pushSubscribed ? 15000 : 5000',
     "document.visibilityState !== 'visible'", 'Optimistic instant send',
     'Scan to Pay (100% Safe)', "setButtonBusy(b, 'Adding…')", "'Accepting…'",
   ]) assert.ok(app.includes(marker), marker);
@@ -174,5 +174,5 @@ test('chat UI: badges, banner, polling, offline Sending, empty, busy, route', ()
   assert.ok(privacy.includes('List chat'));
   assert.ok(privacy.includes('visible only to that list'));
   assert.equal(globalThis.TKRoute.normalizeRoute({ tab: 'list', listId: 'x', listTab: 'chat' }).listTab, 'chat');
-  assert.ok(app.includes("VERSION = 'ss-v1.12.38'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.39'"));
 });

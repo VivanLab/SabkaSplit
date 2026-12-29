@@ -5,23 +5,28 @@ const app = fs.readFileSync('public/app.js', 'utf8');
 const css = fs.readFileSync('public/style.css', 'utf8');
 const slice = (a, b) => app.slice(app.indexOf(a), app.indexOf(b, app.indexOf(a)));
 
-test('p1 friends: clean header, username card+Copy, round search, compact cards, menu Remove, invite', () => {
+test('p1 friends: Safe Chat header, no username/Payments, round search, compact cards, menu Remove, invite', () => {
   const v = slice('function viewFriends()', 'function openAddFriendToListSheet');
-  for (const x of ['friends-topline', 'id="goto-payments"', 'friend-search-box', 'id="friend-q"',
-    'id="friend-search-btn"', 'username-card', 'id="copy-username"', 'friend-card', 'friend-balance',
+  for (const x of ['friends-topline', 'Safe Chat', 'friend-search-box', 'id="friend-q"',
+    'id="friend-search-btn"', 'friend-card', 'friend-balance',
     'friend-settled', 'Settled ✓', 'data-friend-menu=', 'data-friend-menu-panel=',
     'data-friend-addlist=', 'data-friend-remove=', 'Remove friend', 'invite-card', 'id="invite-friends-btn"',
     'data-friend-req=', 'data-friend-accept=', 'data-friend-reject=']) assert.ok(v.includes(x), x);
   // Remove sirf menu ke andar, card par seedha nahi
   assert.ok(v.indexOf('friend-menu') < v.indexOf('data-friend-remove='));
   assert.ok(!v.includes('friendactions'));
+  assert.ok(!v.includes('username-card') && !v.includes('Your username') && !v.includes('goto-payments'));
+  const account = slice('function viewAccount()', 'async function loadActivity');
+  assert.ok(account.includes('id="goto-payments"') && account.includes('<b>Payments</b>'));
+  assert.equal((app.match(/upi-safety-note/g) || []).length, 2);
+  assert.ok(app.includes('This amount goes directly from one UPI account to the other. SabkaSplit is not involved in the payment, which is why it is 100% safe.'));
   // username ke neeche extra note card nahi; search result card sirf result par
   assert.ok(!v.includes('Ask your friend for their SabkaSplit username'));
   assert.ok(v.includes("${r ? `<div class=\"card friend-search-note\">"));
   // outside-tap close existing global handler se
   assert.ok(app.includes("'#menu-btn, #detail-menu-btn, .friend-menu, [data-friend-menu], .admin-menu, [data-admin-menu]'"));
   assert.ok(app.includes("querySelectorAll('.friend-menu:not([hidden])')"));
-  for (const x of ['.friend-search-box{', '.username-card{', '.friend-card{', '.friend-menu{', '.invite-card{'])
+  for (const x of ['.friend-search-box{', '.friend-card{', '.friend-menu{', '.invite-card{'])
     assert.ok(css.includes(x), x);
 });
 
@@ -63,8 +68,8 @@ test('p1 empty states unified: icon circle + line + orange CTA where action exis
     assert.ok(css.includes(x), x);
 });
 
-test('p1 version ss-v1.12.38, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.38'"));
+test('p1 version ss-v1.12.39, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.39'"));
   assert.ok(css.includes('ss-v1.12.26 P1 design batch'));
   assert.ok(app.includes('openEntrySheet'));
 });

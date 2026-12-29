@@ -11,20 +11,18 @@ Passwords are stored only as a one-way hash (PBKDF2); we cannot read your passwo
 If you sign in with Google (when available), we store your Google account ID,
 verified email and name.</p>
 <h2>List chat</h2>
-<p>Each list has a text chat visible only to that list's members. Messages are
+<p>Each list has a Safe Chat visible only to that list's members. Messages, replies, reactions, shared expense cards and payment-request cards are
 stored on Cloudflare so members can read them later and see unread badges inside
 the app. You can delete your own messages; the list owner can delete any message
 in their list. Deleting a message erases its text. Deleting your account erases
-the text of messages you sent. Deleting a list deletes its chat. Chat messages
-are included in your data export. There is no phone push notification for chat;
-unread badges and banners appear only inside the app.</p>
+the text of messages you sent. Pinned messages are visible to the conversation. Clearing or deleting a chat hides earlier messages only from your side; other people still see them, and a new message can bring the chat back. Deleting a list deletes its chat. Chat messages
+are included in your data export. If you enable phone notifications, a short message preview is sent to your phone through your browser's push service; muted and deleted chats stay silent, and you can turn notifications off anytime in Account → Preferences.</p>
 <h2>Direct messages</h2>
-<p>Direct messages are available only between accepted friends and are visible
+<p>Direct Safe Chat messages are available only between accepted friends and are visible
 only to the two people in the conversation. You can delete your own messages.
-Removing a friend or blocking them deletes the direct-message conversation and
+Clearing or deleting a direct chat hides earlier messages only from your side. Removing a friend or blocking them deletes the direct-message conversation and
 stops further messages; a blocked person cannot send you a friend request.
-Direct messages are included in your data export. There is no phone push
-notification; unread badges and banners appear only inside the app.</p>
+Replies, reactions, shared expense cards, payment-request cards and mute choices are stored with the conversation. Direct messages are included in your data export. Phone notifications work the same way as list chat when you enable them; blocked, muted and deleted chats stay silent.</p>
 <h2>Receipt scanning</h2>
 <p>Bill scanning (OCR) happens on your phone. If you attach a receipt photo to an
 entry, a compressed copy (maximum 20KB, location/metadata removed) is stored with

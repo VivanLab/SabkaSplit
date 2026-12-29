@@ -93,7 +93,7 @@ def main() -> int:
         n: base64.b64encode(
             gzip.compress(open(os.path.join(ROOT, "src", n), "rb").read(), 9)
         ).decode()
-        for n in ["worker.js", "money.js"]
+        for n in ["worker.js", "money.js", "webpush.js"]
     }
 
     # Phase 1: manifest only.

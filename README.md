@@ -7,12 +7,12 @@ signup. No ads, no Premium paywall, no payment gateway — UPI settlement via
 QR + `upi://` deep link, money moves bank-to-bank outside the app.
 
 **Status: LIVE at https://travel-khata.wingames.workers.dev
-(live version `ss-v1.12.38`, deployed 2026-12-29: English-only UI + instant chat cache/skeleton + friend 1-on-1 DM; Google login active and
+(live version `ss-v1.12.39`, deployed 2026-12-29: Safe Chat Phase 1/2 + Web Push; Google login active and
 consent screen In production). `ss-v1.12.38` removes Hindi/Hinglish from user-visible UI (professional English only); `ss-v1.12.34` added busy Add/Accept states, replaces the UPI-app Pay button with
 “Scan to Pay (100% Safe)”, and adds per-list text chat with in-app
 notifications only on the home list card, list Chat badge, app-open banner,
 and footer Lists badge — chat does not create Activity/History entries.
-Migrations `0011_list_chat.sql` and `0012_friend_dm.sql` applied live 2026-12-29 before deploy.**
+Migrations `0011_list_chat.sql` and `0012_friend_dm.sql` applied live 2026-12-29 before deploy. `ss-v1.12.39` live: Safe Chat header/footer, username Copy card removed, Payments moved to Account, UPI direct-transfer safety note, Safe Chat Phase 1 (expense/payment cards, split from chat, reply/quote, reactions, per-chat mute, message search, edit own message within 15 minutes; list chat + friend DM) and Phase 2 pin message + own-side clear/delete chat with warnings. Migrations `0013_safe_chat_phase1.sql`, `0014_safe_chat_phase2.sql` and `0015_web_push.sql` applied live in order 2026-12-29 before deploy. VAPID secrets generated and stored as Worker secrets 2026-12-29 (private key never in code/chat); `/api/config` verified `web_push:true`. iPhone push needs the Home Screen installed app; Safari tabs cannot receive it.**
 
 ## Repository notes
 

@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0 }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.38';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, resetToken: null, menuOpen: false, friends: null, friendSearch: null, pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'ss-v1.12.39';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -648,7 +648,7 @@ async function syncPending(manual = false) {
         const data = await api(item.dm_friend_id
           ? `/api/friends/${item.dm_friend_id}/messages`
           : `/api/lists/${item.list_id}/messages`, {
-          method: 'POST', body: { body: item.body, client_uuid: item.client_uuid },
+          method: 'POST', body: { body: item.body, client_uuid: item.client_uuid, reply_to_id: item.reply_to_id || null },
         });
         mergeChatMessages(item.list_id, [data.message]);
         // Memory se turant hatao; IndexedDB delete peeche chalega.
@@ -759,7 +759,7 @@ const requireOnline = (what) => {
 };
 
 
-// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.38 local) ----------
+// ---------- PER-LIST CHAT + IN-APP NOTIFICATIONS (ss-v1.12.39 local) ----------
 // Polling adaptive: chat khuli + visible = 5s; warna badge 30s (unread ho)
 // ya 60s (na ho), sirf app visible + online. Background me poll band.
 let chatPollTimer = null;
@@ -796,16 +796,16 @@ function clearChatCache() {
   try { localStorage.removeItem('tk-chat-cache'); } catch {}
 }
 const chatUnreadTotal = () => (state.lists || [])
-  .reduce((sum, l) => sum + Number(l.chat_unread_count || 0), 0);
+  .reduce((sum, l) => sum + (l.chat_muted || l.chat_hidden ? 0 : Number(l.chat_unread_count || 0)), 0);
 const dmUnreadTotal = () => (state.friends?.friends || [])
-  .reduce((sum, u) => sum + Number(u.dm_unread_count || 0), 0);
+  .reduce((sum, u) => sum + (u.dm_muted || u.dm_hidden ? 0 : Number(u.dm_unread_count || 0)), 0);
 const isDmChat = () => String(state.chat.listId || '').startsWith('dm:');
 const dmFriendIdFromChat = () => isDmChat() ? state.chat.listId.slice(3) : null;
 function dmSummaryForFriend(friendId) {
   const u = (state.friends?.friends || []).find((x) => x.id === friendId);
   return { friend_id: friendId, unread_count: Number(u?.dm_unread_count || 0),
     last_read_created_at: Number(u?.dm_last_read_created_at || 0),
-    last_message: u?.dm_last_message || null };
+    muted: Boolean(u?.dm_muted), hidden: Boolean(u?.dm_hidden), last_message: u?.dm_last_message || null };
 }
 function applyDmSummary(summary) {
   if (!summary?.friend_id) return;
@@ -814,7 +814,12 @@ function applyDmSummary(summary) {
     u.dm_unread_count = Number(summary.unread_count || 0);
     u.dm_last_read_created_at = Number(summary.last_read_created_at || 0);
     u.dm_last_message = summary.last_message || null;
+    if (summary.muted !== undefined) u.dm_muted = Boolean(summary.muted);
+    if (summary.hidden !== undefined) u.dm_hidden = Boolean(summary.hidden);
   }
+  if (state.chat.listId === 'dm:' + summary.friend_id && summary.muted !== undefined) state.chat.muted = Boolean(summary.muted);
+  if (state.chat.listId === 'dm:' + summary.friend_id && summary.hidden !== undefined) state.chat.hidden = Boolean(summary.hidden);
+  if (state.chat.listId === 'dm:' + summary.friend_id && summary.pinned_message !== undefined) state.chat.pinned = summary.pinned_message;
   if (state.chat.listId === 'dm:' + summary.friend_id
     && summary.seen_up_to_created_at !== undefined) {
     state.chat.seenUpTo = Math.max(state.chat.seenUpTo || 0,
@@ -828,7 +833,7 @@ function chatSummaryForList(listId) {
   if (l) return {
     unread_count: Number(l.chat_unread_count || 0),
     last_read_created_at: Number(l.chat_last_read_created_at || 0),
-    last_message: l.chat_last_message || null,
+    muted: Boolean(l.chat_muted), hidden: Boolean(l.chat_hidden), last_message: l.chat_last_message || null,
   };
   if (state.list?.list?.id === listId) return state.list.chat || { unread_count: 0, last_message: null };
   return { unread_count: 0, last_read_created_at: 0, last_message: null };
@@ -840,9 +845,14 @@ function applyChatSummary(listId, summary) {
     l.chat_unread_count = Number(summary.unread_count || 0);
     l.chat_last_read_created_at = Number(summary.last_read_created_at || 0);
     l.chat_last_message = summary.last_message || null;
+    if (summary.muted !== undefined) l.chat_muted = Boolean(summary.muted);
+    if (summary.hidden !== undefined) l.chat_hidden = Boolean(summary.hidden);
   }
   if (state.list?.list?.id === listId) state.list.chat = summary;
   if (state.listCache?.[listId]) state.listCache[listId].chat = summary;
+  if (state.chat.listId === listId && summary.muted !== undefined) state.chat.muted = Boolean(summary.muted);
+  if (state.chat.listId === listId && summary.hidden !== undefined) state.chat.hidden = Boolean(summary.hidden);
+  if (state.chat.listId === listId && summary.pinned_message !== undefined) state.chat.pinned = summary.pinned_message;
   if (state.chat.listId === listId && summary.seen_up_to_created_at !== undefined) {
     state.chat.seenUpTo = Math.max(state.chat.seenUpTo || 0,
       Number(summary.seen_up_to_created_at || 0));
@@ -896,7 +906,7 @@ async function markChatReadClient(listId) {
 async function loadChatMessages(listId, { older = false, after = false } = {}) {
   if (state.chat.listId !== listId) {
     const cached = loadChatCache(listId);
-    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: false, seenUpTo: 0 };
+    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: cached.length >= 30, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false };
   }
   if (!older && !after && state.chat.messages.length) after = true;
   if (!older && !after) state.chat.loading = true;
@@ -939,10 +949,14 @@ async function openChat(listId) {
   state.tab = 'list'; state.listTab = 'chat'; state.menuOpen = false;
   if (state.chat.listId !== listId) {
     const cached = loadChatCache(listId);
-    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: cached.length >= 30, seenUpTo: 0 };
+    state.chat = { listId, messages: cached, loading: !cached.length, error: '', hasMore: cached.length >= 30, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false };
   }
   render();
   scheduleChatPolling();
+  if ((state.lists || []).find((l) => l.id === listId)?.chat_hidden) {
+    try { const data = await api(`/api/lists/${listId}/messages/unhide`, { method: 'POST', body: {} });
+      applyChatSummary(listId, data.chat); } catch {}
+  }
   await loadChatMessages(listId).catch(() => {});
 }
 async function openDm(friend) {
@@ -953,10 +967,14 @@ async function openDm(friend) {
   if (state.chat.listId !== chatId) {
     const cached = loadChatCache(chatId);
     state.chat = { listId: chatId, messages: cached, loading: !cached.length,
-      error: '', hasMore: cached.length >= 30, seenUpTo: 0 };
+      error: '', hasMore: cached.length >= 30, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false };
   }
   render();
   scheduleChatPolling();
+  if (friend.dm_hidden) {
+    try { const data = await api(`/api/friends/${friend.id}/messages/unhide`, { method: 'POST', body: {} });
+      applyDmSummary(data.dm); friend.dm_hidden = false; } catch {}
+  }
   await loadChatMessages(chatId).catch(() => {});
 }
 function chatTime(ts) {
@@ -966,20 +984,44 @@ function chatPendingForList(listId) {
   return (state.chatPending || []).filter((x) => x.list_id === listId
     && (!x.user_id || x.user_id === state.me?.id));
 }
+function chatCardHtml(m) {
+  const x = m.payload || {};
+  if (m.kind === 'expense') {
+    return `<button type="button" class="chat-card expense-card" data-chat-card="${esc(m.id)}">
+      <span class="chat-card-icon">${CAT_ICON[x.category] || '🧾'}</span>
+      <span class="chat-card-main"><small>Expense · ${esc(x.list_name || 'List')}</small>
+        <b>${esc(x.description || 'Expense')}</b>
+        <span>Paid by ${esc(x.payer_name || 'Member')} · ${esc(x.entry_date || '')}</span></span>
+      <strong>${rsExact(x.amount_paise || 0)}</strong></button>`;
+  }
+  if (m.kind === 'payment_request') {
+    return `<button type="button" class="chat-card payment-card" data-chat-card="${esc(m.id)}">
+      <span class="chat-card-icon">💸</span>
+      <span class="chat-card-main"><small>Payment request${x.list_name ? ' · ' + esc(x.list_name) : ''}</small>
+        <b>${esc(x.target_name || 'Member')}, please pay ${rsExact(x.amount_paise || 0)}</b>
+        <span>${esc(x.note || 'Tap to open Settle up')}</span></span>
+      <strong>${rsExact(x.amount_paise || 0)}</strong></button>`;
+  }
+  return esc(m.body).replace(/\n/g, '<br>');
+}
 function chatMessageHtml(m, d) {
   const mine = m.sender_id === state.me.id;
   const pending = Boolean(m.pending);
-  const canDelete = !pending && !m.deleted
-    && (mine || (!d.isDm && d.list.owner_id === state.me.id));
+  const reactions = (m.reactions || []).map((r) =>
+    `<button type="button" class="chat-reaction ${r.mine ? 'mine' : ''}"
+      data-chat-reaction="${esc(m.id)}" data-emoji="${esc(r.emoji)}"
+      aria-label="${esc(r.emoji)} reaction, ${r.count}">${esc(r.emoji)} ${r.count}</button>`).join('');
   return `<div class="chat-row ${mine ? 'mine' : 'theirs'}" data-chat-row="${esc(m.id)}">
     ${mine ? '' : avatar(m.sender_name || '?')}
     <div class="chat-bubble-wrap">
       ${mine ? '' : `<div class="chat-sender">${esc(m.sender_name || 'Deleted user')}</div>`}
-      <div class="chat-bubble ${m.deleted ? 'deleted' : ''}" data-chat-bubble="${esc(m.id)}">
-        ${m.deleted ? '<em>Message deleted</em>' : esc(m.body).replace(/\n/g, '<br>')}
+      <div class="chat-bubble ${m.deleted ? 'deleted' : ''} ${m.kind && m.kind !== 'text' ? 'has-card' : ''}" data-chat-bubble="${esc(m.id)}">
+        ${m.reply ? `<div class="chat-quote"><b>${esc(m.reply.sender_name || 'Deleted user')}</b><span>${m.reply.deleted ? 'Message deleted' : esc(m.reply.body)}</span></div>` : ''}
+        ${m.deleted ? '<em>Message deleted</em>' : chatCardHtml(m)}
       </div>
+      ${reactions ? `<div class="chat-reactions">${reactions}</div>` : ''}
       <div class="chat-meta">
-        <span>${pending ? (m.status === 'error' ? '⚠ Not sent' : 'Sending…') : chatTime(m.created_at)}</span>
+        <span>${pending ? (m.status === 'error' ? '⚠ Not sent' : 'Sending…') : chatTime(m.created_at)}${m.edited_at ? ' · edited' : ''}</span>
         ${mine && !m.deleted ? (pending
           ? '<span class="chat-tick sending" role="img" aria-label="Sending" title="Sending">◷</span>'
           : (Number(m.created_at) <= Number(state.chat.seenUpTo || 0)
@@ -999,13 +1041,16 @@ function chatMessagesHtml(d) {
     .filter((x) => !serverUuids.has(x.client_uuid))
     .map((x) => ({ id: 'pending-' + x.client_uuid, client_uuid: x.client_uuid,
       list_id: x.list_id, sender_id: state.me.id, sender_name: state.me.name,
-      body: x.body, created_at: x.created_at, pending: true,
+      body: x.body, reply_to_id: x.reply_to_id || null, reply: x.reply || null,
+      created_at: x.created_at, pending: true,
       status: x.status || 'waiting', last_error: x.last_error || '' }));
-  const all = [...state.chat.messages, ...pending]
+  const searching = Array.isArray(state.chat.searchResults);
+  const all = searching ? state.chat.searchResults : [...state.chat.messages, ...pending]
     .sort((a, b) => a.created_at - b.created_at || String(a.id).localeCompare(String(b.id)));
   if (state.chat.loading && !all.length) {
     return '<div class="chat-skeleton" aria-label="Loading messages"><div class="sk-row theirs"></div><div class="sk-row mine"></div><div class="sk-row theirs short"></div></div>';
   }
+  if (searching && !all.length) return `<div class="card empty-state chat-empty"><b>No messages found</b><p class="muted">Try another word.</p><button type="button" class="btn secondary" id="chat-search-clear">Clear search</button></div>`;
   if (!all.length) {
     return `<div class="card empty-state chat-empty">
       <div class="empty-state-ic" aria-hidden="true">💬</div>
@@ -1015,7 +1060,8 @@ function chatMessagesHtml(d) {
     </div>`;
   }
   let lastDay = '';
-  return `${state.chat.hasMore ? '<button type="button" class="chat-older" id="chat-older">Load older messages</button>' : ''}
+  return `${searching ? `<div class="chat-search-head"><span>Search: <b>${esc(state.chat.searchQuery)}</b> · ${all.length} found</span><button type="button" id="chat-search-clear">Clear</button></div>` : ''}
+    ${!searching && state.chat.hasMore ? '<button type="button" class="chat-older" id="chat-older">Load older messages</button>' : ''}
     ${state.chat.error ? `<div class="err chat-load-error">${esc(state.chat.error)} <button type="button" id="chat-retry-load">Retry</button></div>` : ''}
     ${all.map((m) => {
       const day = dateGroupLabel(new Date(Number(m.created_at)).toISOString().slice(0, 10));
@@ -1025,9 +1071,20 @@ function chatMessagesHtml(d) {
     }).join('')}`;
 }
 function viewChat(d) {
+  const muted = Boolean(state.chat.muted);
+  const reply = state.chat.replyTo;
   return `<section class="chat-screen" aria-label="${d.isDm ? 'Direct messages' : 'List chat'}">
+    <div class="chat-toolbar">
+      <button type="button" id="chat-search-btn">🔍 Search</button>
+      <button type="button" id="chat-mute-btn" aria-pressed="${muted}">${muted ? '🔕 Muted' : '🔔 Mute'}</button>
+      <button type="button" id="chat-actions-btn">＋ Expense / Payment</button>
+    </div>
+    ${state.chat.pinned ? `<button type="button" class="chat-pinned" id="chat-pinned">
+      <span>📌</span><span><b>Pinned · ${esc(state.chat.pinned.sender_name || 'Member')}</b><small>${esc(state.chat.pinned.body)}</small></span><span>›</span></button>` : ''}
     <div id="chat-messages" class="chat-messages">${chatMessagesHtml(d)}</div>
+    ${reply ? `<div class="chat-reply-bar"><span><b>Reply to ${esc(reply.sender_name || 'Member')}</b><small>${esc(reply.body)}</small></span><button type="button" id="chat-reply-cancel" aria-label="Cancel reply">✕</button></div>` : ''}
     <div class="chat-composer">
+      <button type="button" class="chat-plus" id="chat-plus" aria-label="Share expense or request payment">＋</button>
       <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Message…"
         enterkeyhint="enter" aria-label="Write a message"></textarea>
       <span class="chat-count" id="chat-count">0/1000</span>
@@ -1055,29 +1112,132 @@ function viewDm() {
 function drawChatMessages({ scrollBottom = false } = {}) {
   const box = document.getElementById('chat-messages');
   if (!box || (!state.list && state.tab !== 'dm')) return;
-  const wrap = appScrollEl();
-  const nearBottom = !wrap || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 180;
+  const previousTop = box.scrollTop;
+  const previousHeight = box.scrollHeight;
+  const nearBottom = previousHeight - previousTop - box.clientHeight < 180;
   box.innerHTML = chatMessagesHtml(state.tab === 'dm' ? dmDetail() : mergedListDetail(state.list));
   bindChatMessageButtons();
-  if (scrollBottom || nearBottom) {
-    requestAnimationFrame(() => scrollAppTo(document.body.scrollHeight));
+  requestAnimationFrame(() => {
+    if (scrollBottom || nearBottom) box.scrollTop = box.scrollHeight;
+    else box.scrollTop = previousTop + Math.max(0, box.scrollHeight - previousHeight);
+  });
+}
+function chatApiBase() {
+  const dmFriendId = dmFriendIdFromChat();
+  return dmFriendId ? `/api/friends/${dmFriendId}/messages`
+    : `/api/lists/${state.list.list.id}/messages`;
+}
+function findChatMessage(id) {
+  return (state.chat.searchResults || state.chat.messages).find((x) => x.id === id)
+    || state.chat.messages.find((x) => x.id === id);
+}
+async function reactToChatMessage(messageId, emoji) {
+  if (!requireOnline('Reactions')) return;
+  try {
+    const data = await api(`${chatApiBase()}/${messageId}/react`,
+      { method: 'POST', body: { emoji } });
+    const m = findChatMessage(messageId);
+    if (m) m.reactions = data.reactions;
+    const base = state.chat.messages.find((x) => x.id === messageId);
+    if (base) base.reactions = data.reactions;
+    saveChatCache(state.chat.listId); drawChatMessages();
+  } catch (e) { toast(e.message); }
+}
+function amountFromChatText(text) {
+  const clean = String(text || '').replace(/,/g, '');
+  const match = clean.match(/(?:₹|rs\.?|inr)\s*(\d+(?:\.\d{1,2})?)/i)
+    || clean.match(/\b(\d+(?:\.\d{1,2})?)\s*(?:rupees?|rs\.?)\b/i)
+    || clean.match(/\b(\d{2,}(?:\.\d{1,2})?)\b/);
+  const amount = match ? Number(match[1]) : 0;
+  return amount > 0 && amount <= 100000000 ? amount : 0;
+}
+async function splitFromChat(message) {
+  const amount = amountFromChatText(message.body);
+  if (!amount) { toast('No amount found in this message'); return; }
+  const description = message.body.replace(/(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d{1,2})?/i, '').trim().slice(0, 80);
+  if (state.tab !== 'dm' && state.list) {
+    closeSheet(); state.listTab = 'entries'; render();
+    openEntrySheet(null, null, { prefill: { amount, description } });
+    return;
   }
+  if (!state.lists?.length) { toast('Create a list first, then split this amount'); return; }
+  sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Split ${rs(Math.round(amount * 100))}</div><span></span></div>
+    <p class="sub">Choose the list for this expense.</p>
+    ${state.lists.map((l) => `<button type="button" class="btn secondary chat-choice" data-split-list="${esc(l.id)}">${esc(l.name)}</button>`).join('')}`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.querySelectorAll('[data-split-list]').forEach((b) => b.onclick = async () => {
+    closeSheet(); await openList(b.dataset.splitList, { listTab: 'entries' });
+    openEntrySheet(null, null, { prefill: { amount, description } });
+  });
 }
 function openChatMessageMenu(messageId) {
-  const m = state.chat.messages.find((x) => x.id === messageId);
+  const m = findChatMessage(messageId);
   if (!m || m.deleted || (!state.list && state.tab !== 'dm')) return;
   const canDelete = m.sender_id === state.me.id
     || (state.tab !== 'dm' && state.list.list.owner_id === state.me.id);
+  const canEdit = m.sender_id === state.me.id && (!m.kind || m.kind === 'text')
+    && Date.now() - Number(m.created_at) <= 15 * 60 * 1000;
+  const amount = amountFromChatText(m.body);
   sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
       <div class="title">Message</div><span></span></div>
     <p class="sub chat-menu-preview">${esc(m.body)}</p>
-    <button class="btn secondary" id="chat-copy" style="width:100%">Copy</button>
-    ${canDelete ? '<div style="height:8px"></div><button class="btn danger" id="chat-delete" style="width:100%">Delete message</button>' : ''}`);
+    <div class="chat-react-row">${['👍','❤️','😂','😮','😢','🙏'].map((e) =>
+      `<button type="button" data-react-emoji="${e}" aria-label="React ${e}">${e}</button>`).join('')}</div>
+    <div class="chat-menu-actions">
+      <button class="btn secondary" id="chat-reply">↩ Reply</button>
+      <button class="btn secondary" id="chat-pin">${state.chat.pinned?.id === m.id ? '📌 Unpin message' : '📌 Pin message'}</button>
+      <button class="btn secondary" id="chat-copy">Copy</button>
+      ${amount ? '<button class="btn secondary" id="chat-split-this">Split this amount</button>' : ''}
+      ${canEdit ? '<button class="btn secondary" id="chat-edit">Edit message</button>' : ''}
+      ${canDelete ? '<button class="btn danger" id="chat-delete">Delete message</button>' : ''}
+    </div>`);
   document.getElementById('sheet-x').onclick = closeSheet;
+  document.querySelectorAll('[data-react-emoji]').forEach((b) => b.onclick = async () => {
+    closeSheet(); await reactToChatMessage(m.id, b.dataset.reactEmoji);
+  });
+  document.getElementById('chat-reply').onclick = () => {
+    state.chat.replyTo = m; closeSheet(); render();
+    document.getElementById('chat-input')?.focus();
+  };
+  document.getElementById('chat-pin').onclick = async () => {
+    closeSheet();
+    try {
+      const data = await api(`${chatApiBase()}/pin`, { method: 'POST',
+        body: { message_id: state.chat.pinned?.id === m.id ? null : m.id } });
+      if (data.dm) applyDmSummary(data.dm); else applyChatSummary(state.chat.listId, data.chat);
+      render(); toast(state.chat.pinned ? 'Message pinned' : 'Message unpinned');
+    } catch (e) { toast(e.message); }
+  };
   document.getElementById('chat-copy').onclick = async () => {
     try { await navigator.clipboard.writeText(m.body); toast('Message copied'); }
     catch { toast(m.body); }
     closeSheet();
+  };
+  const splitBtn = document.getElementById('chat-split-this');
+  if (splitBtn) splitBtn.onclick = () => splitFromChat(m);
+  const editBtn = document.getElementById('chat-edit');
+  if (editBtn) editBtn.onclick = () => {
+    sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+        <div class="title">Edit message</div><span></span></div>
+      <textarea id="chat-edit-input" maxlength="1000" rows="4">${esc(m.body)}</textarea>
+      <div style="height:10px"></div>
+      <button class="btn" id="chat-edit-save" style="width:100%">Save changes</button>`);
+    document.getElementById('sheet-x').onclick = closeSheet;
+    const input = document.getElementById('chat-edit-input'); input.focus();
+    document.getElementById('chat-edit-save').onclick = async (e) => {
+      const restore = setButtonBusy(e.currentTarget, 'Saving…'); if (!restore) return;
+      try {
+        const data = await api(`${chatApiBase()}/${m.id}`,
+          { method: 'PATCH', body: { body: input.value } });
+        mergeChatMessages(state.chat.listId, [data.message]);
+        if (state.chat.searchResults) {
+          const i = state.chat.searchResults.findIndex((x) => x.id === m.id);
+          if (i >= 0) state.chat.searchResults[i] = data.message;
+        }
+        closeSheet(); drawChatMessages(); toast('Message edited');
+      } catch (err) { restore(); toast(err.message); }
+    };
   };
   const del = document.getElementById('chat-delete');
   if (del) del.onclick = async () => {
@@ -1085,22 +1245,199 @@ function openChatMessageMenu(messageId) {
     if (!restore) return;
     try {
       const chatId = state.chat.listId;
-      const dmFriendId = dmFriendIdFromChat();
-      await api(dmFriendId
-        ? `/api/friends/${dmFriendId}/messages/${m.id}`
-        : `/api/lists/${state.list.list.id}/messages/${m.id}`, { method: 'DELETE' });
-      mergeChatMessages(chatId, [{ ...m, body: '', deleted: true, deleted_at: Date.now() }]);
+      await api(`${chatApiBase()}/${m.id}`, { method: 'DELETE' });
+      mergeChatMessages(chatId, [{ ...m, body: '', kind: 'text', payload: null,
+        reactions: [], deleted: true, deleted_at: Date.now() }]);
+      if (state.chat.searchResults) state.chat.searchResults =
+        state.chat.searchResults.filter((x) => x.id !== m.id);
       closeSheet(); drawChatMessages();
       pollChatNotifications({ banner: false }).catch(() => {});
       toast('Message deleted');
     } catch (e) { restore(); toast(e.message); }
   };
 }
+async function sendChatCard(payload, btn) {
+  if (!requireOnline('Sharing in chat')) return;
+  const restore = btn ? setButtonBusy(btn, 'Sending…') : null;
+  if (btn && !restore) return;
+  try {
+    const data = await api(chatApiBase(), { method: 'POST',
+      body: { ...payload, client_uuid: newClientUuid(),
+        reply_to_id: state.chat.replyTo?.id || null } });
+    state.chat.replyTo = null;
+    mergeChatMessages(state.chat.listId, [data.message]);
+    closeSheet(); render(); drawChatMessages({ scrollBottom: true });
+    toast(payload.kind === 'expense' ? 'Expense shared in chat' : 'Payment request sent');
+  } catch (e) { if (restore) restore(); toast(e.message); }
+}
+async function openChatExpensePicker(listId = null) {
+  let detail = state.list;
+  const targetListId = listId || detail?.list?.id;
+  if (!targetListId) {
+    if (!state.lists?.length) { toast('Create a list first'); return; }
+    sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+        <div class="title">Share an expense</div><span></span></div>
+      <p class="sub">Choose a list you both are members of.</p>
+      ${state.lists.map((l) => `<button type="button" class="btn secondary chat-choice" data-expense-list="${esc(l.id)}">${esc(l.name)}</button>`).join('')}`);
+    document.getElementById('sheet-x').onclick = closeSheet;
+    document.querySelectorAll('[data-expense-list]').forEach((b) =>
+      b.onclick = () => openChatExpensePicker(b.dataset.expenseList));
+    return;
+  }
+  if (!detail || detail.list.id !== targetListId) {
+    try { detail = await api(`/api/lists/${targetListId}`, { fresh: true }); }
+    catch (e) { toast(e.message); return; }
+  }
+  const entries = (detail.entries || []).filter((e) => !e.deleted_at && !e.pending).slice(0, 30);
+  sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Share an expense</div><span></span></div>
+    ${entries.length ? entries.map((e) => `<button type="button" class="chat-pick-row" data-share-entry="${esc(e.id)}">
+      <span>${CAT_ICON[e.category] || '🧾'}</span><span><b>${esc(e.description)}</b><small>${esc(detail.list.name)} · ${fmtDate(e.entry_date)}</small></span><strong>${rsExact(e.amount_paise)}</strong></button>`).join('')
+      : '<p class="sub">No expenses in this list yet.</p>'}`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.querySelectorAll('[data-share-entry]').forEach((b) => b.onclick = () =>
+    sendChatCard({ kind: 'expense', entry_id: b.dataset.shareEntry, list_id: targetListId }, b));
+}
+function openChatPaymentRequest() {
+  const isDm = state.tab === 'dm';
+  const members = isDm ? [] : (state.list?.members || []).filter((m) => m.id !== state.me.id);
+  sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Request payment</div><span></span></div>
+    ${isDm ? `<p class="sub">Ask ${esc(state.dmFriend.name)} to pay you.</p>`
+      : `<label>Who should pay?</label><select id="pay-target">${members.map((m) =>
+        `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('')}</select>`}
+    <label>Amount (₹)</label>
+    <input id="pay-amount" inputmode="decimal" placeholder="e.g. 500" autocomplete="off">
+    <label>Note (optional)</label>
+    <input id="pay-note" maxlength="200" placeholder="e.g. Petrol share" autocomplete="off">
+    <div style="height:12px"></div>
+    <button class="btn" id="pay-send" style="width:100%">Send payment request</button>`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('pay-send').onclick = (e) => {
+    const amount = Math.round(Number(document.getElementById('pay-amount').value) * 100);
+    if (!amount || amount <= 0) { toast('Enter a valid amount'); return; }
+    sendChatCard({ kind: 'payment_request', amount_paise: amount,
+      target_user_id: isDm ? state.dmFriend.id : document.getElementById('pay-target').value,
+      list_id: isDm ? null : state.list.list.id,
+      note: document.getElementById('pay-note').value }, e.currentTarget);
+  };
+}
+function openChatSplitAmount() {
+  sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Split an amount</div><span></span></div>
+    <label>Amount (₹)</label><input id="split-amount" inputmode="decimal" placeholder="e.g. 1200">
+    <label>Description</label><input id="split-desc" maxlength="80" placeholder="e.g. Dinner">
+    <div style="height:12px"></div>
+    <button class="btn" id="split-go" style="width:100%">Continue to split</button>`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('split-go').onclick = () => {
+    const amount = Number(document.getElementById('split-amount').value);
+    if (!amount || amount <= 0) { toast('Enter a valid amount'); return; }
+    splitFromChat({ body: `₹${amount} ${document.getElementById('split-desc').value}` });
+  };
+}
+function openChatActions() {
+  sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Safe Chat</div><span></span></div>
+    <div class="chat-menu-actions">
+      <button class="btn secondary" id="chat-act-expense">🧾 Share an expense</button>
+      <button class="btn secondary" id="chat-act-payment">💸 Request payment</button>
+      <button class="btn secondary" id="chat-act-split">➗ Split an amount</button>
+      <button class="btn secondary" id="chat-act-clear">🧹 Clear chat</button>
+      <button class="btn danger" id="chat-act-delete">🗑 Delete chat</button>
+    </div>`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  document.getElementById('chat-act-expense').onclick = () => openChatExpensePicker();
+  document.getElementById('chat-act-payment').onclick = openChatPaymentRequest;
+  document.getElementById('chat-act-split').onclick = openChatSplitAmount;
+  document.getElementById('chat-act-clear').onclick = () => clearOrDeleteChat(false);
+  document.getElementById('chat-act-delete').onclick = () => clearOrDeleteChat(true);
+}
+async function clearOrDeleteChat(deleteChat) {
+  closeSheet();
+  const isDm = state.tab === 'dm';
+  const name = isDm ? state.dmFriend.name : state.list.list.name;
+  const first = await confirmDialog({
+    title: deleteChat ? `Delete chat with ${name}?` : `Clear chat with ${name}?`,
+    body: deleteChat
+      ? 'This deletes the chat only from your side. The other side will still see every message. New messages will bring the chat back.'
+      : 'This clears all messages only from your side. Other members will still see every message. This cannot be undone.',
+    confirmLabel: deleteChat ? 'Continue' : 'Clear chat', danger: true,
+  });
+  if (!first) return;
+  if (deleteChat && !await confirmDialog({
+    title: 'Last warning',
+    body: 'Your copy of this chat will be deleted and hidden. Balances, entries and the other side\u2019s messages will not change.',
+    confirmLabel: 'Delete chat', danger: true,
+  })) return;
+  if (!requireOnline(deleteChat ? 'Deleting chat' : 'Clearing chat')) return;
+  try {
+    const data = await api(`${chatApiBase()}/${deleteChat ? 'delete-chat' : 'clear'}`,
+      { method: 'POST', body: {} });
+    state.chat.messages = []; state.chat.searchResults = null; state.chat.searchQuery = '';
+    state.chat.replyTo = null; state.chat.pinned = null; state.chat.hasMore = false;
+    delete chatCacheByList[state.chat.listId];
+    try { const raw = JSON.parse(localStorage.getItem('tk-chat-cache') || '{}');
+      delete raw[state.chat.listId]; localStorage.setItem('tk-chat-cache', JSON.stringify(raw)); } catch {}
+    if (data.dm) applyDmSummary(data.dm); else applyChatSummary(state.chat.listId, data.chat);
+    if (deleteChat) {
+      if (isDm) { state.tab = 'friends'; state.dmFriend = null; }
+      else state.listTab = 'entries';
+    }
+    render(); updateChatBadgesDom();
+    toast(deleteChat ? 'Chat deleted from your side' : 'Chat cleared from your side');
+  } catch (e) { toast(e.message); }
+}
+function openChatSearch() {
+  sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
+      <div class="title">Search messages</div><span></span></div>
+    <input id="chat-search-input" maxlength="100" placeholder="Search in this chat" autocomplete="off">
+    <div style="height:12px"></div>
+    <button class="btn" id="chat-search-go" style="width:100%">Search</button>`);
+  document.getElementById('sheet-x').onclick = closeSheet;
+  const input = document.getElementById('chat-search-input'); input.focus();
+  const go = async (e) => {
+    const q = input.value.trim(); if (!q) { toast('Type a word to search'); return; }
+    const restore = setButtonBusy(e.currentTarget, 'Searching…'); if (!restore) return;
+    try {
+      const data = await api(`${chatApiBase()}?q=${encodeURIComponent(q)}&limit=50`, { fresh: true });
+      state.chat.searchQuery = q; state.chat.searchResults = data.messages || [];
+      closeSheet(); drawChatMessages();
+    } catch (err) { restore(); toast(err.message); }
+  };
+  document.getElementById('chat-search-go').onclick = go;
+  input.onkeydown = (e) => { if (e.key === 'Enter') document.getElementById('chat-search-go').click(); };
+}
+async function toggleChatMute(btn) {
+  if (!requireOnline('Mute')) return;
+  const restore = setButtonBusy(btn, 'Saving…'); if (!restore) return;
+  try {
+    const data = await api(`${chatApiBase()}/mute`,
+      { method: 'POST', body: { muted: !state.chat.muted } });
+    if (data.dm) applyDmSummary(data.dm); else applyChatSummary(state.chat.listId, data.chat);
+    render(); updateChatBadgesDom();
+    toast(state.chat.muted ? 'Chat muted — no banner or badge' : 'Chat unmuted');
+  } catch (e) { restore(); toast(e.message); }
+}
+async function openChatCard(messageId) {
+  const m = findChatMessage(messageId); const x = m?.payload || {};
+  if (m?.kind === 'expense' && x.list_id) {
+    await openList(x.list_id, { listTab: 'entries' });
+    const entry = state.list?.entries?.find((e) => e.id === x.entry_id);
+    if (entry) openEntryDetail(entry); else toast('This expense is no longer available');
+  } else if (m?.kind === 'payment_request') {
+    if (x.list_id) await openList(x.list_id, { listTab: 'balances' });
+    else { state.tab = 'payments'; render(); }
+  }
+}
 function bindChatMessageButtons() {
   const box = document.getElementById('chat-messages');
   if (!box) return;
   box.querySelector('#chat-hello')?.addEventListener('click', (e) => sendChatMessage('👋 Hello', e.currentTarget));
   box.querySelector('#chat-retry-load')?.addEventListener('click', () => loadChatMessages(state.chat.listId).catch(() => {}));
+  box.querySelector('#chat-search-clear')?.addEventListener('click', () => {
+    state.chat.searchQuery = ''; state.chat.searchResults = null; drawChatMessages({ scrollBottom: true });
+  });
   box.querySelector('#chat-older')?.addEventListener('click', async (e) => {
     const restore = setButtonBusy(e.currentTarget, 'Loading…');
     try { await loadChatMessages(state.chat.listId, { older: true }); }
@@ -1108,6 +1445,12 @@ function bindChatMessageButtons() {
   });
   box.querySelectorAll('[data-chat-menu]').forEach((b) => {
     b.onclick = () => openChatMessageMenu(b.dataset.chatMenu);
+  });
+  box.querySelectorAll('[data-chat-card]').forEach((b) => {
+    b.onclick = (e) => { e.stopPropagation(); openChatCard(b.dataset.chatCard); };
+  });
+  box.querySelectorAll('[data-chat-reaction]').forEach((b) => {
+    b.onclick = () => reactToChatMessage(b.dataset.chatReaction, b.dataset.emoji);
   });
   box.querySelectorAll('[data-chat-bubble]').forEach((el) => {
     let timer = null;
@@ -1135,21 +1478,26 @@ function sendChatMessage(text) {
   if (!body || (!state.list && state.tab !== 'dm')) return;
   if (body.length > 1000) { toast('Message is too long (maximum 1000 characters)'); return; }
   const dmFriendId = state.tab === 'dm' ? state.dmFriend?.id : null;
+  const reply = state.chat.replyTo;
   const item = {
     kind: 'chat', client_uuid: newClientUuid(),
     list_id: dmFriendId ? 'dm:' + dmFriendId : state.list.list.id,
     dm_friend_id: dmFriendId || null,
     list_name: dmFriendId ? state.dmFriend.name : state.list.list.name,
     user_id: state.me.id, body,
+    reply_to_id: reply?.id || null,
+    reply: reply ? { id: reply.id, sender_id: reply.sender_id,
+      sender_name: reply.sender_name, body: reply.body, deleted: false } : null,
     created_at: Date.now(), status: isOnline() ? 'sending' : 'waiting',
   };
+  state.chat.replyTo = null;
+  state.chat.searchQuery = ''; state.chat.searchResults = null;
   // Optimistic instant send: memory + screen pehle, IndexedDB/server peeche.
-  // Send button band nahi hota, agla message turant likh/bhej sakte ho.
   state.chatPending.push(item);
   state.chatPending.sort((a, b) => a.created_at - b.created_at);
   const input = document.getElementById('chat-input');
   if (input) { input.value = ''; input.dispatchEvent(new Event('input')); input.focus(); }
-  drawChatMessages({ scrollBottom: true });
+  if (reply) render(); else drawChatMessages({ scrollBottom: true });
   queuePut(item).catch(() => {});
   if (isOnline()) syncPending().catch(() => {});
 }
@@ -1171,8 +1519,24 @@ function bindChatComposer() {
   input.onblur = () => setTimeout(syncChatViewport, 80);
   // Enter sirf nayi line banayega; message sirf send button se jayega.
   send.onclick = () => sendChatMessage(input.value, send);
+  document.getElementById('chat-plus').onclick = openChatActions;
+  document.getElementById('chat-pinned')?.addEventListener('click', () => {
+    const row = document.querySelector(`[data-chat-row="${state.chat.pinned?.id}"]`);
+    const box = document.getElementById('chat-messages');
+    if (row && box) box.scrollTo({ top: Math.max(0, row.offsetTop - box.clientHeight / 2), behavior: 'smooth' });
+    else if (state.chat.pinned) openChatMessageMenu(state.chat.pinned.id);
+  });
+  document.getElementById('chat-actions-btn').onclick = openChatActions;
+  document.getElementById('chat-search-btn').onclick = openChatSearch;
+  document.getElementById('chat-mute-btn').onclick = (e) => toggleChatMute(e.currentTarget);
+  document.getElementById('chat-reply-cancel')?.addEventListener('click', () => {
+    state.chat.replyTo = null; render(); document.getElementById('chat-input')?.focus();
+  });
   bindChatMessageButtons();
-  requestAnimationFrame(() => scrollAppTo(document.body.scrollHeight));
+  requestAnimationFrame(() => {
+    const box = document.getElementById('chat-messages');
+    if (box) box.scrollTop = box.scrollHeight;
+  });
   const chatId = state.tab === 'dm' ? 'dm:' + state.dmFriend.id : state.list.list.id;
   if (state.chat.listId !== chatId || (!state.chat.messages.length && !state.chat.loading)) {
     loadChatMessages(chatId).catch(() => {});
@@ -1243,6 +1607,119 @@ async function pollChatNotifications({ banner = true } = {}) {
   else updateChatBadgesDom();
   return data;
 }
+
+// ---------- Web Push (phone notifications) ----------
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window
+  && 'Notification' in window;
+const isStandaloneApp = () => window.matchMedia?.('(display-mode: standalone)').matches
+  || navigator.standalone === true;
+function vapidKeyBytes(text) {
+  const pad = text + '='.repeat((4 - text.length % 4) % 4);
+  return Uint8Array.from(atob(pad.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+}
+async function refreshPushState() {
+  if (!pushSupported()) { state.pushSubscribed = false; return false; }
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    state.pushSubscribed = Boolean(sub && Notification.permission === 'granted');
+  } catch { state.pushSubscribed = false; }
+  return state.pushSubscribed;
+}
+async function enablePushNotifications(btn) {
+  const restore = setButtonBusy(btn, 'Enabling…');
+  if (!restore) return;
+  try {
+    if (!state.webPush || !state.vapidPublicKey) throw new Error('Phone notifications are not active yet');
+    if (!pushSupported()) throw new Error('This browser does not support phone notifications');
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') throw new Error('Notification permission was not allowed');
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true, applicationServerKey: vapidKeyBytes(state.vapidPublicKey),
+    });
+    await api('/api/push/subscriptions', { method: 'POST', body: sub.toJSON() });
+    state.pushSubscribed = true;
+    toast('Phone notifications are on');
+    scheduleChatPolling(); render();
+  } catch (e) { toast(e.message || 'Could not enable notifications'); }
+  finally { restore(); }
+}
+async function disablePushNotifications(btn) {
+  const restore = setButtonBusy(btn, 'Turning off…');
+  if (!restore) return;
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      await api('/api/push/subscriptions', { method: 'DELETE', body: { endpoint: sub.endpoint } })
+        .catch(() => {});
+      await sub.unsubscribe().catch(() => {});
+    }
+    state.pushSubscribed = false;
+    toast('Phone notifications are off');
+    scheduleChatPolling(); render();
+  } catch { toast('Could not turn off notifications'); }
+  finally { restore(); }
+}
+function pushSettingsHtml() {
+  const supported = pushSupported();
+  const permission = supported ? Notification.permission : 'unsupported';
+  const on = state.pushSubscribed && permission === 'granted';
+  let note = 'Get Safe Chat messages on this phone, even when SabkaSplit is closed.';
+  let action = '';
+  if (!state.webPush) {
+    note = 'Phone notifications are not active yet. In-app badges and banners still work.';
+    action = '<span class="account-pill">Coming soon</span>';
+  } else if (!supported) {
+    note = isIos()
+      ? 'On iPhone, first add SabkaSplit to the Home Screen, then open it from there to enable notifications.'
+      : 'This browser does not support phone notifications. In-app badges and banners still work.';
+    action = '<span class="account-pill">Unavailable</span>';
+  } else if (permission === 'denied') {
+    note = 'Notifications are blocked for SabkaSplit. Allow them in your phone/browser settings, then come back here.';
+    action = '<span class="account-pill">Blocked</span>';
+  } else if (on) {
+    note = 'On for this phone. Muted and deleted chats stay silent.';
+    action = '<button type="button" class="chipbtn" id="push-disable">Turn off</button>';
+  } else {
+    if (isIos() && !isStandaloneApp()) {
+      note = 'On iPhone, add SabkaSplit to the Home Screen and open it from there first.';
+    }
+    action = '<button type="button" class="chipbtn primary" id="push-enable">Enable</button>';
+  }
+  return `<div class="datehead">Notifications</div>
+    <div class="card account-sub-card">
+      <div class="account-info-row account-info-row-last">
+        <span class="account-row-main"><b>Phone notifications</b><small>${note}</small></span>
+        ${action}
+      </div>
+    </div>`;
+}
+async function openPushTarget(urlText) {
+  try {
+    const url = new URL(urlText || '/', location.origin);
+    const kind = url.searchParams.get('chat');
+    if (kind === 'list' && url.searchParams.get('list')) {
+      await openChat(url.searchParams.get('list')); return;
+    }
+    if (kind === 'dm' && url.searchParams.get('friend')) {
+      if (!state.friends) await loadFriends().catch(() => {});
+      const friend = (state.friends?.friends || [])
+        .find((u) => u.id === url.searchParams.get('friend'));
+      if (friend) { await openDm(friend); return; }
+      state.tab = 'friends'; render(); return;
+    }
+  } catch {}
+  state.tab = 'lists'; render();
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type === 'open-push') openPushTarget(e.data.url).catch(() => {});
+    if (e.data?.type === 'push-received') pollChatNotifications().catch(() => {});
+  });
+}
 function scheduleChatPolling() {
   clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer);
   if (!state.me) return;
@@ -1259,12 +1736,12 @@ function scheduleChatPolling() {
           chatPollCount % 4 === 0 ? {} : { after: true });
       } catch {}
       scheduleChatPolling();
-    }, 5000);
+    }, state.pushSubscribed ? 15000 : 5000);
   } else {
     chatBadgeTimer = setTimeout(async () => {
       try { await pollChatNotifications(); } catch {}
       scheduleChatPolling();
-    }, (chatUnreadTotal() + dmUnreadTotal()) ? 30000 : 60000);
+    }, state.pushSubscribed ? 180000 : ((chatUnreadTotal() + dmUnreadTotal()) ? 30000 : 60000));
   }
 }
 
@@ -1529,7 +2006,7 @@ async function boot() {
   }
   try {
     const [data] = await Promise.all([api('/api/bootstrap'), pendingReady]); // config + user + lists, queue ke saath parallel
-    state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true; state.androidDriveUrl = data.android_drive_url || '';
+    state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true; state.androidDriveUrl = data.android_drive_url || ''; state.webPush = data.web_push === true; state.vapidPublicKey = data.vapid_public_key || '';
     state.me = data.user;
     state.lists = data.lists; initChatBannerCursor();
     seedGetCache('/api/lists', { lists: data.lists });
@@ -1565,6 +2042,11 @@ async function boot() {
     render(); saveSnapshot();
     restoreScrollIfPending();
     syncPending(); scheduleChatPolling();
+    refreshPushState().then(() => scheduleChatPolling()).catch(() => {});
+    if (new URLSearchParams(location.search).has('chat')) {
+      openPushTarget(location.href).catch(() => {});
+      history.replaceState({}, '', '/');
+    }
     pollChatNotifications({ banner: false }).catch(() => {});
     lastUpdateCheckAt = Date.now(); // bootstrap ne version de diya; dobara /api/config nahi
     noteServerVersion(data.version);
@@ -1585,9 +2067,9 @@ async function boot() {
     if (e.data && ('google_login' in e.data || 'email_reset' in e.data)) {
       state.googleLogin = e.data.google_login === true;
       state.emailReset = e.data.email_reset === true;
-      state.androidDriveUrl = e.data.android_drive_url || '';
+      state.androidDriveUrl = e.data.android_drive_url || ''; state.webPush = e.data.web_push === true; state.vapidPublicKey = e.data.vapid_public_key || '';
     } else {
-      try { const cfg = await api('/api/config'); state.emailReset = cfg.email_reset === true; state.googleLogin = cfg.google_login === true; state.androidDriveUrl = cfg.android_drive_url || ''; } catch {}
+      try { const cfg = await api('/api/config'); state.emailReset = cfg.email_reset === true; state.googleLogin = cfg.google_login === true; state.androidDriveUrl = cfg.android_drive_url || ''; state.webPush = cfg.web_push === true; state.vapidPublicKey = cfg.vapid_public_key || ''; } catch {}
     }
     const formTouched = optimisticAuth && [...document.querySelectorAll('#authform input')]
       .some((el) => el.value);
@@ -1678,6 +2160,7 @@ function syncChatViewport() {
   const h = vv?.height || window.innerHeight;
   const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
   document.documentElement.style.setProperty('--chat-vh', `${Math.round(h)}px`);
+  document.documentElement.style.setProperty('--chat-top', `${Math.round(vv?.offsetTop || 0)}px`);
   document.documentElement.style.setProperty('--kb', `${Math.round(kb)}px`);
   document.body.classList.toggle('chat-keyboard', kb > 80);
 }
@@ -1824,7 +2307,7 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
       lastRenderedHtml = '';
       if (data.google_login !== undefined) state.googleLogin = data.google_login === true;
       if (data.email_reset !== undefined) state.emailReset = data.email_reset === true;
-      if (data.android_drive_url !== undefined) state.androidDriveUrl = data.android_drive_url || '';
+      if (data.android_drive_url !== undefined) state.androidDriveUrl = data.android_drive_url || ''; state.webPush = data.web_push === true; state.vapidPublicKey = data.vapid_public_key || '';
       if (Array.isArray(data.lists)) { state.lists = data.lists; seedGetCache('/api/lists', { lists: data.lists }); }
       if (data.recovery_code) { renderRecovery(data.recovery_code); return; }
       if (state.joinToken) { await doJoin(); await loadLists(); }
@@ -1912,7 +2395,7 @@ function render() {
   const updateBar = state.updateVersion
     ? `<div class="updatebar"><span>✨ New version available</span>${refreshButtonHtml('', 'update-refresh-btn')}</div>` : '';
   const html = `<div class="wrap">${offlineBar}${updateBar}${pendingBar}${body}</div>${addBar}
-    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists', chatUnreadTotal(), 'unread message')}${navItem('friends', 'Chat', (state.friends?.incoming?.length || 0) + dmUnreadTotal(), 'unread message or request')}
+    <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Lists', chatUnreadTotal(), 'unread message')}${navItem('friends', 'Safe Chat', (state.friends?.incoming?.length || 0) + dmUnreadTotal(), 'unread message or request')}
       <button class="plus" id="nav-plus" aria-label="${plusContext.title}" title="${plusContext.title}">
         <span class="pluscircle">${NAV_ICONS.plus}</span><span class="pluslabel">${plusContext.label}</span>
       </button>${navItem('activity', 'Activity')}${navItem('account', 'Account')}
@@ -2646,19 +3129,12 @@ function viewFriends() {
     <span class="muted">@${esc(u.username)}</span></span>`;
   return `
     <div class="stickyhead friends-sticky">
-      <div class="topline friends-topline"><span class="hello grow">Friends</span>
-        <button class="chipbtn ghost" id="goto-payments">💸 Payments</button></div>
+      <div class="topline friends-topline"><span class="hello grow">Safe Chat</span></div>
       <div class="friend-search-box">
         <span class="search-box-ic" aria-hidden="true">🔍</span>
         <input id="friend-q" placeholder="Search exact username…" autocapitalize="none" value="${esc(state.friendQ || '')}" aria-label="Search exact username">
         <button class="btn friend-search-btn" id="friend-search-btn">Search</button>
       </div>
-    </div>
-    <div class="card username-card">
-      <span class="avatar username-avatar" aria-hidden="true">${esc(nameInitials(state.me.name))}</span>
-      <span class="username-card-main"><small>Your username</small>
-        <b class="username" title="@${esc(state.me.username || '')}">@${esc(state.me.username || '')}</b></span>
-      <button class="btn secondary username-copy" id="copy-username">Copy</button>
     </div>
     ${r ? `<div class="card friend-search-note">
       ${r.error ? `<p class="muted">${esc(r.error)}</p>` : `
@@ -2947,6 +3423,7 @@ function viewAccount() {
     export: lineIcon('<path d="M12 4v10M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/>'),
     info: lineIcon('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".6" fill="currentColor"/>'),
     chat: lineIcon('<path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h7M8.5 14h4"/>'),
+    payments: lineIcon('<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4"/>'),
     bell: lineIcon('<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>'),
     mail: lineIcon('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
   };
@@ -2969,6 +3446,7 @@ function viewAccount() {
     </button>
     <div class="card account-menu">
       ${row('profile', ICONS.profile, 'Your profile', 'Name, username, mobile and UPI ID')}
+      <button type="button" class="account-row" id="goto-payments"><span class="account-row-icon" aria-hidden="true">${ICONS.payments}</span><span class="account-row-main"><b>Payments</b><small>Amounts to pay, receive and confirm</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
       ${row('login', ICONS.login, 'Login details', 'Email, password and close account')}
       ${row('prefs', ICONS.prefs, 'Preferences', 'Light, dark or system theme')}
       ${row('install', ICONS.install, 'Install app', 'Phone shortcut and Android app')}
@@ -3016,7 +3494,8 @@ function viewAccount() {
       <div class="account-info-row account-info-row-last"><span class="account-row-icon" aria-hidden="true">${ICONS.bell}</span>
         <span class="account-row-main"><b>Payment reminders</b><small>A gentle nudge before you forget</small></span>
         <span class="account-pill">Coming soon</span></div>
-    </div>`;
+    </div>
+    ${pushSettingsHtml()}`;
   if (sub === 'install') return `${head}${installPageHtml()}`;
   if (sub === 'export') return `${head}
     <div class="card account-sub-card">
@@ -3254,6 +3733,8 @@ function bindView() {
     try { await navigator.clipboard.writeText('@' + (state.me.username || '')); toast('Username copied: @' + state.me.username); }
     catch { toast('Your username: @' + state.me.username); }
   });
+  on('push-enable', (e) => enablePushNotifications(e.currentTarget));
+  on('push-disable', (e) => disablePushNotifications(e.currentTarget));
   on('goto-payments', () => { state.tab = 'payments'; render(); refreshAllLists().then(render).catch(() => {}); });
   $app.querySelectorAll('[data-friend-dm]').forEach((card) => {
     const open = () => {
@@ -3569,6 +4050,7 @@ function openEntryDetail(entry) {
       <div class="detail-menu" id="detail-menu" role="menu" hidden>
         <button data-detail-action="edit" role="menuitem">✎ Edit</button>
         <button data-detail-action="duplicate" role="menuitem">⧉ Duplicate</button>
+        <button data-detail-action="share-chat" role="menuitem">💬 Share in chat</button>
         <button data-detail-action="delete" class="danger-item" role="menuitem">🗑 Delete</button>
       </div>
     </div>
@@ -3613,6 +4095,12 @@ function openEntryDetail(entry) {
       const action = btn.dataset.detailAction;
       menu.hidden = true;
       if (action === 'edit') { openEntrySheet(entry); return; }
+      if (action === 'share-chat') {
+        if (entry.pending) { toast('Wait for this entry to sync first'); return; }
+        await openChat(d.list.id);
+        await sendChatCard({ kind: 'expense', entry_id: entry.id, list_id: d.list.id });
+        return;
+      }
       if (action === 'duplicate') {
         openEntrySheet(entry, null, { duplicate: true });
         toast('Duplicate ready — date is today, check and tap Save');
@@ -3867,6 +4355,7 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
           <svg class="upi-lock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
           <span>Please verify <b>${rs(payPaise)}</b> and the receiver’s name in your UPI app before entering your PIN.</span></p>
         <p class="upi-scan-instruction">Scan to Pay (100% Safe)</p>
+        <p class="muted upi-after-note upi-safety-note">This amount goes directly from one UPI account to the other. SabkaSplit is not involved in the payment, which is why it is 100% safe.</p>
       </section>`
       : `<section class="upi-missing-card" aria-label="UPI ID missing">
          <div class="upi-missing-icon" aria-hidden="true">!</div>
@@ -3994,6 +4483,7 @@ function openReceiveQrSheet(fromId, toId, amountPaise) {
       <div class="upi-id-row"><span><small>Your UPI ID</small><b>${esc(state.me.upi_id)}</b></span>
         <button type="button" class="btn ghost upi-copy-id" id="copy-upi-id">Copy</button></div>
       <p class="upi-scan-instruction">Scan to Pay (100% Safe)</p>
+        <p class="muted upi-after-note upi-safety-note">This amount goes directly from one UPI account to the other. SabkaSplit is not involved in the payment, which is why it is 100% safe.</p>
       <p class="muted upi-after-note">After they pay and mark it as paid, please confirm receipt on the Settle up screen.</p>
       <div class="btnrow upi-receive-actions">
         <button class="btn secondary" id="copy-recv-amount">Copy amount</button>
@@ -4389,11 +4879,12 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       return { member_id: m.id, included: !!s, shares: s?.shares ?? 1, exact: s ? s.amount_paise / 100 : 0, percent: s?.shares ?? 0 };
     }),
   } : {
-    type: 'expense', description: '', amount: '', category: 'other',
+    type: 'expense', description: opts.prefill?.description || '',
+    amount: opts.prefill?.amount || '', category: 'other',
     payer_id: state.me.id, entry_date: today(), split_type: 'shares',
     rows: members.map((m) => ({ member_id: m.id, included: true, shares: 1, exact: 0, percent: 0 })),
   };
-  let categoryTouched = !!existing;
+  let categoryTouched = !!existing || Boolean(opts.prefill?.description);
   let categorySelected = !!existing; // auto-suggest bhi selected mana jata hai
   let saveClientUuid = null; // ek sheet = ek id, retry/double-tap duplicate nahi
   const scan = { state: 'idle', progress: 0, message: '', cancel: null, candidates: [] };

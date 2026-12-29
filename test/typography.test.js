@@ -30,9 +30,9 @@ test('typography: text cut nahi — wrap rules, category button ellipsis gaya', 
   assert.match(css, /@media \(max-width:360px\)\{[\s\S]*?\.category-grid\{grid-template-columns:1fr\}/);
 });
 
-test('footer: exact sequence Lists Friends + Activity Account, 5 barabar column', () => {
+test('footer: exact sequence Lists Safe Chat + Activity Account, 5 barabar column', () => {
   const nav = app.slice(app.indexOf('<nav class="bottombar floating-nav"'));
-  const order = ["navItem('lists', 'Lists', chatUnreadTotal()", "navItem('friends', 'Chat'", 'id="nav-plus"',
+  const order = ["navItem('lists', 'Lists', chatUnreadTotal()", "navItem('friends', 'Safe Chat'", 'id="nav-plus"',
     "navItem('activity', 'Activity')", "navItem('account', 'Account')"];
   let last = -1;
   for (const marker of order) {
