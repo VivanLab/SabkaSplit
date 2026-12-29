@@ -92,7 +92,7 @@ test('config: android drive url only when a real drive.google.com link is set', 
 });
 
 test('ui: sign-in warning, shortcut guide, android section on auth + account', () => {
-  const app = readAppSource() + readFileSync(new URL('../public/install.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   const privacy = readFileSync(new URL('../public/privacy.html', import.meta.url), 'utf8');
   const terms = readFileSync(new URL('../public/terms.html', import.meta.url), 'utf8');
   const wrangler = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');

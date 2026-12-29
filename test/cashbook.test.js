@@ -128,7 +128,7 @@ test('cashbook: owner settings/delete guard, invite join kind', async () => {
 });
 
 test('footer Splits/Safe Chat/Cashbook/Settings, Activity in Settings, default home, branding', () => {
-  const app = readAppSource() + readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8');
+  const app = readAppSource();
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const route = readFileSync(new URL('../public/route.js', import.meta.url), 'utf8');
   assert.match(app, /navItem\('lists', 'Splits'/);

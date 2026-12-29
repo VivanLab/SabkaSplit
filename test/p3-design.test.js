@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { readAppSource, readStyleSource } from './source-bundle.js';
-const app = readAppSource() + fs.readFileSync('public/install.js', 'utf8');
+const app = readAppSource();
 const css = readStyleSource();
 const pdfSrc = fs.readFileSync('public/pdf.js', 'utf8');
 const slice = (a, b) => app.slice(app.indexOf(a), app.indexOf(b, app.indexOf(a)));
@@ -180,8 +180,8 @@ test('p3 insights/history: summary, category/member bars, History label kept acc
     '.history-timeline .act-card{border-radius:18px}']) assert.ok(css.includes(x), x);
 });
 
-test('p3 version ss-v1.12.44, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.44'"));
+test('p3 version ss-v1.12.45, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.45'"));
   assert.ok(css.includes('ss-v1.12.33 P3 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

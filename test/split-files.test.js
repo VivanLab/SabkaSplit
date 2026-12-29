@@ -8,10 +8,8 @@ import { APP_FILES, APP_LOAD_FILES, STYLE_FILES, WORKER_FILES } from './source-b
 const size = (path) => statSync(new URL(path, import.meta.url)).size;
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('split files: har app/style/worker file 60KB se chhoti', () => {
-  for (const f of APP_FILES) assert.ok(size(`../public/${f}`) < 60000, f);
-  for (const f of STYLE_FILES) assert.ok(size(`../public/${f}`) < 60000, f);
-  for (const f of WORKER_FILES) assert.ok(size(`../src/${f}`) < 60000, f);
+test('worker modules 60KB se chhote, app/style single file (cache-safe)', () => {
+    for (const f of WORKER_FILES) assert.ok(size(`../src/${f}`) < 60000, f);
 });
 
 test('split files: index + SW me wahi load order, boot sirf app.js me', () => {
