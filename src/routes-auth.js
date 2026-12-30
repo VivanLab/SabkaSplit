@@ -1,7 +1,14 @@
 import { appConfig } from './config.js';
 import { listsWithBalances } from './books.js';
-import { ACTIVITY_TOUCH_MS, APP_VERSION, GOOGLE_ONLY, bad, clientIp, createSession, hashPassword, isAdminUser, json, makeRecoveryCode, now, publicUser, randomToken, rateLimit, sha256Hex, touchActivity, uid, verifyPassword, verifyTurnstile } from './core.js';
+import { ACTIVITY_TOUCH_MS, APP_VERSION, GOOGLE_ONLY, bad, clientIp, createSession, hashPassword, isAdminUser, json, makeRecoveryCode, now, publicUser, randomToken, rateLimit, sha256Hex, touchActivity, turnstileConfigured, uid, verifyPassword, verifyTurnstile } from './core.js';
 import { RESERVED_USERNAMES, RESET_TOKEN_MS, cleanUsername, emailResetConfigured, ensureUsername, generateUsername, googleCallback, googleStart, sendResetEmail, usernameTaken, validEmail, validUpi, validUsername } from './users.js';
+
+// Captcha configured ho to har public auth form par lazmi; action + hostname
+// bhi match hone chahiye taaki token dusri form/site se replay na ho.
+async function captchaOk(env, request, url, body, action) {
+  if (!turnstileConfigured(env)) return true;
+  return verifyTurnstile(env, body.turnstile_token, clientIp(request), action, url.hostname);
+}
 
 export async function handlePublicAuthRoutes({ request, env, url, ctx, path, method, body, me }) {
   if (path === '/api/version') return json({ version: APP_VERSION });
@@ -30,9 +37,8 @@ export async function handlePublicAuthRoutes({ request, env, url, ctx, path, met
     if (!(await rateLimit(env, `signup:${clientIp(request)}`, 5, 60 * 60 * 1000))) {
       return bad('Too many sign-up attempts. Try again in an hour.', 429);
     }
-    if (env.TURNSTILE_SECRET) {
-      const ok = await verifyTurnstile(env, body.turnstile_token, clientIp(request));
-      if (!ok) return bad('Bot check failed, please try again', 403);
+    if (!(await captchaOk(env, request, url, body, 'signup'))) {
+      return bad('Security check failed. Please try again.', 403);
     }
     const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
     if (existing) return bad('An account with this email already exists. Log in instead.', 409);
@@ -66,6 +72,9 @@ export async function handlePublicAuthRoutes({ request, env, url, ctx, path, met
       return json({ error: 'Too many wrong attempts. For your safety, login is locked for a while.',
         retry_after_seconds: retryAfter }, 429, { 'retry-after': String(retryAfter) });
     }
+    if (!(await captchaOk(env, request, url, body, 'login'))) {
+      return bad('Security check failed. Please try again.', 403);
+    }
     if (user && user.password_hash === GOOGLE_ONLY) {
       return bad('This account was created with Google — use the Google button above', 401);
     }
@@ -93,6 +102,9 @@ export async function handlePublicAuthRoutes({ request, env, url, ctx, path, met
     if (!(await rateLimit(env, `recover:${clientIp(request)}:${email}`, 5, 60 * 60 * 1000))) {
       return bad('Too many attempts. Try again in an hour.', 429);
     }
+    if (!(await captchaOk(env, request, url, body, 'recover'))) {
+      return bad('Security check failed. Please try again.', 403);
+    }
     const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
     if (!user || !(await verifyPassword(code, user.recovery_hash))) {
       return bad('Wrong email or recovery code', 401);
@@ -112,6 +124,9 @@ export async function handlePublicAuthRoutes({ request, env, url, ctx, path, met
     if (!(await rateLimit(env, `forgot:${clientIp(request)}:${email}`, 5, 60 * 60 * 1000))
       || !(await rateLimit(env, `forgot-ip:${clientIp(request)}`, 20, 60 * 60 * 1000))) {
       return bad('Too many attempts. Try again in an hour.', 429);
+    }
+    if (!(await captchaOk(env, request, url, body, 'forgot'))) {
+      return bad('Security check failed. Please try again.', 403);
     }
     if (!emailResetConfigured(env)) {
       // Jhootha "email sent" kabhi nahi — saaf batao, recovery code raasta hai.

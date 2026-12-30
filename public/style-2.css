@@ -373,6 +373,7 @@ body{padding-bottom:calc(118px + env(safe-area-inset-bottom))}
 .auth-card .google-soon{background:transparent;color:var(--muted);
   border:1.5px dashed var(--line);box-shadow:none;opacity:1;font-weight:600}
 .auth-card .divider{margin:16px 0 2px}
+.turnstile-box{margin-top:14px;min-height:0}.turnstile-box:empty{margin-top:0}.turnstile-box iframe{max-width:100%}
 .auth-submit{margin-top:18px;border-radius:14px;box-shadow:0 10px 24px rgba(194,65,12,.30)}
 .auth-err{padding:10px 12px;margin:10px 0 2px;font-size:14px;line-height:1.45;
   border-left:4px solid var(--red);border-radius:10px}

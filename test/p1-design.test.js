@@ -69,8 +69,8 @@ test('p1 empty states unified: icon circle + line + orange CTA where action exis
     assert.ok(css.includes(x), x);
 });
 
-test('p1 version ss-v1.12.61, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.61'"));
+test('p1 version ss-v1.12.64, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.64'"));
   assert.ok(css.includes('ss-v1.12.26 P1 design batch'));
   assert.ok(app.includes('openEntrySheet'));
 });

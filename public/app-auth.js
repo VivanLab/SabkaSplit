@@ -322,7 +322,7 @@ async function boot() {
     state.listCache = snap.listCache || (snap.list ? { [snap.list.list.id]: snap.list } : {});
     state.friends = snap.friends || null; state.activity = snap.activity || null; state.cashbooks = snap.cashbooks || null; state.cashbook = snap.cashbook || null;
     state.allDetails = Object.values(state.listCache);
-    state.googleLogin = !!snap.googleLogin; state.emailReset = !!snap.emailReset; state.androidDriveUrl = snap.androidDriveUrl || '';
+    state.googleLogin = !!snap.googleLogin; state.emailReset = !!snap.emailReset; state.turnstileSiteKey = snap.turnstileSiteKey || ''; state.androidDriveUrl = snap.androidDriveUrl || '';
     try {
       if (!sessionStorage.getItem('tk-session') && !state.joinToken && !state.resetToken
           && !new URLSearchParams(location.search).has('chat')) {
@@ -346,7 +346,7 @@ async function boot() {
   }
   try {
     const [data] = await Promise.all([api('/api/bootstrap'), pendingReady]); // config + user + lists, queue ke saath parallel
-    state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true; state.androidDriveUrl = data.android_drive_url || ''; state.webPush = data.web_push === true; state.vapidPublicKey = data.vapid_public_key || '';
+    state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true; state.androidDriveUrl = data.android_drive_url || ''; state.webPush = data.web_push === true; state.vapidPublicKey = data.vapid_public_key || ''; state.turnstileSiteKey = data.turnstile_site_key || '';
     state.me = data.user;
     state.lists = data.lists; initChatBannerCursor();
     seedGetCache('/api/lists', { lists: data.lists });
@@ -411,12 +411,13 @@ async function boot() {
     if (e.data && ('google_login' in e.data || 'email_reset' in e.data)) {
       state.googleLogin = e.data.google_login === true;
       state.emailReset = e.data.email_reset === true;
-      state.androidDriveUrl = e.data.android_drive_url || ''; state.webPush = e.data.web_push === true; state.vapidPublicKey = e.data.vapid_public_key || '';
+      state.androidDriveUrl = e.data.android_drive_url || ''; state.webPush = e.data.web_push === true; state.vapidPublicKey = e.data.vapid_public_key || ''; state.turnstileSiteKey = e.data.turnstile_site_key || '';
     } else {
-      try { const cfg = await api('/api/config'); state.emailReset = cfg.email_reset === true; state.googleLogin = cfg.google_login === true; state.androidDriveUrl = cfg.android_drive_url || ''; state.webPush = cfg.web_push === true; state.vapidPublicKey = cfg.vapid_public_key || ''; } catch {}
+      try { const cfg = await api('/api/config'); state.emailReset = cfg.email_reset === true; state.googleLogin = cfg.google_login === true; state.androidDriveUrl = cfg.android_drive_url || ''; state.webPush = cfg.web_push === true; state.vapidPublicKey = cfg.vapid_public_key || ''; state.turnstileSiteKey = cfg.turnstile_site_key || ''; } catch {}
     }
     const formTouched = optimisticAuth && [...document.querySelectorAll('#authform input')]
       .some((el) => el.value);
+    if (formTouched) mountTurnstile();
     if (!optimisticAuth || !formTouched) {
       if (state.resetToken) renderAuth('reset');
       else renderAuth('login', AUTH_ERRORS[authError] || '');
@@ -528,6 +529,48 @@ function syncChatViewport() {
   window.addEventListener('orientationchange', () => setTimeout(syncAuthViewport, 80));
 } catch {}
 
+// Cloudflare Turnstile captcha: site key config se aati hai (dono key set
+// hon tabhi). Managed + interaction-only: aam user ko kuch dikhta hi nahi,
+// shak ho tabhi chhota check aata hai. Token server siteverify se check
+// karta hai; har form ka action alag, token replay nahi hota.
+let turnstileScriptPromise = null;
+let turnstileWidgetId = null;
+function loadTurnstileScript() {
+  if (window.turnstile) return Promise.resolve();
+  if (!turnstileScriptPromise) {
+    turnstileScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true; script.defer = true;
+      script.onload = () => resolve();
+      script.onerror = () => { turnstileScriptPromise = null; reject(new Error('turnstile load failed')); };
+      document.head.appendChild(script);
+    });
+  }
+  return turnstileScriptPromise;
+}
+function mountTurnstile() {
+  const box = document.getElementById('turnstile-box');
+  if (!box || !state.turnstileSiteKey || box.dataset.mounted) return;
+  box.dataset.mounted = '1';
+  const tokenInput = document.getElementById('turnstile-token');
+  loadTurnstileScript().then(() => {
+    if (!document.body.contains(box)) return;
+    try { if (turnstileWidgetId !== null) window.turnstile.remove(turnstileWidgetId); } catch {}
+    turnstileWidgetId = window.turnstile.render(box, {
+      sitekey: state.turnstileSiteKey,
+      action: box.dataset.action || 'login',
+      theme: 'auto',
+      size: 'flexible',
+      appearance: 'interaction-only',
+      'refresh-expired': 'auto',
+      callback: (token) => { if (tokenInput) tokenInput.value = token; },
+      'expired-callback': () => { if (tokenInput) tokenInput.value = ''; },
+      'error-callback': () => { if (tokenInput) tokenInput.value = ''; },
+    });
+  }).catch(() => { box.dataset.mounted = ''; });
+}
+
 function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0) {
   // Auth DOM main-shell DOM ko replace karta hai; purana render-cache
   // login ke baad wahi HTML samajh kar screen badalna rok sakta tha.
@@ -567,6 +610,7 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
             ? pwField('new_password', 'New password', 'new-password', 'At least 8 characters')
             : pwField('password', 'Password', isSignup ? 'new-password' : 'current-password', 'At least 8 characters')}
       
+      ${isReset ? '' : `<div id="turnstile-box" class="turnstile-box" data-action="${mode}" tabindex="-1" aria-label="Security check"></div><input type="hidden" name="turnstile_token" id="turnstile-token" value="">`}
       <button type="submit" id="auth-submit" class="btn auth-submit" style="width:100%">${isSignup ? 'Create account' : isForgot ? 'Email me a reset link' : (isRecover || isReset) ? 'Change password' : 'Log in'}</button>
           </form>
     </main>
@@ -586,6 +630,7 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
   const authInstallBtn = document.getElementById('install-app');
   if (authInstallBtn) authInstallBtn.onclick = doInstall;
   bindEyeToggles();
+  mountTurnstile();
   const form = document.getElementById('authform');
   if (lockSeconds > 0) {
     // Lock countdown: button band, bacha samay saaf dikhta hai.
@@ -630,6 +675,11 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
     if (isRecover && !String(fd.recovery_code || '').trim()) {
       showError('Enter your recovery code'); form.elements.recovery_code?.focus(); return;
     }
+    if (!isReset && state.turnstileSiteKey && !String(fd.turnstile_token || '')) {
+      showError('Please complete the security check, then try again.');
+      document.getElementById('turnstile-box')?.focus();
+      return;
+    }
     // Tap hote hi turant feedback: spinner + disabled, taaki button
     // "kaam nahi kar raha" na lage jab server password check kar raha ho.
     authBusy = true;
@@ -660,7 +710,7 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
       lastRenderedHtml = '';
       if (data.google_login !== undefined) state.googleLogin = data.google_login === true;
       if (data.email_reset !== undefined) state.emailReset = data.email_reset === true;
-      if (data.android_drive_url !== undefined) state.androidDriveUrl = data.android_drive_url || ''; state.webPush = data.web_push === true; state.vapidPublicKey = data.vapid_public_key || '';
+      if (data.android_drive_url !== undefined) state.androidDriveUrl = data.android_drive_url || ''; state.webPush = data.web_push === true; state.vapidPublicKey = data.vapid_public_key || ''; state.turnstileSiteKey = data.turnstile_site_key || '';
       if (Array.isArray(data.lists)) { state.lists = data.lists; seedGetCache('/api/lists', { lists: data.lists }); }
       if (data.recovery_code) { renderRecovery(data.recovery_code); return; }
       if (state.joinToken) { await doJoin(); await loadLists(); }

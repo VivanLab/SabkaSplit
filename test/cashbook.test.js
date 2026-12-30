@@ -8,7 +8,7 @@ import { readAppSource } from './source-bundle.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql']) {
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -313,4 +313,39 @@ test('cashbook header/search smaller, filter inside viewport, compact footer act
   assert.match(css, /\.cash-report-filter\{width:42px/);
   assert.match(css, /\.cash-inout-bar button\{min-height:44px/);
   assert.match(css, /\.cash-report-entries,\.cash-report-download\{min-height:44px/);
+});
+
+test('cashbook speed: page-wise entries, server search/date, report aggregates', async () => {
+  const me = await call('/api/me', { cookie: A.cookie });
+  const stmt = env.db.prepare(`INSERT INTO cash_entries
+    (id,list_id,type,amount_paise,mode,note,entry_date,created_by,client_uuid,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,NULL,?,?)`);
+  for (let i = 0; i < 130; i++) {
+    stmt.run('bulk-' + i, bookId, i % 2 ? 'out' : 'in', 1000 + i, 'cash',
+      i === 129 ? 'Needle supplier' : 'Bulk entry ' + i, today, me.data.user.id, 1000000 + i, 1000000 + i);
+  }
+  const page1 = await call(`/api/cashbooks/${bookId}?today=${today}&limit=60`, { cookie: A.cookie });
+  assert.equal(page1.data.entries.length, 60, 'first page only, poori book nahi');
+  assert.equal(page1.data.has_more, true);
+  assert.ok(page1.data.next_cursor);
+  assert.ok(page1.data.summary.entry_count >= 132, 'summary SQL se full count');
+  assert.ok(page1.data.day_totals[today].entry_count >= 132, 'day total full day ka, page ka nahi');
+  const page2 = await call(`/api/cashbooks/${bookId}?today=${today}&limit=60&cursor=${encodeURIComponent(page1.data.next_cursor)}`, { cookie: A.cookie });
+  assert.equal(page2.data.entries.length, 60);
+  assert.ok(!page2.data.entries.some((e) => page1.data.entries.some((x) => x.id === e.id)), 'pages overlap nahi');
+  const search = await call(`/api/cashbooks/${bookId}?q=needle`, { cookie: A.cookie });
+  assert.equal(search.data.entries.length, 1, 'server search');
+  assert.equal(search.data.entries[0].note, 'Needle supplier');
+  const byDate = await call(`/api/cashbooks/${bookId}?date=2000-01-01`, { cookie: A.cookie });
+  assert.equal(byDate.data.entries.length, 0, 'server date filter');
+  const report = await call(`/api/cashbooks/${bookId}/report?from=${today}&to=${today}`, { cookie: A.cookie });
+  assert.equal(report.data.report.entries.length, 0, 'report UI payload me entries nahi');
+  assert.ok(report.data.report.entry_count >= 132);
+  const pdfReport = await call(`/api/cashbooks/${bookId}/report?from=${today}&to=${today}&entries=1`, { cookie: A.cookie });
+  assert.ok(pdfReport.data.report.entries.length >= 132, 'PDF ke liye entries on demand');
+  const app = readAppSource();
+  assert.match(app, /cash-load-more/, 'Load more button');
+  assert.match(app, /limit: '60'/, 'client page size');
+  assert.match(app, /cashSearchTimer/, 'search debounce');
+  assert.match(app, /api\\\/cashbooks/, 'cashbook GET cacheable');
 });

@@ -14,6 +14,9 @@ function render() {
   if (!chatOpen) {
     chatComposerFocused = false;
     document.body.classList.remove('chat-keyboard');
+    // Chat chhodte hi focus chhodo, warna iOS accessory bar (^ v ✓) footer
+    // ke upar aadhi chipki reh jati hai.
+    if (document.activeElement?.id === 'chat-input') document.activeElement.blur();
   }
   syncChatViewport();
   let body = '';

@@ -1,4 +1,4 @@
-import { APP_VERSION } from './core.js';
+import { APP_VERSION, turnstileConfigured } from './core.js';
 import { emailResetConfigured, googleConfigured } from './users.js';
 import { vapidConfigured } from './webpush.js';
 
@@ -14,6 +14,8 @@ export const appConfig = (env) => ({
   google_login: googleConfigured(env),
   email_reset: emailResetConfigured(env),
   android_drive_url: androidDriveUrl(env),
+  turnstile: turnstileConfigured(env),
+  turnstile_site_key: turnstileConfigured(env) ? String(env.TURNSTILE_SITE_KEY).trim() : '',
   web_push: vapidConfigured(env),
   vapid_public_key: vapidConfigured(env) ? String(env.VAPID_PUBLIC_KEY).trim() : '',
 });

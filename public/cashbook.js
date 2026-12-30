@@ -58,14 +58,46 @@ function cashSummaryLocal(entries, opening) {
 function mergeCashPending(detail) {
   if (!detail) return detail;
   const serverUuids = new Set(detail.entries.map((e) => e.client_uuid).filter(Boolean));
-  const pending = state.pending.filter((x) => x.kind === 'cashbook'
+  const allPending = state.pending.filter((x) => x.kind === 'cashbook'
     && x.list_id === detail.cashbook.id && !serverUuids.has(x.client_uuid));
-  if (!pending.length) return detail;
-  const entries = [...pending.map((x) => ({ ...x.entry, pending: true })), ...detail.entries]
+  if (!allPending.length) return detail;
+  const q = state.cashSearch.trim().toLowerCase();
+  const visible = allPending.filter((x) => (!state.cashDateFilter || x.entry.entry_date === state.cashDateFilter)
+    && (!q || (x.entry.note || '').toLowerCase().includes(q)
+      || String(x.entry.amount_paise / 100).includes(q)
+      || (x.entry.creator_name || '').toLowerCase().includes(q)));
+  const entries = [...visible.map((x) => ({ ...x.entry, pending: true })), ...detail.entries]
     .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || (b.created_at || 0) - (a.created_at || 0));
-  return { ...detail, entries, summary: cashSummaryLocal(entries, detail.cashbook.opening_balance_paise) };
+  const summary = { ...detail.summary };
+  const t = cashToday();
+  for (const x of allPending) {
+    const e = x.entry, amt = Number(e.amount_paise || 0), sign = e.type === 'in' ? amt : -amt;
+    if (e.type === 'in') summary.total_in_paise += amt; else summary.total_out_paise += amt;
+    summary.net_balance_paise += sign;
+    if (e.mode === 'online') summary.online_balance_paise += sign; else summary.cash_in_hand_paise += sign;
+    if (e.entry_date === t) {
+      if (e.type === 'in') summary.today_in_paise += amt; else summary.today_out_paise += amt;
+      summary.today_balance_paise += sign;
+    }
+    summary.entry_count += 1;
+  }
+  return { ...detail, entries, summary };
 }
+let cashSearchTimer = null;
+let cashLoadingMore = false;
+const cashDetailPath = (id, { cursor = '' } = {}) => {
+  const params = new URLSearchParams({ today: cashToday(), limit: '60' });
+  if (state.cashSearch.trim()) params.set('q', state.cashSearch.trim());
+  if (state.cashDateFilter) params.set('date', state.cashDateFilter);
+  if (cursor) params.set('cursor', cursor);
+  return `/api/cashbooks/${id}?${params}`;
+};
 async function loadCashbooks(fresh = false) {
+  // Known last/open book ki detail books list ke saath parallel — sequential
+  // 2 round-trip ki jagah ek hi wait.
+  const knownId = state.openCashbookId || state.cashbook?.cashbook?.id || lastCashbookId();
+  const detailPromise = knownId && state.tab === 'cashbook'
+    ? openCashbook(knownId, { fresh }).catch(() => null) : Promise.resolve(null);
   const { cashbooks } = await api(`/api/cashbooks?today=${cashToday()}`, { fresh });
   state.cashbooks = cashbooks;
   if (!cashbooks.length) { state.cashbook = null; rememberCashbook(null); }
@@ -73,18 +105,32 @@ async function loadCashbooks(fresh = false) {
     state.cashbook = null; state.cashReport = null;
   }
   saveSnapshot();
-  if (state.openCashbookId) {
-    const id = state.openCashbookId; state.openCashbookId = null;
-    await openCashbook(cashbooks.some((b) => b.id === id) ? id : defaultCashbook(cashbooks).id);
-  } else if (state.tab === 'cashbook' && !state.cashbook && cashbooks.length) {
-    await openCashbook(defaultCashbook(cashbooks).id);
+  const wantedId = state.openCashbookId
+    || (state.tab === 'cashbook' && cashbooks.length ? defaultCashbook(cashbooks).id : null);
+  state.openCashbookId = null;
+  if (wantedId && cashbooks.some((b) => b.id === wantedId)) {
+    if (knownId === wantedId) await detailPromise;
+    if (state.cashbook?.cashbook?.id !== wantedId) await openCashbook(wantedId, { fresh });
+  } else if (wantedId && cashbooks.length) {
+    await openCashbook(defaultCashbook(cashbooks).id, { fresh });
   }
   return cashbooks;
 }
-async function openCashbook(id, { fresh = false } = {}) {
-  const detail = await api(`/api/cashbooks/${id}?today=${cashToday()}`, { fresh });
+async function openCashbook(id, { fresh = false, append = false } = {}) {
+  const cursor = append ? (state.cashbook?.next_cursor || '') : '';
+  const detail = await api(cashDetailPath(id, { cursor }), { fresh });
+  if (append && state.cashbook?.cashbook?.id === id) {
+    const seen = new Set(state.cashbook.entries.map((e) => e.id));
+    detail.entries = [...state.cashbook.entries, ...detail.entries.filter((e) => !seen.has(e.id))];
+    detail.day_totals = { ...(state.cashbook.day_totals || {}), ...(detail.day_totals || {}) };
+  }
   state.cashbook = detail; rememberCashbook(detail.cashbook.id); saveSnapshot();
   return detail;
+}
+async function reloadCashEntries() {
+  if (!state.cashbook) return;
+  await openCashbook(state.cashbook.cashbook.id, { fresh: true });
+  if (state.tab === 'cashbook') render();
 }
 const cashModeLabel = (m) => m === 'online' ? 'Online' : 'Cash';
 const cashEntryTime = (e) => e.created_at
@@ -141,18 +187,21 @@ function viewCashbook() {
   </div>`;
   if (state.cashbookView === 'reports') return head + viewCashReports(d);
   const q = state.cashSearch.trim().toLowerCase();
-  const dateEntries = state.cashDateFilter
-    ? d.entries.filter((e) => e.entry_date === state.cashDateFilter) : d.entries;
-  const entries = q ? dateEntries.filter((e) => (e.note || '').toLowerCase().includes(q)
-    || String(e.amount_paise / 100).includes(q) || (e.creator_name || '').toLowerCase().includes(q)) : dateEntries;
+  const entries = d.entries; // search/date filter server par, page-wise
   const groups = new Map();
   for (const e of entries) {
     if (!groups.has(e.entry_date)) groups.set(e.entry_date, []);
     groups.get(e.entry_date).push(e);
   }
   const dayHtml = [...groups.entries()].map(([date, rows]) => {
-    const totalOut = rows.filter((e) => e.type === 'out').reduce((a, e) => a + e.amount_paise, 0);
-    const totalIn = rows.filter((e) => e.type === 'in').reduce((a, e) => a + e.amount_paise, 0);
+    const serverDay = d.day_totals?.[date];
+    const pendingRows = rows.filter((e) => e.pending);
+    const totalOut = (serverDay ? serverDay.total_out_paise
+      : rows.filter((e) => e.type === 'out').reduce((a, e) => a + e.amount_paise, 0))
+      + pendingRows.filter((e) => e.type === 'out').reduce((a, e) => a + e.amount_paise, 0);
+    const totalIn = (serverDay ? serverDay.total_in_paise
+      : rows.filter((e) => e.type === 'in').reduce((a, e) => a + e.amount_paise, 0))
+      + pendingRows.filter((e) => e.type === 'in').reduce((a, e) => a + e.amount_paise, 0);
     const isToday = date === cashToday();
     return `<div class="cash-dayhead">
         <span class="cash-day-label"><small>${isToday ? "Today's Entries" : 'Entries'}</small><b>${fmtDate(date)}</b></span>
@@ -186,6 +235,8 @@ function viewCashbook() {
       <b>No entries on this date</b><p>Tap Show all to see every entry.</p></div>`
       : `<div class="cash-empty"><div class="cash-empty-art" aria-hidden="true"><span>📋</span><i>₹</i></div>
       <b>Hello! Let's make today's entries</b><p>Add your first entry below.</p></div>`}
+    ${d.has_more ? `<button type="button" class="btn secondary cash-load-more" id="cash-load-more"
+      ${cashLoadingMore ? 'disabled aria-busy="true"' : ''}>${cashLoadingMore ? 'Loading…' : 'Load more entries'}</button>` : ''}
     <div class="cash-inout-spacer" aria-hidden="true"></div>
     <div class="cash-inout-bar">
       <button type="button" class="cash-reports-btn" id="cash-open-reports" aria-label="Open reports">📊&nbsp; Reports</button>
@@ -280,7 +331,7 @@ function viewCashReports(d) {
         <span aria-hidden="true">⇩</span> Download report</button>
     </div>`;
 }
-async function loadCashReport({ renderAfter = false } = {}) {
+async function loadCashReport({ renderAfter = false, includeEntries = false } = {}) {
   const { from, to } = cashReportRange();
   if (!from || !to || from > to) { toast('Choose a valid date range'); return null; }
   const bookId = state.cashbook.cashbook.id;
@@ -291,7 +342,7 @@ async function loadCashReport({ renderAfter = false } = {}) {
   state.cashReportError = '';
   if (renderAfter) render();
   try {
-    const { report } = await api(`/api/cashbooks/${bookId}/report?from=${from}&to=${to}`);
+    const { report } = await api(`/api/cashbooks/${bookId}/report?from=${from}&to=${to}${includeEntries ? '&entries=1' : ''}`);
     if (state.cashReportKey !== key || state.cashbook?.cashbook?.id !== bookId) return null;
     state.cashReport = report;
     return report;
@@ -354,7 +405,10 @@ async function openCashPdf() {
   if (win) { try { win.document.write('<!doctype html><title>SabkaSplit Cashbook PDF</title><p style="font-family:system-ui;padding:24px">Making PDF report…</p>'); win.document.close(); } catch {} }
   try {
     const { from, to } = cashReportRange();
-    const report = (state.cashReportKey === cashReportKeyFor(state.cashbook.cashbook.id, from, to) && state.cashReport) || await loadCashReport();
+    let report = (state.cashReportKey === cashReportKeyFor(state.cashbook.cashbook.id, from, to) && state.cashReport) || null;
+    if (!report || (report.entry_count > 0 && !(report.entries || []).length)) {
+      report = await loadCashReport({ includeEntries: true });
+    }
     if (!report) { if (win && !win.closed) win.close(); return; }
     await loadPdf();
     const bytes = window.TKPDF.buildCashbookPdfBytes({
@@ -418,7 +472,7 @@ function openNewCashbookSheet() {
         body: { name, opening_balance_paise: opening, friend_ids: [...chosen] } });
       closeSheet(); toast(`Cash book "${cashbook.name}" created ✓`);
       state.tab = 'cashbook'; state.cashbookView = 'home'; state.cashReport = null; state.cashReportKey = ''; state.cashDateFilter = '';
-      await loadCashbooks(true); await openCashbook(cashbook.id, { fresh: true }); render();
+      await Promise.all([loadCashbooks(true), openCashbook(cashbook.id, { fresh: true })]); render();
     } catch (err) { restore(); toast(err.message); }
   };
 }
@@ -549,7 +603,7 @@ function openCashEntrySheet(type = 'in', existing = null) {
       try {
         await api(`/api/cashbooks/${book.id}/entries/${existing.id}`, { method: 'DELETE', body: {} });
         invalidateCashReport(); closeSheet(); toast('Entry deleted');
-        await openCashbook(book.id, { fresh: true }); await loadCashbooks(true); render();
+        await Promise.all([openCashbook(book.id, { fresh: true }), loadCashbooks(true)]); render();
       } catch (e) { toast(e.message); }
     };
     document.getElementById('cash-save').onclick = async (e) => {
@@ -580,7 +634,7 @@ function openCashEntrySheet(type = 'in', existing = null) {
           toast(draft.type === 'in' ? 'Cash IN saved ✓' : 'Cash OUT saved ✓');
         }
         invalidateCashReport(); closeSheet();
-        if (isOnline()) { await openCashbook(book.id, { fresh: true }); await loadCashbooks(true); }
+        if (isOnline()) { await Promise.all([openCashbook(book.id, { fresh: true }), loadCashbooks(true)]); }
         render();
       } catch (err) { restore(); toast(err.message); }
     };
@@ -630,24 +684,43 @@ function openCashInviteSheet() {
   const b = state.cashbook?.cashbook;
   if (!b) return;
   const link = `${location.origin}/join/${b.invite_token}`;
-  const shareText = `Join the "${b.name}" cash book on SabkaSplit. Invite link: ${link}`;
+  const expiry = inviteExpiryInfo(b.invite_expires_at);
+  const shareText = `Join the "${b.name}" cash book on SabkaSplit. Invite link (valid 72 hours): ${link}`;
   sheet(`<div class="sheethead"><button class="round" id="sheet-x" aria-label="Close">✕</button>
       <div class="title">Invite people</div><span></span></div>
     <div class="invite-hero"><span class="listbadge invite-list-badge">📒</span>
       <span class="invite-hero-main"><b>${esc(b.name)}</b>
-      <small>Anyone with this link or QR can create an account and join this cash book.</small></span></div>
+      <small>Anyone with this link or QR can create an account and join this cash book. ${esc(expiry.label)}</small></span></div>
     <div class="qrbox invite-qr" data-qr="${esc(link)}">${qrSvg(link)}</div>
     <div class="invite-link-strip"><input readonly value="${esc(link)}" id="cash-invite-link" aria-label="Invite link"></div>
     <div class="invite-actions">
-      <button class="btn invite-copy-btn" id="cash-copy-invite">Copy link</button>
-      <a class="btn secondary invite-whatsapp-btn" target="_blank" rel="noopener"
-        href="https://wa.me/?text=${encodeURIComponent(shareText)}">WhatsApp</a>
+      <button class="btn invite-copy-btn" id="cash-copy-invite" ${expiry.expired ? 'disabled' : ''}>Copy link</button>
+      ${expiry.expired
+        ? '<button class="btn secondary invite-whatsapp-btn" disabled>WhatsApp</button>'
+        : `<a class="btn secondary invite-whatsapp-btn" target="_blank" rel="noopener"
+        href="https://wa.me/?text=${encodeURIComponent(shareText)}">WhatsApp</a>`}
     </div>
-    <p class="muted invite-note">Share it only with your people.</p>`);
+    <p class="muted invite-note">${expiry.expired && b.owner_id !== state.me.id
+      ? 'Ask the cash book creator to make a new invite link.'
+      : 'Share it only with your people.'}</p>
+    ${b.owner_id === state.me.id ? `<button type="button" class="invite-rotate" id="cash-rotate-invite">${expiry.expired ? 'Create a new link (valid 72 hours)' : 'Disable old link, make a new one'}</button>` : ''}`);
   document.getElementById('sheet-x').onclick = closeSheet;
   document.getElementById('cash-copy-invite').onclick = async () => {
     try { await navigator.clipboard.writeText(link); toast('Link copied'); }
     catch { document.getElementById('cash-invite-link').select(); toast('Link selected — copy it'); }
+  };
+  const cashRot = document.getElementById('cash-rotate-invite');
+  if (cashRot) cashRot.onclick = async () => {
+    if (!await confirmDialog({ title: 'Make a new invite link?',
+      body: 'The old invite link will stop working.', confirmLabel: 'New link', danger: true })) return;
+    try {
+      const rotated = await api(`/api/lists/${b.id}/invite/rotate`, { method: 'POST', body: {} });
+      b.invite_token = rotated.invite_token;
+      b.invite_expires_at = rotated.invite_expires_at;
+      const listed = (state.cashbooks || []).find((x) => x.id === b.id);
+      if (listed) { listed.invite_token = rotated.invite_token; listed.invite_expires_at = rotated.invite_expires_at; }
+      openCashInviteSheet(); toast('New link created');
+    } catch (e) { toast(e.message); }
   };
 }
 function openCashBookMenu() {
@@ -682,7 +755,7 @@ function openCashBookMenu() {
     try {
       await api(`/api/cashbooks/${b.id}`, { method: 'PATCH', body: { name, opening_balance_paise: opening } });
       invalidateCashReport(); closeSheet(); toast('Cash book settings saved ✓');
-      await openCashbook(b.id, { fresh: true }); await loadCashbooks(true); render();
+      await Promise.all([openCashbook(b.id, { fresh: true }), loadCashbooks(true)]); render();
     } catch (err) { restore(); toast(err.message); }
   };
   const del = document.getElementById('cb-delete-book');
@@ -718,7 +791,6 @@ function bindCashbook() {
   on('cash-book-switch', openCashbookSwitcher);
   on('cash-menu-btn', openCashBookMenu);
   on('cash-summary-toggle', () => { state.cashSummaryOpen = !state.cashSummaryOpen; render(); });
-  on('cash-date-filter-clear', () => { state.cashDateFilter = ''; render(); });
   on('cash-report-filter', openCashReportFilters);
   on('cash-report-details-toggle', () => { state.cashReportDetailsOpen = !state.cashReportDetailsOpen; render(); });
   on('cash-report-retry', () => {
@@ -731,26 +803,50 @@ function bindCashbook() {
   const cashTo = document.getElementById('cash-to');
   if (cashFrom) cashFrom.onchange = () => setCashReportRange(cashFrom.value, state.cashTo || cashToday());
   if (cashTo) cashTo.onchange = () => setCashReportRange(state.cashFrom || cashMonthStart(), cashTo.value);
-  $app.querySelectorAll('[data-cash-report-day]').forEach((el) => el.onclick = () => {
+  $app.querySelectorAll('[data-cash-report-day]').forEach((el) => el.onclick = async () => {
     state.cashDateFilter = el.dataset.cashReportDay;
     state.cashSearch = '';
     state.cashbookView = 'home';
     render();
+    try { await reloadCashEntries(); } catch (e) { toast(e.message); }
   });
   ensureCashReportLoaded();
   on('cash-open-reports', () => { state.cashbookView = 'reports'; render(); });
-  on('cash-open-entries', () => { state.cashbookView = 'home'; state.cashDateFilter = ''; render(); });
+  on('cash-open-entries', async () => {
+    const hadFilter = !!state.cashDateFilter;
+    state.cashbookView = 'home'; state.cashDateFilter = ''; render();
+    if (hadFilter) { try { await reloadCashEntries(); } catch (e) { toast(e.message); } }
+  });
   on('cash-add-in', () => openCashEntrySheet('in'));
   on('cash-add-out', () => openCashEntrySheet('out'));
   const search = document.getElementById('cash-search');
   if (search) search.oninput = () => {
     state.cashSearch = search.value;
-    const pos = search.selectionStart;
-    render();
-    const again = document.getElementById('cash-search');
-    if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+    // Har keystroke par full render/network nahi: 300ms ruk kar server search.
+    clearTimeout(cashSearchTimer);
+    cashSearchTimer = setTimeout(async () => {
+      const pos = document.getElementById('cash-search')?.selectionStart;
+      try { await reloadCashEntries(); } catch (e) { toast(e.message); }
+      const again = document.getElementById('cash-search');
+      if (again && state.cashSearch) { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} }
+    }, 300);
   };
-  on('cash-search-clear', () => { state.cashSearch = ''; render(); document.getElementById('cash-search')?.focus(); });
+  on('cash-search-clear', async () => {
+    state.cashSearch = ''; render();
+    try { await reloadCashEntries(); } catch (e) { toast(e.message); }
+    document.getElementById('cash-search')?.focus();
+  });
+  on('cash-date-filter-clear', async () => {
+    state.cashDateFilter = ''; render();
+    try { await reloadCashEntries(); } catch (e) { toast(e.message); }
+  });
+  on('cash-load-more', async () => {
+    if (cashLoadingMore || !state.cashbook?.has_more) return;
+    cashLoadingMore = true; render();
+    try { await openCashbook(state.cashbook.cashbook.id, { append: true }); }
+    catch (e) { toast(e.message); }
+    cashLoadingMore = false; render();
+  });
   $app.querySelectorAll('[data-cash-entry]').forEach((el) => el.onclick = () => {
     const entry = mergeCashPending(state.cashbook).entries.find((x) => x.id === el.dataset.cashEntry);
     if (entry) openCashEntrySheet(entry.type, entry);

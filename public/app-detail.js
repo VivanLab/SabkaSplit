@@ -254,6 +254,14 @@ async function openPdfReport() {
   }
 }
 
+// Invite link 72 ghante valid: expiry saaf dikhao, expire ho to copy/QR band.
+function inviteExpiryInfo(expiresAt) {
+  const exp = Number(expiresAt || 0);
+  if (!exp || exp <= Date.now()) return { expired: true, label: 'This invite link has expired.' };
+  const when = new Date(exp).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  return { expired: false, label: `This link works for 72 hours, until ${when}.` };
+}
+
 function openInviteSheet() {
   const d = state.list;
   const link = `${location.origin}/join/${d.list.invite_token}`;
@@ -261,25 +269,30 @@ function openInviteSheet() {
   const balanceText = myNet === 0 ? 'My balance in this list is settled.'
     : myNet > 0 ? `My balance in this list: I am owed ${rs(myNet)}.`
       : `My balance in this list: I owe ${rs(myNet)}.`;
-  const shareText = `Join "${d.list.name}" on SabkaSplit. ${balanceText} Invite link: ${link}`;
+  const expiry = inviteExpiryInfo(d.list.invite_expires_at);
+  const shareText = `Join "${d.list.name}" on SabkaSplit. ${balanceText} Invite link (valid 72 hours): ${link}`;
   sheet(`
     <div class="sheethead"><button class="round" id="sheet-x">✕</button>
       <div class="title">Invite people</div><span></span></div>
     <div class="invite-hero">${listBadge(d.list, 'invite-list-badge')}
       <span class="invite-hero-main"><b>${esc(d.list.name)}</b>
-      <small>Anyone with this link or QR can create an account and join this list.</small></span></div>
+      <small>Anyone with this link or QR can create an account and join this list. ${esc(expiry.label)}</small></span></div>
     <div class="qrbox invite-qr" data-qr="${esc(link)}">${qrSvg(link)}</div>
     <div class="invite-link-strip">
       <svg class="invite-link-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11 5.9"/><path d="M14 10a5 5 0 0 0-7.1 0L4.5 12.4a5 5 0 0 0 7.1 7.1L13 18.1"/></svg>
       <input readonly value="${esc(link)}" id="invite-link" aria-label="Invite link">
     </div>
     <div class="invite-actions">
-      <button class="btn invite-copy-btn" id="copy-invite">Copy link</button>
-      <a class="btn secondary invite-whatsapp-btn" target="_blank" rel="noopener"
-         href="https://wa.me/?text=${encodeURIComponent(shareText)}">WhatsApp</a>
+      <button class="btn invite-copy-btn" id="copy-invite" ${expiry.expired ? 'disabled' : ''}>Copy link</button>
+      ${expiry.expired
+        ? '<button class="btn secondary invite-whatsapp-btn" disabled>WhatsApp</button>'
+        : `<a class="btn secondary invite-whatsapp-btn" target="_blank" rel="noopener"
+         href="https://wa.me/?text=${encodeURIComponent(shareText)}">WhatsApp</a>`}
     </div>
-    <p class="muted invite-note">Share it only with your people.</p>
-    ${d.list.owner_id === state.me.id ? '<button type="button" class="invite-rotate" id="rotate-invite">Disable old link, make a new one</button>' : ''}
+    <p class="muted invite-note">${expiry.expired && d.list.owner_id !== state.me.id
+      ? 'Ask the list creator to make a new invite link.'
+      : 'Share it only with your people.'}</p>
+    ${d.list.owner_id === state.me.id ? `<button type="button" class="invite-rotate" id="rotate-invite">${expiry.expired ? 'Create a new link (valid 72 hours)' : 'Disable old link, make a new one'}</button>` : ''}
   `);
   document.getElementById('sheet-x').onclick = closeSheet;
   document.getElementById('copy-invite').onclick = async () => {
@@ -291,8 +304,9 @@ function openInviteSheet() {
     if (!await confirmDialog({ title: 'Make a new invite link?',
       body: 'The old invite link will stop working.', confirmLabel: 'New link', danger: true })) return;
     try {
-      const { invite_token } = await api(`/api/lists/${d.list.id}/invite/rotate`, { method: 'POST', body: {} });
-      state.list.list.invite_token = invite_token;
+      const rotated = await api(`/api/lists/${d.list.id}/invite/rotate`, { method: 'POST', body: {} });
+      state.list.list.invite_token = rotated.invite_token;
+      state.list.list.invite_expires_at = rotated.invite_expires_at;
       openInviteSheet(); toast('New link created');
     } catch (e) { toast(e.message); }
   };

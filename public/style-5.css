@@ -375,3 +375,7 @@
 .other-settlement-row strong{white-space:nowrap;font-variant-numeric:tabular-nums}
 .other-settlement-meta{grid-column:1/-1;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 
+
+
+/* ss-v1.12.64 local: cashbook pagination */
+.cash-load-more{display:block;width:calc(100% - 24px);margin:10px 12px 0;min-height:42px}

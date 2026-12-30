@@ -1,5 +1,5 @@
-import { cashBooks, cashEntries, cashEntryShape, cashPhotoInsert, cashReport, cashSummary, validCashDate, validateCashEntry } from './books.js';
-import { bad, json, now, parsePhoto, randomToken, rateLimit, uid } from './core.js';
+import { cashBooks, cashEntriesPage, cashEntryShape, cashPhotoInsert, cashReportSql, cashSummarySql, validCashDate, validateCashEntry } from './books.js';
+import { INVITE_TTL_MS, bad, json, now, parsePhoto, randomToken, rateLimit, uid } from './core.js';
 import { listMembers, logHistory, makeFriends, requireMember } from './users.js';
 
 export async function handleCashbookRoutes({ request, env, url, ctx, path, method, body, me }) {
@@ -24,8 +24,8 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
     }
     const id = uid(), inviteToken = randomToken(18), t = now();
     await env.DB.batch([
-      env.DB.prepare(`INSERT INTO lists (id, name, owner_id, invite_token, created_at, icon, color, kind, opening_balance_paise)
-        VALUES (?, ?, ?, ?, ?, '📒', '#1769c2', 'cashbook', ?)`).bind(id, name, me.id, inviteToken, t, opening),
+      env.DB.prepare(`INSERT INTO lists (id, name, owner_id, invite_token, invite_expires_at, created_at, icon, color, kind, opening_balance_paise)
+        VALUES (?, ?, ?, ?, ?, ?, '📒', '#1769c2', 'cashbook', ?)`).bind(id, name, me.id, inviteToken, t + INVITE_TTL_MS, t, opening),
       env.DB.prepare('INSERT INTO list_members (list_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)').bind(id, me.id, 'owner', t),
       ...friends.map((f) => env.DB.prepare('INSERT INTO list_members (list_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)').bind(id, f.id, 'member', t)),
     ]);
@@ -44,16 +44,18 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
     const today = validCashDate(url.searchParams.get('today') || '')
       ? url.searchParams.get('today') : new Date().toISOString().slice(0, 10);
     if (sub === '' && method === 'GET') {
-      const [members, entries] = await Promise.all([
-        listMembers(env, bookId), cashEntries(env, bookId)]);
-      const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
-      const filtered = q ? entries.filter((e) => e.note.toLowerCase().includes(q)
-        || String(e.amount_paise / 100).includes(q) || e.creator_name.toLowerCase().includes(q)) : entries;
+      const q = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 100);
+      const date = validCashDate(url.searchParams.get('date') || '') ? url.searchParams.get('date') : '';
+      const [members, page, summary] = await Promise.all([
+        listMembers(env, bookId),
+        cashEntriesPage(env, bookId, { limit: url.searchParams.get('limit'), cursor: url.searchParams.get('cursor') || '', q, date }),
+        cashSummarySql(env, bookId, book.opening_balance_paise, today)]);
       return json({
-        cashbook: { id: book.id, name: book.name, owner_id: book.owner_id, invite_token: book.invite_token,
+        cashbook: { id: book.id, name: book.name, owner_id: book.owner_id, invite_token: book.invite_token, invite_expires_at: book.invite_expires_at || null,
           icon: book.icon || '📒', color: book.color || '#1769c2', kind: 'cashbook',
           opening_balance_paise: Number(book.opening_balance_paise || 0) },
-        members, entries: filtered, summary: cashSummary(entries, book.opening_balance_paise, today),
+        members, entries: page.entries, day_totals: page.day_totals,
+        has_more: page.has_more, next_cursor: page.next_cursor, summary,
       });
     }
     if (sub === '' && method === 'PATCH') {
@@ -89,8 +91,9 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
       const from = url.searchParams.get('from') || today.slice(0, 8) + '01';
       const to = url.searchParams.get('to') || today;
       if (!validCashDate(from) || !validCashDate(to) || from > to) return bad('Choose a valid date range');
-      const entries = await cashEntries(env, bookId);
-      return json({ report: cashReport(entries, book.opening_balance_paise, from, to) });
+      const report = await cashReportSql(env, bookId, book.opening_balance_paise, from, to,
+        url.searchParams.get('entries') === '1');
+      return json({ report });
     }
     if (sub === '/entries' && method === 'POST') {
       const v = validateCashEntry(body);

@@ -192,7 +192,7 @@ body.chat-mode .chat-composer{margin-bottom:calc(8px + env(safe-area-inset-botto
 /* Keyboard open: home-indicator safe-area composer ke neeche dobara mat jodo,
    warna iOS accessory bar ke upar khali gap dikhta hai. Keyboard band hote
    hi upar wala safe-area margin wapas aa jata hai. */
-body.chat-mode.chat-keyboard .chat-composer{margin-bottom:4px}
+body.chat-mode.chat-keyboard .chat-composer{margin-bottom:0}
 .push-actions{display:flex;gap:6px;flex:none}
 body.chat-keyboard .chat-messages{padding-bottom:12px}
 @media (orientation:landscape) and (max-height:600px) and (pointer:coarse){
@@ -735,9 +735,7 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 .cash-report-entries:active,.cash-report-download:active{transform:scale(.985)}
 @media (max-width:360px){.cash-report-download-bar{gap:8px}.cash-report-entries,.cash-report-download{font-size:14px;padding-inline:4px}}
 
-/* ss-v1.12.61 local: cashbook header/search smaller; report filter and
-   footer actions inside viewport. Sticky head already bleeds to viewport
-   edges (margin-inline:-12px), so children must not bleed again. */
+/* cashbook header/search compact; sticky head bleeds, children must not */
 .stickyhead.cash-sticky{margin-inline:-12px}
 .stickyhead.cash-sticky .cash-blue-head{margin:0;padding:calc(8px + env(safe-area-inset-top)) 12px 9px}
 .stickyhead.cash-sticky .cash-topline{gap:8px}

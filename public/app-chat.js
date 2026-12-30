@@ -771,20 +771,26 @@ function bindChatComposer() {
     // hat jata tha aur iOS keyboard band kar deta tha. Sirf footer hide;
     // asli height visualViewport resize par sync hogi.
   };
-  input.addEventListener('touchstart', hideFooterForKeyboard, { passive: true });
-  input.addEventListener('pointerdown', hideFooterForKeyboard);
+  // Touch/pointer par layout bilkul mat badlo: composer ungli ke neeche se
+  // hilta tha aur iOS pehla tap aadha (sirf accessory bar) kholta tha.
+  // Ek tap = seedha focus, keyboard pura; class sirf focus par.
   input.onfocus = () => {
     hideFooterForKeyboard();
-    setTimeout(() => drawChatMessages({ scrollBottom: true }), 80);
+    requestAnimationFrame(syncChatViewport);
+    setTimeout(() => { syncChatViewport(); drawChatMessages({ scrollBottom: true }); }, 80);
+    setTimeout(syncChatViewport, 320);
   };
   input.onblur = () => {
     clearTimeout(chatBlurTimer);
     chatBlurTimer = setTimeout(() => {
       // Send/reply render ke baad focus turant wapas aa sakta hai; tab footer
       // ek pal ke liye keyboard ke upar flash nahi karega.
-      if (document.activeElement?.id !== 'chat-input') chatComposerFocused = false;
+      if (document.activeElement?.id !== 'chat-input') {
+        chatComposerFocused = false;
+        document.body.classList.remove('chat-keyboard');
+      }
       syncChatViewport();
-    }, 350);
+    }, 120);
   };
   // Enter sirf nayi line banayega; message sirf send button se jayega.
   send.onclick = () => sendChatMessage(input.value, send);

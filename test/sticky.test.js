@@ -30,8 +30,8 @@ test('sticky: css position/top/safe-area/z-index sheets-footer ke neeche', () =>
   assert.ok(css.includes('backdrop-filter:blur(14px)'));
   assert.ok(css.includes('.list-sticky .menu{top:calc(100% + 4px)'));
 });
-test('sticky: version ss-v1.12.61', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.61'"));
+test('sticky: version ss-v1.12.64', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.64'"));
 });
 test('sticky shell: page band, sirf beech ka content scroll', () => {
   assert.ok(css.includes('html,body{height:100%;overflow:hidden}'));
@@ -62,6 +62,15 @@ test('chat keyboard: shell visible viewport se align, header top par rehta hai',
   assert.ok(app.includes('vv.offsetTop') && app.includes('vv.height > 200'));
   assert.ok(css.includes('body.chat-mode .chat-composer{position:static;left:auto;transform:none;width:auto;flex:none;margin-top:8px}'));
   // Keyboard open: safe-area dobara nahi, accessory bar ke upar gap nahi.
-  assert.ok(css.includes('body.chat-mode.chat-keyboard .chat-composer{margin-bottom:4px}'));
+  assert.ok(css.includes('body.chat-mode.chat-keyboard .chat-composer{margin-bottom:0}'));
   assert.ok(css.includes('body.chat-mode .chat-composer{margin-bottom:calc(8px + env(safe-area-inset-bottom))}'));
+});
+
+test('chat keyboard: ek tap pura keyboard, aadha overlap nahi', () => {
+  const bind = app.slice(app.indexOf('function bindChatComposer()'), app.indexOf('function updateChatBadgesDom()'));
+  assert.ok(!bind.includes("addEventListener('touchstart'"), 'touch par layout shift nahi');
+  assert.ok(!bind.includes("addEventListener('pointerdown'"), 'pointer par layout shift nahi');
+  assert.ok(bind.includes('requestAnimationFrame(syncChatViewport)'));
+  assert.ok(bind.includes("classList.remove('chat-keyboard')"), 'blur par keyboard class saaf');
+  assert.ok(app.includes("document.activeElement.blur()"), 'chat chhodne par accessory bar saaf');
 });

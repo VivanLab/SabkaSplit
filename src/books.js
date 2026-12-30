@@ -160,6 +160,112 @@ export function cashSummary(entries, openingPaise, today) {
     entry_count: entries.length,
   };
 }
+export async function cashSummarySql(env, listId, openingPaise, today) {
+  const r = await env.DB.prepare(
+    `SELECT COUNT(*) AS entry_count,
+       COALESCE(SUM(CASE WHEN type='in' THEN amount_paise ELSE 0 END),0) AS total_in_paise,
+       COALESCE(SUM(CASE WHEN type='out' THEN amount_paise ELSE 0 END),0) AS total_out_paise,
+       COALESCE(SUM(CASE WHEN type='in' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS cash_in_paise,
+       COALESCE(SUM(CASE WHEN type='out' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS cash_out_paise,
+       COALESCE(SUM(CASE WHEN entry_date=? AND type='in' THEN amount_paise ELSE 0 END),0) AS today_in_paise,
+       COALESCE(SUM(CASE WHEN entry_date=? AND type='out' THEN amount_paise ELSE 0 END),0) AS today_out_paise
+     FROM cash_entries WHERE list_id=? AND deleted_at IS NULL`).bind(today, today, listId).first();
+  const opening = Number(openingPaise || 0);
+  const totalIn = Number(r?.total_in_paise || 0), totalOut = Number(r?.total_out_paise || 0);
+  const cashIn = Number(r?.cash_in_paise || 0), cashOut = Number(r?.cash_out_paise || 0);
+  const todayIn = Number(r?.today_in_paise || 0), todayOut = Number(r?.today_out_paise || 0);
+  return { opening_balance_paise: opening, total_in_paise: totalIn, total_out_paise: totalOut,
+    net_balance_paise: opening + totalIn - totalOut,
+    cash_in_hand_paise: opening + cashIn - cashOut,
+    online_balance_paise: (totalIn - cashIn) - (totalOut - cashOut),
+    today_in_paise: todayIn, today_out_paise: todayOut,
+    today_balance_paise: todayIn - todayOut, entry_count: Number(r?.entry_count || 0) };
+}
+const cashLike = (q) => '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+function cashFilterSql({ q = '', date = '' } = {}) {
+  const where = ['ce.list_id = ?', 'ce.deleted_at IS NULL'];
+  const params = [];
+  if (date) { where.push('ce.entry_date = ?'); params.push(date); }
+  if (q) {
+    where.push(`(LOWER(ce.note) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(u.name,'')) LIKE ? ESCAPE '\\'
+      OR CAST(ce.amount_paise / 100.0 AS TEXT) LIKE ? ESCAPE '\\')`);
+    const like = cashLike(q); params.push(like, like, like);
+  }
+  return { where: where.join(' AND '), params };
+}
+export async function cashEntriesPage(env, listId, { limit = 60, cursor = '', q = '', date = '' } = {}) {
+  const size = Math.min(200, Math.max(1, Number(limit) || 60));
+  const f = cashFilterSql({ q, date });
+  const params = [listId, ...f.params];
+  let cursorSql = '';
+  const parts = String(cursor || '').split('|');
+  if (parts.length === 3 && validCashDate(parts[0]) && Number.isFinite(Number(parts[1])) && parts[2]) {
+    cursorSql = ` AND (ce.entry_date < ? OR (ce.entry_date = ? AND ce.created_at < ?)
+      OR (ce.entry_date = ? AND ce.created_at = ? AND ce.id < ?))`;
+    params.push(parts[0], parts[0], Number(parts[1]), parts[0], Number(parts[1]), parts[2]);
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT ce.*, u.name AS creator_name, p.mime AS photo_mime
+     FROM cash_entries ce LEFT JOIN users u ON u.id = ce.created_by
+     LEFT JOIN cash_entry_photos p ON p.entry_id = ce.id
+     WHERE ${f.where}${cursorSql}
+     ORDER BY ce.entry_date DESC, ce.created_at DESC, ce.id DESC LIMIT ?`)
+    .bind(...params, size + 1).all();
+  const hasMore = results.length > size;
+  const page = hasMore ? results.slice(0, size) : results;
+  const entries = page.map(cashEntryShape);
+  const dates = [...new Set(entries.map((e) => e.entry_date))];
+  let dayTotals = {};
+  if (dates.length) {
+    const df = cashFilterSql({ q, date });
+    const ph = dates.map(() => '?').join(',');
+    const grouped = await env.DB.prepare(
+      `SELECT ce.entry_date AS date,
+         COALESCE(SUM(CASE WHEN ce.type='in' THEN ce.amount_paise ELSE 0 END),0) AS total_in_paise,
+         COALESCE(SUM(CASE WHEN ce.type='out' THEN ce.amount_paise ELSE 0 END),0) AS total_out_paise,
+         COUNT(*) AS entry_count
+       FROM cash_entries ce LEFT JOIN users u ON u.id = ce.created_by
+       WHERE ${df.where} AND ce.entry_date IN (${ph}) GROUP BY ce.entry_date`)
+      .bind(listId, ...df.params, ...dates).all();
+    dayTotals = Object.fromEntries(grouped.results.map((d) => [d.date, {
+      total_in_paise: Number(d.total_in_paise || 0), total_out_paise: Number(d.total_out_paise || 0),
+      entry_count: Number(d.entry_count || 0) }]));
+  }
+  const last = entries[entries.length - 1];
+  return { entries, day_totals: dayTotals, has_more: hasMore,
+    next_cursor: hasMore && last ? `${last.entry_date}|${last.created_at}|${last.id}` : null };
+}
+export async function cashReportSql(env, listId, openingPaise, from, to, includeEntries = false) {
+  const [before, grouped, rows] = await Promise.all([
+    env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN type='in' THEN amount_paise ELSE -amount_paise END),0) AS net
+      FROM cash_entries WHERE list_id=? AND deleted_at IS NULL AND entry_date < ?`).bind(listId, from).first(),
+    env.DB.prepare(`SELECT entry_date AS date,
+        COALESCE(SUM(CASE WHEN type='in' THEN amount_paise ELSE 0 END),0) AS total_in_paise,
+        COALESCE(SUM(CASE WHEN type='out' THEN amount_paise ELSE 0 END),0) AS total_out_paise,
+        COUNT(*) AS entry_count
+      FROM cash_entries WHERE list_id=? AND deleted_at IS NULL AND entry_date BETWEEN ? AND ?
+      GROUP BY entry_date ORDER BY entry_date ASC`).bind(listId, from, to).all(),
+    includeEntries ? env.DB.prepare(
+      `SELECT ce.*, u.name AS creator_name, p.mime AS photo_mime FROM cash_entries ce
+       LEFT JOIN users u ON u.id=ce.created_by LEFT JOIN cash_entry_photos p ON p.entry_id=ce.id
+       WHERE ce.list_id=? AND ce.deleted_at IS NULL AND ce.entry_date BETWEEN ? AND ?
+       ORDER BY ce.entry_date DESC, ce.created_at DESC, ce.id DESC`).bind(listId, from, to).all()
+      : Promise.resolve({ results: [] }),
+  ]);
+  const opening = Number(openingPaise || 0) + Number(before?.net || 0);
+  let running = opening, totalIn = 0, totalOut = 0, entryCount = 0;
+  const days = grouped.results.map((d) => {
+    const tin = Number(d.total_in_paise || 0), tout = Number(d.total_out_paise || 0);
+    totalIn += tin; totalOut += tout; entryCount += Number(d.entry_count || 0);
+    running += tin - tout;
+    return { date: d.date, total_in_paise: tin, total_out_paise: tout,
+      entry_count: Number(d.entry_count || 0), balance_paise: tin - tout, running_balance_paise: running };
+  }).reverse();
+  return { from, to, opening_balance_paise: opening, total_in_paise: totalIn,
+    total_out_paise: totalOut, net_balance_paise: totalIn - totalOut,
+    closing_balance_paise: opening + totalIn - totalOut, entry_count: entryCount,
+    days, entries: rows.results.map(cashEntryShape) };
+}
 export async function cashEntries(env, listId) {
   const { results } = await env.DB.prepare(
     `SELECT ce.*, u.name AS creator_name, p.mime AS photo_mime
@@ -171,7 +277,7 @@ export async function cashEntries(env, listId) {
 }
 export async function cashBooks(env, userId, today) {
   const { results } = await env.DB.prepare(
-    `SELECT l.id, l.name, l.owner_id, l.invite_token, l.icon, l.color, l.created_at,
+    `SELECT l.id, l.name, l.owner_id, l.invite_token, l.invite_expires_at, l.icon, l.color, l.created_at,
             l.opening_balance_paise,
             (SELECT COUNT(*) FROM list_members m2 WHERE m2.list_id = l.id) AS member_count,
             (SELECT GROUP_CONCAT(name, char(31)) FROM (
@@ -193,7 +299,7 @@ export async function cashBooks(env, userId, today) {
   return results.map((b) => {
     const opening = Number(b.opening_balance_paise || 0);
     return {
-      id: b.id, name: b.name, owner_id: b.owner_id, invite_token: b.invite_token,
+      id: b.id, name: b.name, owner_id: b.owner_id, invite_token: b.invite_token, invite_expires_at: b.invite_expires_at || null,
       icon: b.icon || '📒', color: b.color || '#1769c2', kind: 'cashbook',
       opening_balance_paise: opening, member_count: Number(b.member_count || 0),
       member_names: b.member_names_csv ? b.member_names_csv.split('\x1f') : [],

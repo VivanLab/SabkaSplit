@@ -180,8 +180,8 @@ test('p3 insights/history: summary, category/member bars, History label kept acc
     '.history-timeline .act-card{border-radius:18px}']) assert.ok(css.includes(x), x);
 });
 
-test('p3 version ss-v1.12.61, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.61'"));
+test('p3 version ss-v1.12.64, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.64'"));
   assert.ok(css.includes('ss-v1.12.33 P3 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

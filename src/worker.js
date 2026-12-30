@@ -4,7 +4,8 @@
 //   GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET — Google sign-in ke liye.
 //     Dono set hon tabhi Google button active hota hai; warna frontend
 //     "Google login jald aa raha hai" dikhata hai, toota error kabhi nahi.
-//   TURNSTILE_SECRET (optional) — set ho to signup par bot-check lazmi.
+//   TURNSTILE_SITE_KEY + TURNSTILE_SECRET — dono set hon tabhi signup/login/
+//     recover/forgot par captcha lazmi; ek akela set ho to captcha inactive.
 //   ADMIN_EMAILS — owner-only Admin page ke liye comma-separated login
 //     emails. Secret setting me rakho; code/GitHub me kabhi mat likho.
 //     Set na ho to Admin kisi ko nahi dikhta aur API 403 deti hai.
@@ -52,7 +53,7 @@ export default {
       h.set('x-frame-options', 'DENY');
       h.set('referrer-policy', 'strict-origin-when-cross-origin');
       h.set('permissions-policy', 'camera=(self), microphone=(), geolocation=()');
-      h.set('content-security-policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+      h.set('content-security-policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; worker-src 'self' blob: https://cdn.jsdelivr.net; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
       // Update kabhi stale cache me na atke: SW + HTML hamesha revalidate,
       // versioned JS/CSS (?v=ss-...) lambe samay tak cache ho sakte hain.
       if (url.pathname === '/sw.js') {

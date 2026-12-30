@@ -47,11 +47,14 @@ your own WhatsApp account only when you tap the button.</p>
 We use one essential session cookie to keep you signed in; no marketing cookies.</p>
 <h2>Who can see your data</h2>
 <p>Members of a list can see that list's entries, balances, chat messages and member
-names/usernames/UPI IDs and, for settlement reminders, mobile numbers. Anyone with a list invite link can join that list, so
-share links only with your people; the list owner can rotate the link.
+names/usernames/UPI IDs and, for settlement reminders, mobile numbers. Anyone with a list invite link can join that list while the link is valid
+(invite links expire after 72 hours), so share links only with your people;
+the list owner can make a new link at any time.
 Friend search works by exact username only — there is no public directory.</p>
 <h2>Where data lives</h2>
-<p>Data is stored on Cloudflare (Workers + D1 database) over encrypted connections.
+<p>Sign-in and sign-up forms use Cloudflare Turnstile, a security check that
+helps stop automated abuse; Cloudflare processes browser and network signals
+for that check. Data is stored on Cloudflare (Workers + D1 database) over encrypted connections.
 Backups of the database are kept by the app owner for recovery.</p>
 <h2>Your choices</h2>
 <p>Export all your data anytime from Settings → Export my data.

@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, resetToken: null, menuOpen: false, friends: null, friendSearch: null, cashbooks: null, cashbook: null, openCashbookId: null, cashbookView: 'home', cashSearch: '', cashReport: null, cashFrom: '', cashTo: '', cashReportLoading: false, cashReportError: '', cashReportKey: '', cashReportDetailsOpen: false, cashDateFilter: '', pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', safeChatUnlocked: false, chatLockPending: null, admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.61';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, turnstileSiteKey: '', androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, resetToken: null, menuOpen: false, friends: null, friendSearch: null, cashbooks: null, cashbook: null, openCashbookId: null, cashbookView: 'home', cashSearch: '', cashReport: null, cashFrom: '', cashTo: '', cashReportLoading: false, cashReportError: '', cashReportKey: '', cashReportDetailsOpen: false, cashDateFilter: '', pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', safeChatUnlocked: false, chatLockPending: null, admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'ss-v1.12.64';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -217,7 +217,10 @@ const getInflight = new Map();
 let getCacheGeneration = 0;
 const cloneData = (data) => (window.structuredClone ? structuredClone(data) : JSON.parse(JSON.stringify(data)));
 const isCacheableGet = (path) => path === '/api/lists' || path === '/api/friends' || path === '/api/activity'
-  || /^\/api\/lists\/[A-Za-z0-9-]+$/.test(path);
+  || /^\/api\/lists\/[A-Za-z0-9-]+$/.test(path)
+  || /^\/api\/cashbooks(?:\?|$)/.test(path)
+  || /^\/api\/cashbooks\/[A-Za-z0-9-]+(?:\?(?:today|q|date|cursor|limit)=[^&]*(?:&(?:today|q|date|cursor|limit)=[^&]*)*)?$/.test(path)
+  || /^\/api\/cashbooks\/[A-Za-z0-9-]+\/report\?/.test(path);
 function isGetCacheFresh(path) {
   const hit = getCache.get(path);
   return !!hit && Date.now() - hit.at < GET_CACHE_TTL_MS;
@@ -232,9 +235,11 @@ function invalidateGetCache() {
 async function api(path, opts = {}) {
   const method = opts.method || 'GET';
   const cacheable = method === 'GET' && isCacheableGet(path);
-  if (cacheable && !opts.fresh) {
-    const hit = getCache.get(path);
-    if (hit && Date.now() - hit.at < GET_CACHE_TTL_MS) return cloneData(hit.data);
+  if (cacheable) {
+    if (!opts.fresh) {
+      const hit = getCache.get(path);
+      if (hit && Date.now() - hit.at < GET_CACHE_TTL_MS) return cloneData(hit.data);
+    }
     if (getInflight.has(path)) return getInflight.get(path).then(cloneData);
   }
   const generation = getCacheGeneration;
@@ -275,7 +280,7 @@ async function api(path, opts = {}) {
     }
     throw lastErr || new Error('Something went wrong');
   })();
-  if (cacheable && !opts.fresh) {
+  if (cacheable) {
     getInflight.set(path, request);
     request.then(() => getInflight.delete(path), () => getInflight.delete(path));
     return request.then(cloneData);
@@ -319,7 +324,7 @@ function writeSnapshotNow() {
     if (state.list) state.listCache[state.list.list.id] = state.list;
     localStorage.setItem('tk-snap', JSON.stringify({
       me: state.me, lists: state.lists, list: state.list, listCache: state.listCache,
-      friends: state.friends, activity: state.activity || null, cashbooks: state.cashbooks, cashbook: state.cashbook, googleLogin: state.googleLogin, emailReset: state.emailReset, androidDriveUrl: state.androidDriveUrl,
+      friends: state.friends, activity: state.activity || null, cashbooks: state.cashbooks, cashbook: state.cashbook, googleLogin: state.googleLogin, emailReset: state.emailReset, turnstileSiteKey: state.turnstileSiteKey, androidDriveUrl: state.androidDriveUrl,
     }));
   } catch {}
 }
@@ -701,7 +706,7 @@ async function syncPending(manual = false) {
   } finally { state.syncing = false; }
   if (state.syncAgain) { state.syncAgain = false; if (state.pending.length || state.chatPending.length) setTimeout(() => syncPending(), 0); }
   if (synced) {
-    if (state.tab === 'cashbook') { await loadCashbooks(true).catch(() => {}); if (state.cashbook) await openCashbook(state.cashbook.cashbook.id, { fresh: true }).catch(() => {}); }
+    if (state.tab === 'cashbook') { await Promise.all([loadCashbooks(true).catch(() => {}), state.cashbook ? openCashbook(state.cashbook.cashbook.id, { fresh: true }).catch(() => {}) : Promise.resolve()]); }
     const openId = state.list?.list.id;
     await loadLists().catch(() => {});
     if (openId && state.lists.some((l) => l.id === openId)) {

@@ -1,6 +1,6 @@
 import { listsWithBalances } from './books.js';
 import { CHAT_MAX_CHARS, CHAT_SELECT, attachReactions, buildChatCard, chatMessageShape, chatSummary, likePattern, markChatRead, toggleReaction } from './chat.js';
-import { bad, json, now, parsePhoto, photoInsert, randomToken, rateLimit, uid } from './core.js';
+import { INVITE_TTL_MS, bad, json, now, parsePhoto, photoInsert, randomToken, rateLimit, uid } from './core.js';
 import { CATEGORIES, computeBalances, computeSplits, minimizeSettlements, suggestCategory } from './money.js';
 import { pushListMessage, queuePush } from './push.js';
 import { cleanUsername, listEntries, listMembers, logHistory, makeFriends, requireMember } from './users.js';
@@ -32,8 +32,8 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
     const inviteToken = randomToken(18);
     const t = now();
     await env.DB.batch([
-      env.DB.prepare('INSERT INTO lists (id, name, owner_id, invite_token, created_at, icon, color) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(listId, name, me.id, inviteToken, t, icon, color),
+      env.DB.prepare('INSERT INTO lists (id, name, owner_id, invite_token, invite_expires_at, created_at, icon, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(listId, name, me.id, inviteToken, t + INVITE_TTL_MS, t, icon, color),
       env.DB.prepare('INSERT INTO list_members (list_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)')
         .bind(listId, me.id, 'owner', t),
       ...friends.map((f) => env.DB.prepare(
@@ -46,7 +46,7 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
       await makeFriends(env, me.id, f.id);
     }
     return json({ list: { id: listId, name, icon, color, invite_token: inviteToken,
-      member_count: friends.length + 1 } }, 201);
+      invite_expires_at: t + INVITE_TTL_MS, member_count: friends.length + 1 } }, 201);
   }
 
   const joinMatch = path.match(/^\/api\/join\/([A-Za-z0-9_-]+)$/);
@@ -54,6 +54,9 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
     const list = await env.DB.prepare('SELECT * FROM lists WHERE invite_token = ?').bind(joinMatch[1]).first();
     if (!list) return bad('This invite link is invalid or expired', 404);
     const already = await requireMember(env, list.id, me.id);
+    if (!already && (!list.invite_expires_at || list.invite_expires_at <= now())) {
+      return bad('This invite link has expired. Ask a member for a new link.', 410);
+    }
     if (!already) {
       const { results: existingMembers } = await env.DB.prepare(
         'SELECT user_id FROM list_members WHERE list_id = ?').bind(list.id).all();
@@ -122,7 +125,7 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
         byMember[e.payer_id] = (byMember[e.payer_id] || 0) + e.amount_paise;
       }
       return json({
-        list: { id: list.id, name: list.name, owner_id: list.owner_id, invite_token: list.invite_token, icon: list.icon || null, color: list.color || null, kind: list.kind || 'split', opening_balance_paise: Number(list.opening_balance_paise || 0) },
+        list: { id: list.id, name: list.name, owner_id: list.owner_id, invite_token: list.invite_token, invite_expires_at: list.invite_expires_at || null, icon: list.icon || null, color: list.color || null, kind: list.kind || 'split', opening_balance_paise: Number(list.opening_balance_paise || 0) },
         members, entries: filtered, settlements, history, chat,
         balances, payments,
         summary: {
@@ -223,8 +226,10 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
     if (sub === '/invite/rotate' && method === 'POST') {
       if (membership.role !== 'owner') return bad('Only the list creator can change the invite link', 403);
       const token = randomToken(18);
-      await env.DB.prepare('UPDATE lists SET invite_token = ? WHERE id = ?').bind(token, listId).run();
-      return json({ invite_token: token });
+      const expiresAt = now() + INVITE_TTL_MS;
+      await env.DB.prepare('UPDATE lists SET invite_token = ?, invite_expires_at = ? WHERE id = ?')
+        .bind(token, expiresAt, listId).run();
+      return json({ invite_token: token, invite_expires_at: expiresAt });
     }
 
     if (sub === '/export.csv' && method === 'GET') {
@@ -547,11 +552,40 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
     }
 
     // ----- settlements (UPI paid -> receiver confirm) -----
+    // Cap: settlement kabhi asal bache hue hisaab se zyada nahi. Payer ka
+    // kul dena aur receiver ka kul lena — dono se zyada mark/confirm band,
+    // pending (paid, unconfirmed) rakam bhi reserved gin-ti hai taaki do
+    // pending milkar overpay na kar dein.
+    const settlementCap = async (fromId, toId, { reservePending = true } = {}) => {
+      const [entries, { results: settlements }] = await Promise.all([
+        listEntries(env, listId),
+        env.DB.prepare('SELECT * FROM settlements WHERE list_id = ?').bind(listId).all(),
+      ]);
+      const balances = computeBalances(members.map((m) => m.id), entries, settlements);
+      const fromNet = balances.find((b) => b.member_id === fromId)?.net_paise || 0;
+      const toNet = balances.find((b) => b.member_id === toId)?.net_paise || 0;
+      let payerLeft = Math.max(0, -fromNet);
+      let receiverLeft = Math.max(0, toNet);
+      if (reservePending) {
+        payerLeft -= settlements.filter((x) => x.status === 'paid' && x.from_id === fromId)
+          .reduce((sum, x) => sum + x.amount_paise, 0);
+        receiverLeft -= settlements.filter((x) => x.status === 'paid' && x.to_id === toId)
+          .reduce((sum, x) => sum + x.amount_paise, 0);
+      }
+      const cap = Math.min(payerLeft, receiverLeft);
+      return Math.max(0, cap);
+    };
     if (sub === '/settlements' && method === 'POST') {
       const { from_id, to_id, amount_paise } = body;
       if (!memberIds.has(from_id) || !memberIds.has(to_id) || from_id === to_id) return bad('Invalid member');
       if (!Number.isInteger(amount_paise) || amount_paise <= 0) return bad('Enter a valid amount');
       if (from_id !== me.id) return bad('Only the person paying can mark it as paid', 403);
+      const cap = await settlementCap(from_id, to_id);
+      if (amount_paise > cap) {
+        return bad(cap > 0
+          ? `That is more than the balance left. You can mark at most ₹${(cap / 100).toFixed(2)} paid to ${nameOf(to_id)}.`
+          : `Nothing is left to pay ${nameOf(to_id)} in this list.`, 409);
+      }
       const id = uid();
       await env.DB.prepare(
         'INSERT INTO settlements (id, list_id, from_id, to_id, amount_paise, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -567,6 +601,14 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
       if (!s) return bad('Settlement not found', 404);
       if (s.to_id !== me.id) return bad('Only the person receiving can confirm', 403);
       if (s.status !== 'paid') return bad('This settlement is already closed');
+      if (settleMatch[2] === 'confirm') {
+        // Entries pending ke baad badal gayi hon to confirm par bhi cap:
+        // bache hisaab se zyada confirm kabhi nahi, receiver reject kar sakta hai.
+        const cap = await settlementCap(s.from_id, s.to_id, { reservePending: false });
+        if (s.amount_paise > cap) {
+          return bad('This payment is now more than the balance left in this list, so it cannot be confirmed. Reject it and ask for the correct amount.', 409);
+        }
+      }
       const status = settleMatch[2] === 'confirm' ? 'confirmed' : 'rejected';
       await env.DB.prepare('UPDATE settlements SET status = ?, confirmed_at = ? WHERE id = ?')
         .bind(status, now(), s.id).run();

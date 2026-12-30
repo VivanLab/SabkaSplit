@@ -1,11 +1,12 @@
 export const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 export const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-export const APP_VERSION = 'ss-v1.12.61';
+export const APP_VERSION = 'ss-v1.12.64';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 export const GOOGLE_ONLY = '!google-only!';
 export const INACTIVE_DELETE_MS = 730 * 24 * 60 * 60 * 1000; // 2 years
 export const ACTIVITY_TOUCH_MS = 24 * 60 * 60 * 1000; // last_active at most daily
+export const INVITE_TTL_MS = 72 * 60 * 60 * 1000; // invite link: 72 hours only
 // Real Android APK download (Google Drive). Owner uploads SabkaSplit.apk to
 // Drive, shares "anyone with the link", and sets this Worker var. Empty =
 // UI honestly shows "coming soon"; never invent a Drive URL in code.
@@ -235,13 +236,29 @@ export async function cleanupInactiveAccounts(env, { at = now(), dryRun = false,
 }
 
 
-export async function verifyTurnstile(env, token, ip) {
-  if (!token) return false;
-  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ secret: env.TURNSTILE_SECRET, response: token, remoteip: ip }),
-  });
-  const data = await res.json().catch(() => ({}));
-  return data.success === true;
+// Captcha tabhi active jab site key (frontend widget) + secret (server
+// verification) dono set hon. Ek akela set ho to aadha-toota login nahi —
+// config frontend ko site key deta hi nahi aur server bhi maangta nahi.
+export const turnstileConfigured = (env) =>
+  !!String(env.TURNSTILE_SITE_KEY || '').trim() && !!String(env.TURNSTILE_SECRET || '').trim();
+
+export async function verifyTurnstile(env, token, ip, expectedAction = '', expectedHostname = '') {
+  const response = String(token || '');
+  if (!response || response.length > 2048) return false;
+  try {
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: env.TURNSTILE_SECRET, response, remoteip: ip }),
+      signal: AbortSignal.timeout(5000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data.success !== true) return false;
+    // Token kisi dusri form/site se replay na ho.
+    if (expectedAction && data.action !== expectedAction) return false;
+    if (expectedHostname && data.hostname !== expectedHostname) return false;
+    return true;
+  } catch {
+    return false; // siteverify tak pahuncha hi nahi = fail closed
+  }
 }
