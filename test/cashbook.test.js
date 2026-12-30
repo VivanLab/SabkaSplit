@@ -168,7 +168,7 @@ test('cashbook clean page: blue header, count search, light summary, menu + fixe
   assert.match(app, /Hello! Let's make today's entries/);
   assert.match(css, /\.cash-summary-strip/);
   assert.match(app, /class="cash-menu-list"/);
-  for (const id of ['cash-members','cash-invite','cash-reports','cash-refresh'])
+  for (const id of ['cash-members','cash-invite','cash-refresh'])
     assert.ok(app.includes(`id="${id}"`), id + ' in menu');
   assert.match(css, /\.cash-inout-bar\{position:fixed/);
   assert.equal((app.match(/id="goto-payments"/g) || []).length, 1);
@@ -209,6 +209,10 @@ test('cashbook report clean reference: auto month, totals strip, day tap, downlo
   assert.match(app, /id="cash-date-filter-clear"/, 'show all entries again');
   assert.match(app, /Download report/, 'download button');
   assert.match(css, /\.cash-report-download-bar\{position:fixed/);
+  assert.match(app, /id="cash-open-entries"/, 'entries half of report bottom bar');
+  assert.match(app, /on\('cash-open-entries'/, 'entries opens cashbook main page');
+  assert.match(css, /\.cash-report-download-bar\{display:grid;grid-template-columns:1fr 1fr/, 'entries/download equal halves');
+  assert.ok(!app.includes('id="cash-reports"'), 'duplicate entries menu row gone');
   assert.match(css, /\.cash-report-day\{/);
   assert.ok(!app.includes('id="cash-report-show"'), 'old Show report button gone');
   assert.ok(!app.includes('cash-report-card'), 'old report card gone');
@@ -217,18 +221,18 @@ test('cashbook report clean reference: auto month, totals strip, day tap, downlo
 test('cash entry sheet fits one viewport, beautiful Save, all controls visible', () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
-  assert.match(app, /class="cash-entry-sheet\$\{/);
-  assert.match(app, /class="save-pill cash-save-btn" id="cash-save"/);
-  assert.match(app, /✓<\/span> Save/);
+  assert.match(app, /cash-entry-sheet/);
+  assert.match(app, /class="cash-save-btn \$\{isIn \? 'in' : 'out'\}" id="cash-save"/);
+  assert.match(app, />Save<\/button>/);
   assert.ok(!app.includes('class="savepill" id="cash-save"'), 'unstyled Save class gone');
   assert.match(app, /class="cash-amount-row"/);
   assert.match(app, /class="cash-entry-meta"/);
   for (const id of ['cash-amount','cash-note','cash-date','cash-photo-row','cash-save'])
     assert.ok(app.includes(`id="${id}"`), id + ' present');
-  assert.match(css, /\.sheet \.panel:has\(> \.cash-entry-sheet\)\{height:min\(94dvh,740px\)[^}]*overflow:hidden/);
+  assert.match(css, /\.sheet \.panel:has\(> \.cash-entry-sheet\)\{height:100dvh;max-height:100dvh[^}]*border-radius:0/);
   assert.match(css, /\.cash-entry-sheet\{height:100%;min-height:0;display:flex;flex-direction:column/);
-  assert.match(css, /\.cash-entry-sheet \.cash-calc\{flex:1 1 auto;min-height:0;[^}]*grid-template-rows:repeat\(5,minmax\(0,1fr\)\)/);
-  assert.match(css, /\.cash-entry-sheet \.cash-save-btn\{[^}]*linear-gradient\(135deg,#F97316,#C2410C\)/);
+  assert.match(css, /\.cash-entry-sheet \.cash-calc\{flex:none;height:min\(38dvh,330px\);[^}]*grid-template-rows:repeat\(5,minmax\(0,1fr\)\)/);
+  assert.match(css, /\.cash-entry-sheet \.cash-save-btn\.in\{background:#07883D\}/);
   assert.match(css, /@media \(max-height:700px\)/);
 });
 
@@ -236,7 +240,7 @@ test('cash calculator only on amount: note/date focus hides it, amount tap shows
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
   assert.match(app, /let calcOpen = true/, 'calculator open by default for amount entry');
-  assert.match(app, /cash-entry-sheet\$\{calcOpen \? '' : ' calc-hidden'\}/, 'hidden state survives redraw');
+  assert.match(app, /\$\{calcOpen \? '' : ' calc-hidden'\}/, 'hidden state survives redraw');
   assert.match(app, /class="cash-calc" aria-label="Calculator" \$\{calcOpen \? '' : 'hidden'\}/);
   assert.match(app, /amountEl\.addEventListener\('pointerdown', \(\) => setCalcOpen\(true\)\)/, 'amount tap shows calculator');
   assert.match(app, /amountEl\.addEventListener\('focus', \(\) => setCalcOpen\(true\)\)/);
@@ -270,6 +274,32 @@ test('cashbook bottom Reports left third + OUT/IN, compact page', () => {
   assert.ok(app.indexOf('id="cash-add-out"') < app.indexOf('id="cash-add-in"'));
   assert.match(app, /on\('cash-open-reports'/);
   assert.match(css, /\.cash-inout-bar\{grid-template-columns:1fr 1fr 1fr/);
-  assert.match(css, /\.cash-summary-item b\{font-size:15\.5px\}/);
-  assert.match(css, /\.cash-entry-main b\{font-size:15px/);
+  assert.match(css, /\.cash-summary-item b\{font-size:17px;font-weight:600/);
+  assert.match(css, /\.cash-entry-note\{color:#075DB8;font-size:14px;font-weight:400/);
+});
+
+test('cashbook report reference neat-clean typography', () => {
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.match(css, /\.cash-report-total b\{font-size:18px;font-weight:500/);
+  assert.match(css, /\.cash-report-total small\{color:#666;font-size:12\.5px;font-weight:400\}/);
+  assert.match(css, /\.cash-report-day\{min-height:58px;[^}]*border-radius:7px;box-shadow:none/);
+  assert.match(css, /\.cash-report-day b\{font-size:14\.5px;font-weight:500/);
+  assert.match(css, /\.cash-report-download\{min-height:56px;border:1\.5px solid #1B78D6;[^}]*font-weight:500;box-shadow:none\}/);
+});
+
+test('cashbook main+entry reference neat: totals, OUT pink/IN columns, full-page entry', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.match(app, /Today's Entries/);
+  assert.match(app, /Total OUT/); assert.match(app, /Total IN/);
+  assert.match(app, /cash-entry-time/);
+  assert.match(app, /class="cash-entry-out"/);
+  assert.match(app, /class="cash-entry-in"/);
+  assert.match(css, /\.cash-entry-out\{[^}]*background:#FFF5F5/);
+  assert.match(css, /\.stickyhead\.cash-sticky \.cash-title\{font-size:20px;font-weight:500/);
+  assert.match(app, /entry of \$\{rs\(amountPaise\)\}/);
+  assert.match(app, /Select a payment mode/);
+  assert.match(app, /Attach bills/);
+  assert.ok(app.indexOf('id="cash-save"') < app.indexOf('class="cash-calc"'), 'Save above calculator');
+  assert.match(css, /\.cash-entry-sheet \.cash-save-btn\{flex:none;width:100%;min-height:58px/);
 });

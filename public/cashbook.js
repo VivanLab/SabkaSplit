@@ -87,13 +87,18 @@ async function openCashbook(id, { fresh = false } = {}) {
   return detail;
 }
 const cashModeLabel = (m) => m === 'online' ? 'Online' : 'Cash';
+const cashEntryTime = (e) => e.created_at
+  ? new Date(Number(e.created_at)).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
 function cashEntryRow(e) {
   const isIn = e.type === 'in';
-  return `<button type="button" class="cash-entry" data-cash-entry="${esc(e.id)}">
-    <span class="cash-entry-ic ${isIn ? 'in' : 'out'}" aria-hidden="true">${isIn ? '↓' : '↑'}</span>
-    <span class="cash-entry-main"><b>${esc(e.note || (isIn ? 'Cash in' : 'Cash out'))}${e.has_photo || e.photo_data_url ? ' <span class="cash-photo-ic" aria-label="Bill photo attached">🖼</span>' : ''}</b>
-      <small>${cashModeLabel(e.mode)} · ${esc(e.creator_name || '')}${e.pending ? ' · ⏳ Waiting to sync' : ''}</small></span>
-    <span class="cash-entry-amt ${isIn ? 'pos' : 'neg'}">${isIn ? '+' : '−'}${rs(e.amount_paise)}</span>
+  const note = e.note || (isIn ? 'Cash in' : 'Cash out');
+  return `<button type="button" class="cash-entry" data-cash-entry="${esc(e.id)}"
+      aria-label="${isIn ? 'Cash IN' : 'Cash OUT'} ${rs(e.amount_paise)} ${esc(note)}">
+    <span class="cash-entry-main"><small class="cash-entry-time">${cashEntryTime(e)}</small>
+      <span class="cash-entry-note">${esc(note)}${e.has_photo || e.photo_data_url ? ' <span class="cash-photo-ic" aria-label="Bill photo attached">🖼</span>' : ''}</span>
+      <small class="cash-entry-meta">${cashModeLabel(e.mode)} · ${esc(e.creator_name || '')}${e.pending ? ' · ⏳ Waiting to sync' : ''}</small></span>
+    <span class="cash-entry-out">${isIn ? '' : rs(e.amount_paise)}</span>
+    <span class="cash-entry-in">${isIn ? rs(e.amount_paise) : ''}</span>
   </button>`;
 }
 function viewCashbook() {
@@ -146,10 +151,14 @@ function viewCashbook() {
     groups.get(e.entry_date).push(e);
   }
   const dayHtml = [...groups.entries()].map(([date, rows]) => {
-    const net = rows.reduce((a, e) => a + (e.type === 'in' ? e.amount_paise : -e.amount_paise), 0);
-    return `<div class="datehead cash-dayhead"><span>${date === cashToday() ? 'Today · ' : ''}${fmtDate(date)}</span>
-      <b class="${balClass(net)}">${rsSigned(net)}</b></div>
-      <div class="card cash-entries">${rows.map(cashEntryRow).join('')}</div>`;
+    const totalOut = rows.filter((e) => e.type === 'out').reduce((a, e) => a + e.amount_paise, 0);
+    const totalIn = rows.filter((e) => e.type === 'in').reduce((a, e) => a + e.amount_paise, 0);
+    const isToday = date === cashToday();
+    return `<div class="cash-dayhead">
+        <span class="cash-day-label"><small>${isToday ? "Today's Entries" : 'Entries'}</small><b>${fmtDate(date)}</b></span>
+        <span class="cash-day-total out"><small>Total OUT</small><b>${rs(totalOut)}</b></span>
+        <span class="cash-day-total in"><small>Total IN</small><b>${rs(totalIn)}</b></span></div>
+      <div class="cash-entries">${rows.map(cashEntryRow).join('')}</div>`;
   }).join('');
   return `${head}
     ${state.cashDateFilter ? `<div class="cash-date-filter" role="status">
@@ -265,6 +274,8 @@ function viewCashReports(d) {
   return `${body}
     <div class="cash-report-download-spacer" aria-hidden="true"></div>
     <div class="cash-report-download-bar">
+      <button type="button" class="cash-report-entries" id="cash-open-entries">
+        <span aria-hidden="true">☰</span> Entries</button>
       <button type="button" class="cash-report-download" id="cash-report-pdf" ${loading ? 'disabled aria-busy="true"' : ''}>
         <span aria-hidden="true">⇩</span> Download report</button>
     </div>`;
@@ -428,39 +439,46 @@ function openCashEntrySheet(type = 'in', existing = null) {
   const clientUuid = existing?.client_uuid || newClientUuid();
   const draw = () => {
     const isIn = draft.type === 'in';
-    sheet(`<div class="cash-entry-sheet${calcOpen ? '' : ' calc-hidden'}"><div class="sheethead cash-entry-head"><button class="round" id="sheet-x" aria-label="Close">✕</button>
-        <div class="title">${existing ? 'Edit entry' : 'New entry'} · ${esc(book.name)}</div>
-        <button class="save-pill cash-save-btn" id="cash-save" aria-label="Save cash entry"><span aria-hidden="true">✓</span> Save</button></div>
-      <div class="seg cash-type-seg" role="group" aria-label="Entry type">
-        <button type="button" data-cash-type="out" class="cash-type-out ${!isIn ? 'on' : ''}">↑ Cash OUT</button>
-        <button type="button" data-cash-type="in" class="cash-type-in ${isIn ? 'on' : ''}">↓ Cash IN</button>
-      </div>
-      <div class="cash-amount-row"><label for="cash-amount">Amount (₹)</label>
+    const amountPaise = calcPaise(draft.amount);
+    sheet(`<div class="cash-entry-sheet ${isIn ? 'is-in' : 'is-out'}${calcOpen ? '' : ' calc-hidden'}">
+      <div class="sheethead cash-entry-head">
+        <button class="round cash-entry-back" id="sheet-x" aria-label="Close">‹</button>
+        <div class="title cash-entry-title" id="cash-entry-title">${isIn ? 'IN' : 'OUT'} entry of ${rs(amountPaise)}</div>
+        <span class="cash-type-mini" role="group" aria-label="Entry type">
+          <button type="button" data-cash-type="out" class="${!isIn ? 'on out' : ''}" aria-label="Cash OUT">OUT</button>
+          <button type="button" data-cash-type="in" class="${isIn ? 'on in' : ''}" aria-label="Cash IN">IN</button></span></div>
+      <div class="cash-entry-fields">
+      <div class="cash-amount-row"><span class="cash-amount-symbol" aria-hidden="true">₹</span>
       <input id="cash-amount" class="cash-amount-input ${isIn ? 'in' : 'out'}" inputmode="none" readonly
         placeholder="0" value="${esc(draft.amount)}" aria-label="Amount in rupees"></div>
-      <div class="cash-calc" aria-label="Calculator" ${calcOpen ? '' : 'hidden'}>
-        ${['C','M+','M−','⌫','7','8','9','÷','4','5','6','×','1','2','3','−','%','0','.','+']
-          .map((k) => `<button type="button" data-cash-key="${k}" class="${'C⌫÷×−+%'.includes(k) ? 'op' : ''}">${k}</button>`).join('')}
-      </div>
+      <div class="cash-mode-row"><span class="cash-mode-label">Select a payment mode</span>
       <div class="seg cash-mode-seg" role="group" aria-label="Payment mode">
-        <button type="button" data-cash-mode="cash" class="${draft.mode === 'cash' ? 'on' : ''}">💵 Cash</button>
-        <button type="button" data-cash-mode="online" class="${draft.mode === 'online' ? 'on' : ''}">📱 Online</button>
-      </div>
-      <div class="cash-note-field"><label for="cash-note">Note</label>
-      <input id="cash-note" placeholder="Item name, bill no., quantity…" maxlength="300" value="${esc(draft.note)}"></div>
-      <div class="cash-entry-meta"><div class="cash-date-field"><label for="cash-date">Date</label>
-      <input id="cash-date" type="date" value="${draft.entry_date}"></div>
-      <div class="cash-photo-field"><label>Bill photo (optional)</label>
+        <button type="button" data-cash-mode="cash" class="${draft.mode === 'cash' ? 'on' : ''}">Cash</button>
+        <button type="button" data-cash-mode="online" class="${draft.mode === 'online' ? 'on' : ''}">Online</button>
+      </div></div>
+      <div class="cash-note-field">
+      <input id="cash-note" placeholder="(Item names, Bill no., Quantity, etc...)" maxlength="300" value="${esc(draft.note)}" aria-label="Note"></div>
+      <div class="cash-entry-meta"><div class="cash-date-field">
+      <span class="cash-date-icon" aria-hidden="true">▦</span>
+      <input id="cash-date" type="date" value="${draft.entry_date}" aria-label="Entry date"></div>
+      <div class="cash-photo-field">
       <div id="cash-photo-row">${photoBusy ? '<p class="muted">Attaching photo…</p>'
         : photo && photo !== 'removed' ? `<div class="cash-photo-preview">
             ${photo === 'existing' ? `<img src="/api/cashbooks/${book.id}/entries/${existing.id}/photo" alt="Bill photo">`
               : `<img src="${photo.data_url}" alt="Bill photo">`}
             <span><button type="button" class="btn secondary" id="cash-photo-change">Change</button>
             <button type="button" class="btn danger" id="cash-photo-remove">Remove</button></span></div>`
-        : '<button type="button" class="btn secondary cash-photo-add" id="cash-photo-add">🧾 Attach bill photo</button>'}</div></div></div>
+        : '<button type="button" class="cash-photo-add" id="cash-photo-add"><span aria-hidden="true">📷</span> Attach bills</button>'}</div></div></div>
       ${existing && !existing.pending ? `<div class="btnrow cash-entry-actions">
         <button type="button" class="btn danger" id="cash-delete-entry">Delete entry</button></div>` : ''}
-      ${existing?.pending ? '<p class="muted cash-pending-note">⏳ Waiting to sync — will save online automatically.</p>' : ''}</div>`);
+      ${existing?.pending ? '<p class="muted cash-pending-note">⏳ Waiting to sync — will save online automatically.</p>' : ''}
+      </div>
+      <div class="cash-entry-spacer" aria-hidden="true"></div>
+      <button class="cash-save-btn ${isIn ? 'in' : 'out'}" id="cash-save" aria-label="Save cash entry">Save</button>
+      <div class="cash-calc" aria-label="Calculator" ${calcOpen ? '' : 'hidden'}>
+        ${['C','M+','M−','⌫','7','8','9','÷','%','4','5','6','×','1','2','3','−','0','.','=','+']
+          .map((k) => `<button type="button" data-cash-key="${k}" class="${'C M+ M− ⌫ ÷ % ×'.split(' ').includes(k) ? 'op' : ''}${k === '−' || k === '+' ? ' strong' : ''}${k === '÷' || k === '%' ? ' narrow' : ''}">${k}</button>`).join('')}
+      </div></div>`);
     bind();
   };
   const readDraft = () => {
@@ -514,6 +532,8 @@ function openCashEntrySheet(type = 'in', existing = null) {
       } else if (k === '%') { const n = calcPaise(v); v = n ? String(n / 10000) : v; }
       else v += k;
       amountEl.value = v; draft.amount = v;
+      const titleEl = document.getElementById('cash-entry-title');
+      if (titleEl) titleEl.textContent = `${draft.type === 'in' ? 'IN' : 'OUT'} entry of ${rs(calcPaise(v))}`;
     });
     const add = document.getElementById('cash-photo-add');
     if (add) add.onclick = () => { readDraft(); chooseScanSource(attach, 'Attach bill'); };
@@ -639,7 +659,6 @@ function openCashBookMenu() {
     <div class="cash-menu-list">
       <button type="button" class="account-row" id="cash-members"><span class="account-row-icon" aria-hidden="true">👥</span><span class="account-row-main"><b>Members</b><small>${d.members.length} ${d.members.length === 1 ? 'person' : 'people'} in this book</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
       <button type="button" class="account-row" id="cash-invite"><span class="account-row-icon" aria-hidden="true">🔗</span><span class="account-row-main"><b>Invite</b><small>Link, QR and WhatsApp</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
-      ${state.cashbookView === 'reports' ? '<button type="button" class="account-row" id="cash-reports"><span class="account-row-icon" aria-hidden="true">📋</span><span class="account-row-main"><b>Entries</b><small>Back to cash entries</small></span><span class="account-chevron" aria-hidden="true">›</span></button>' : ''}
       <button type="button" class="account-row" id="cash-refresh"><span class="account-row-icon" aria-hidden="true">↻</span><span class="account-row-main"><b>Refresh app</b><small>Load the latest version</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
     </div>
     ${isOwner ? `<label>Cash book name</label><input id="cb-edit-name" value="${esc(b.name)}" maxlength="80">
@@ -653,12 +672,6 @@ function openCashBookMenu() {
   document.getElementById('cash-members').onclick = () => { closeSheet(); loadFriends().catch(() => {}).finally(openCashMembersSheet); };
   document.getElementById('cash-invite').onclick = () => { closeSheet(); openCashInviteSheet(); };
   document.getElementById('cash-refresh').onclick = () => { closeSheet(); fullAppRefresh(); };
-  const cashReportsBtn = document.getElementById('cash-reports');
-  if (cashReportsBtn) cashReportsBtn.onclick = () => {
-    closeSheet();
-    state.cashbookView = state.cashbookView === 'reports' ? 'home' : 'reports';
-    render();
-  };
   const save = document.getElementById('cb-save-settings');
   if (save) save.onclick = async (e) => {
     const name = document.getElementById('cb-edit-name').value.trim();
@@ -726,6 +739,7 @@ function bindCashbook() {
   });
   ensureCashReportLoaded();
   on('cash-open-reports', () => { state.cashbookView = 'reports'; render(); });
+  on('cash-open-entries', () => { state.cashbookView = 'home'; state.cashDateFilter = ''; render(); });
   on('cash-add-in', () => openCashEntrySheet('in'));
   on('cash-add-out', () => openCashEntrySheet('out'));
   const search = document.getElementById('cash-search');
