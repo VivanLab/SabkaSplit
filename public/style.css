@@ -1,8 +1,8 @@
-@import url("/style-2.css?v=ss-v1.12.58");
-@import url("/style-3.css?v=ss-v1.12.58");
-@import url("/style-4.css?v=ss-v1.12.58");
-@import url("/style-5.css?v=ss-v1.12.58");
-@import url("/style-6.css?v=ss-v1.12.58");
+@import url("/style-2.css?v=ss-v1.12.60");
+@import url("/style-3.css?v=ss-v1.12.60");
+@import url("/style-4.css?v=ss-v1.12.60");
+@import url("/style-5.css?v=ss-v1.12.60");
+@import url("/style-6.css?v=ss-v1.12.60");
 html,body{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 button,input,select,textarea,a{touch-action:manipulation}
 :root{
@@ -472,7 +472,7 @@ input,select,textarea{font-size:16px;min-width:0;max-width:100%}
 @media (max-width:420px){.receipt-amt{width:106px}.receipt-item-tap{grid-template-columns:24px minmax(0,1fr) auto}}
 
 
-/* ss-v1.12.58 neat-clean type scale (local): hierarchy colour/spacing se,
+/* ss-v1.12.59 neat-clean type scale (local): hierarchy colour/spacing se,
    boldness se nahi. Icon/emoji/calculator glyph sizes jaan-bujh kar bache hain. */
 :root{--fs-caption:12px;--fs-label:13px;--fs-body:14.5px;--fs-amount:15.5px;
   --fs-button:15px;--fs-title:17px;--fs-header:20px;--fs-hero:24px;--fs-display:28px;
@@ -501,3 +501,57 @@ label{font-size:var(--fs-label);font-weight:var(--fw-regular)}
 @media (max-width:340px){.bottombar .navitem{font-size:11px}}
 @media (prefers-color-scheme:dark){b,strong{font-weight:var(--fw-medium)}}
 html[data-theme="dark"] b,html[data-theme="dark"] strong{font-weight:var(--fw-medium)}
+
+/* ss-v1.12.59 local: Splits home neat-clean — light flat summary/cards,
+   hierarchy colour/spacing se, heavy gradient/bold/shadow nahi. */
+.home-topline .hello{font-size:17px;font-weight:500}
+.home-avatar{width:32px;height:32px;font-size:12px;font-weight:500}
+.home-summary{margin:6px 0 10px;padding:13px 14px;border-radius:14px;color:var(--ink);
+  background:var(--brand-soft);box-shadow:none;gap:1px}
+.home-summary-label{font-size:12px;font-weight:400;letter-spacing:.04em;color:var(--muted);opacity:1}
+.home-summary strong{font-size:20px;font-weight:500;line-height:1.25}
+.home-summary.owe strong{color:var(--red)}
+.home-summary.owed strong{color:var(--green)}
+.home-summary span:last-child{font-size:12.5px;font-weight:400;color:var(--muted);opacity:1}
+.card.home-list-card{padding:12px;margin:8px 0;border-radius:14px;box-shadow:none}
+.home-list-top{gap:10px}
+.home-list-badge{width:38px;height:38px;border-radius:11px;font-size:19px}
+.home-list-main{gap:3px}
+.home-list-main .name{font-size:15px;font-weight:500;line-height:1.25}
+.home-members{gap:6px;font-size:12.5px;font-weight:400}
+.home-members .avatar{width:22px;height:22px;font-size:9.5px;font-weight:500;border-width:1.5px}
+.home-list-balance small{font-size:11.5px;font-weight:400}
+.home-list-balance b{font-size:15px;font-weight:500}
+.settled-badge{padding:4px 9px;font-size:12px;font-weight:500}
+.home-chat-line{margin-top:9px;padding:7px 2px 1px;border:0;border-top:1px solid var(--line);
+  border-radius:0;background:transparent}
+.home-chat-ic{font-size:13px}
+.home-chat-text{font-size:12.5px;font-weight:400;color:var(--muted)}
+.home-chat-text b{font-weight:500;color:var(--ink)}
+.home-chat-time{font-size:11.5px;font-weight:400}
+.home-list-stats{gap:4px 12px;margin-top:9px;padding-top:8px;font-size:12.5px;font-weight:400}
+.home-list-stats b{font-weight:500}
+.home-new-list{gap:10px;margin:8px 0 4px;padding:12px;border-width:1px;border-radius:14px;background:transparent}
+.home-new-list b{font-size:14.5px;font-weight:500}
+.home-new-list small{font-size:12.5px;font-weight:400}
+.home-new-plus{width:34px;height:34px;font-size:21px;font-weight:500}
+@media (max-width:360px){.home-summary{padding:12px}.home-list-badge{width:36px;height:36px}}
+
+/* ss-v1.12.59 local: list-inside neat-clean — compact header/actions,
+   flat entries card, lighter day/amount text. Camera FAB untouched. */
+.list-sticky .listtop .hello{font-size:17px;font-weight:500}
+.list-sticky .listtop .avatar{width:22px;height:22px;font-size:9.5px;font-weight:500;border-width:1.5px}
+.list-sticky .balanceline{margin:3px 0 6px;font-size:14px;font-weight:400}
+.list-sticky .balanceline b{font-weight:500}
+.list-sticky .balanceline .muted{font-size:12.5px;font-weight:400}
+.list-sticky .mainbtns.mainbtns-4 .btn{min-height:38px;border-radius:11px;font-size:12px;font-weight:500;box-shadow:none}
+.datehead{font-size:12px;font-weight:500;letter-spacing:.03em;margin:10px 2px 5px}
+.day-total{font-size:12.5px;font-weight:500;color:var(--muted)}
+.card.entriescard{padding:2px 12px;margin:6px 0;border-radius:14px;box-shadow:none}
+.entriescard .entry{padding:9px 0;gap:9px}
+.entriescard .entry .ic{width:36px;height:36px;border-radius:11px;font-size:17px}
+.entriescard .desc{font-size:14.5px;font-weight:500;line-height:1.3}
+.entriescard .entry .muted{font-size:12px;font-weight:400}
+.entriescard .entry .amt div:last-child{font-size:14.5px;font-weight:500}
+.entriescard .entry .amt .mine{font-size:11.5px;font-weight:500}
+.entriescard .entry .amt .pos,.entriescard .entry .amt .neg{font-weight:500}

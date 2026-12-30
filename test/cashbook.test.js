@@ -303,3 +303,14 @@ test('cashbook main+entry reference neat: totals, OUT pink/IN columns, full-page
   assert.ok(app.indexOf('id="cash-save"') < app.indexOf('class="cash-calc"'), 'Save above calculator');
   assert.match(css, /\.cash-entry-sheet \.cash-save-btn\{flex:none;width:100%;min-height:58px/);
 });
+
+test('cashbook header/search smaller, filter inside viewport, compact footer actions', () => {
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.match(css, /\.stickyhead\.cash-sticky \.cash-blue-head\{margin:0;/);
+  assert.match(css, /\.stickyhead\.cash-sticky \.cash-title\{font-size:17px/);
+  assert.match(css, /\.cash-search-main\{margin:8px 12px 0;min-height:42px/);
+  assert.match(css, /\.cash-report-range\{margin:0;padding:0 12px 10px/);
+  assert.match(css, /\.cash-report-filter\{width:42px/);
+  assert.match(css, /\.cash-inout-bar button\{min-height:44px/);
+  assert.match(css, /\.cash-report-entries,\.cash-report-download\{min-height:44px/);
+});

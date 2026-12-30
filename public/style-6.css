@@ -474,7 +474,7 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 }
 @media (max-width:360px){.cash-report-download-bar{left:8px;right:8px}.cash-report-date>span{display:none}}
 
-/* ss-v1.12.58 local: cash entry sheet ek hi viewport me fit — calculator
+/* ss-v1.12.59 local: cash entry sheet ek hi viewport me fit — calculator
    flexible height leta hai, Note/Date/Bill photo/Save neeche cut nahi hote.
    Split-CSS import order ke liye selectors jaan-bujh kar specific hain. */
 .sheet .panel:has(> .cash-entry-sheet){height:min(94dvh,740px);max-height:94dvh;overflow:hidden;
@@ -532,7 +532,7 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 }
 @media (prefers-reduced-motion:reduce){.cash-entry-sheet .cash-save-btn{transition:none}}
 
-/* ss-v1.12.58 local: bottom bar Reports left third + OUT/IN, compact cashbook page text. */
+/* ss-v1.12.59 local: bottom bar Reports left third + OUT/IN, compact cashbook page text. */
 .cash-inout-bar{grid-template-columns:1fr 1fr 1fr;gap:8px}
 .cash-inout-bar button{min-height:50px;padding:10px 4px;font-size:15.5px;border-radius:14px;white-space:nowrap}
 .cash-inout-bar .cash-reports-btn{background:var(--card);color:var(--brand-dark);border:2px solid var(--brand);box-shadow:0 6px 16px rgba(11,47,87,.12)}
@@ -563,7 +563,7 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 .cash-entry-amt{font-size:15.5px}
 @media (max-width:360px){.cash-inout-bar{gap:6px}.cash-inout-bar button{font-size:14.5px}}
 
-/* ss-v1.12.58 local: reference report neat-clean — lighter typography,
+/* ss-v1.12.59 local: reference report neat-clean — lighter typography,
    grey labels, subtle white rows, outline download. */
 .stickyhead.cash-sticky:has(.cash-report-range) .cash-title{font-weight:500;letter-spacing:-.2px}
 .cash-report-range{background:#075DB8;padding:2px 12px 14px}
@@ -600,7 +600,7 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
   .cash-report-download{background:var(--card);color:var(--brand-dark);border-color:var(--brand)}
 }
 
-/* ss-v1.12.58 local: reference neat cashbook main + entry — light
+/* ss-v1.12.59 local: reference neat cashbook main + entry — light
    typography, today totals, time/note OUT-pink/IN columns, full-page
    entry with Save above calculator/keyboard. */
 .stickyhead.cash-sticky .cash-title{font-size:20px;font-weight:500;letter-spacing:-.2px}
@@ -726,7 +726,7 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
   .cash-entry-sheet .cash-calc{height:min(36dvh,300px);gap:5px}
 }
 
-/* ss-v1.12.58 local: report bottom Entries half + Download report half. */
+/* ss-v1.12.59 local: report bottom Entries half + Download report half. */
 .cash-report-download-bar{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .cash-report-entries,.cash-report-download{width:100%;min-width:0;min-height:52px;border-radius:12px;
   font:inherit;font-size:15.5px;font-weight:500;cursor:pointer;white-space:nowrap}
@@ -734,3 +734,39 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 .cash-report-download{border-width:1px;box-shadow:none}
 .cash-report-entries:active,.cash-report-download:active{transform:scale(.985)}
 @media (max-width:360px){.cash-report-download-bar{gap:8px}.cash-report-entries,.cash-report-download{font-size:14px;padding-inline:4px}}
+
+/* ss-v1.12.60 local: cashbook header/search smaller; report filter and
+   footer actions inside viewport. Sticky head already bleeds to viewport
+   edges (margin-inline:-12px), so children must not bleed again. */
+.stickyhead.cash-sticky{margin-inline:-12px}
+.stickyhead.cash-sticky .cash-blue-head{margin:0;padding:calc(8px + env(safe-area-inset-top)) 12px 9px}
+.stickyhead.cash-sticky .cash-topline{gap:8px}
+.stickyhead.cash-sticky .cash-book-switch{gap:7px;padding:0}
+.stickyhead.cash-sticky .cash-head-ic{width:24px;height:24px;border-radius:7px;font-size:14px}
+.stickyhead.cash-sticky .cash-title{font-size:17px;font-weight:500}
+.stickyhead.cash-sticky .cash-switch-chev{font-size:18px}
+.stickyhead.cash-sticky .cash-menu-btn{width:34px;height:34px}
+.stickyhead.cash-sticky .cash-search-main{margin:8px 12px 0;min-height:42px;padding:0 10px;border-radius:10px}
+.stickyhead.cash-sticky .cash-search-main>span{font-size:18px}
+.stickyhead.cash-sticky .cash-search-main input{padding:9px 0}
+.stickyhead.cash-sticky .cash-search-main input::placeholder{font-size:13.5px}
+.cash-report-range{margin:0;padding:0 12px 10px;gap:7px;max-width:100%}
+.cash-report-dates-bar{border-radius:9px}
+.cash-report-date{padding:9px 2px;gap:4px}
+.cash-report-date>span{font-size:14px}
+.cash-report-date b{font-size:13px}
+.cash-report-filter{width:42px;border-radius:9px}
+.cash-report-filter svg{width:21px;height:21px}
+.cash-report-totals{margin:0;padding:11px 12px}
+.cash-report-details{margin:0}
+.cash-report-cols{margin:0;padding:8px 12px}
+.cash-inout-bar{gap:7px}
+.cash-inout-bar button{min-height:44px;padding:8px 4px;font-size:14px;border-radius:12px}
+.cash-inout-spacer{height:58px}
+.cash-report-download-bar{gap:8px}
+.cash-report-entries,.cash-report-download{min-height:44px;font-size:14px;border-radius:11px}
+.cash-report-download-spacer{height:78px}
+@media (max-width:360px){
+  .cash-report-filter{width:40px}
+  .cash-inout-bar button,.cash-report-entries,.cash-report-download{font-size:13.5px}
+}
