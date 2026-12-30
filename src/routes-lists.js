@@ -85,7 +85,8 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
         chatSummary(env, listId, me.id),
       ]);
       list = listRow; membership = memberRow; members = memberRows;
-      detailData = { entries, settlements: settlementsRes.results, history: historyRes.results, chat };
+      detailData = { entries, settlements: settlementsRes.results, history: historyRes.results,
+        chat: (list?.kind || 'split') === 'cashbook' ? null : chat };
     } else {
       list = await env.DB.prepare('SELECT * FROM lists WHERE id = ?').bind(listId).first();
       if (!list) return bad('List not found', 404);
@@ -96,6 +97,9 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
     if (!list) return bad('List not found', 404);
     if (!membership) return bad('You are not a member of this list', 403);
     const memberIds = new Set(members.map((m) => m.id));
+    if ((list.kind || 'split') === 'cashbook' && sub.startsWith('/messages')) {
+      return bad('Chat is not available in cash books', 403);
+    }
     if ((list.kind || 'split') === 'cashbook' && (sub.startsWith('/entries') || sub.startsWith('/settlements'))) {
       return bad('This is a cash book — use Cashbook entries, not split entries');
     }

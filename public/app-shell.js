@@ -65,7 +65,7 @@ function render() {
     <nav class="bottombar floating-nav" aria-label="Primary">${navItem('lists', 'Splits', chatUnreadTotal(), 'unread message')}${navItem('friends', 'Safe Chat', (state.friends?.incoming?.length || 0) + dmUnreadTotal(), 'unread message or request')}
       <button class="plus" id="nav-plus" aria-label="${plusContext.title}" title="${plusContext.title}">
         <span class="pluscircle">${NAV_ICONS.plus}</span><span class="pluslabel">${plusContext.label}</span>
-      </button>${navItem('cashbook', 'Cashbook', cashbookUnread(), 'unread message')}${navItem('account', 'Settings')}
+      </button>${navItem('cashbook', 'Cashbook')}${navItem('account', 'Settings')}
     </nav>`;
   // Wahi screen dobara render ho to poora DOM todna/focus khona band.
   if (html === lastRenderedHtml && $app.firstElementChild && !$app.querySelector('.auth-wrap')) { persistRouteOnRender(); return; }

@@ -1,12 +1,11 @@
 // ---------- Cashbook ----------
 // Books list -> book home (cash in hand/today/entries) -> OUT/IN entry
-// calculator ke saath -> reports/PDF. Members/invite/chat split list wala
+// calculator ke saath -> reports/PDF. Members/invite split list wala
 // hi system hai (book ek list kind hai), split balances me book nahi aata.
 const cashToday = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const cashbookUnread = () => (state.cashbooks || []).reduce((a, b) => a + (b.chat_unread_count || 0), 0);
 const cashMonthStart = () => cashToday().slice(0, 8) + '01';
 const cashReportRange = () => {
   if (!state.cashFrom || !state.cashTo) { state.cashFrom = cashMonthStart(); state.cashTo = cashToday(); }
@@ -180,6 +179,7 @@ function viewCashbook() {
       <b>Hello! Let's make today's entries</b><p>Add your first entry below.</p></div>`}
     <div class="cash-inout-spacer" aria-hidden="true"></div>
     <div class="cash-inout-bar">
+      <button type="button" class="cash-reports-btn" id="cash-open-reports" aria-label="Open reports">📊&nbsp; Reports</button>
       <button type="button" class="cash-out-btn" id="cash-add-out" aria-label="Cash OUT">⊖&nbsp; OUT</button>
       <button type="button" class="cash-in-btn" id="cash-add-in" aria-label="Cash IN">⊕&nbsp; IN</button>
     </div>`;
@@ -195,7 +195,7 @@ function openCashbookSwitcher() {
           data-switch-cashbook="${esc(b.id)}" role="option" aria-selected="${b.id === currentId}">
           <span class="listbadge" aria-hidden="true">📒</span>
           <span class="cash-switch-main"><b>${esc(b.name)}</b>
-          <small>${b.member_count} ${b.member_count === 1 ? 'member' : 'members'} · ${b.entry_count} entries${b.chat_unread_count ? ` · 💬 ${b.chat_unread_count} new` : ''}</small></span>
+          <small>${b.member_count} ${b.member_count === 1 ? 'member' : 'members'} · ${b.entry_count} entries</small></span>
           <span class="cash-switch-bal"><small>Cash in hand</small><b class="${balClass(b.cash_in_hand_paise)}">${rsSigned(b.cash_in_hand_paise)}</b></span>
           <span class="cash-switch-check" aria-hidden="true">${b.id === currentId ? '✓' : ''}</span>
         </button>`).join('') || '<p class="muted">No cash book yet.</p>'}
@@ -251,7 +251,7 @@ function viewCashReports(d) {
       <div class="cash-report-days">
       ${rows.map((day) => {
         const balance = Number(day.balance_paise ?? (day.total_in_paise - day.total_out_paise));
-        return `<button type="button" class="cash-report-day" data-cash-report-day="${day.date}"
+        return `<button type="button" class="cash-report-day${day.entry_count ? '' : ' is-empty'}" data-cash-report-day="${day.date}"
           aria-label="${fmtDate(day.date)}, total in ${rs(day.total_in_paise)}, total out ${rs(day.total_out_paise)}, balance ${rsSigned(balance)}. Show entries">
           <span class="cash-report-day-date">${cashDayLabel(day.date)}</span>
           <b class="pos">${rs(day.total_in_paise)}</b>
@@ -459,7 +459,6 @@ function openCashEntrySheet(type = 'in', existing = null) {
             <button type="button" class="btn danger" id="cash-photo-remove">Remove</button></span></div>`
         : '<button type="button" class="btn secondary cash-photo-add" id="cash-photo-add">🧾 Attach bill photo</button>'}</div></div></div>
       ${existing && !existing.pending ? `<div class="btnrow cash-entry-actions">
-        <button type="button" class="btn secondary" id="cash-share-chat">💬 Share in chat</button>
         <button type="button" class="btn danger" id="cash-delete-entry">Delete entry</button></div>` : ''}
       ${existing?.pending ? '<p class="muted cash-pending-note">⏳ Waiting to sync — will save online automatically.</p>' : ''}</div>`);
     bind();
@@ -522,13 +521,6 @@ function openCashEntrySheet(type = 'in', existing = null) {
     if (change) change.onclick = () => { readDraft(); chooseScanSource(attach, 'Attach bill'); };
     const remove = document.getElementById('cash-photo-remove');
     if (remove) remove.onclick = () => { readDraft(); photo = existing ? 'removed' : null; draw(); };
-    const share = document.getElementById('cash-share-chat');
-    if (share) share.onclick = async () => {
-      try {
-        await api(`/api/cashbooks/${book.id}/entries/${existing.id}/share-chat`, { method: 'POST', body: {} });
-        closeSheet(); toast('Shared in cash book chat ✓');
-      } catch (e) { toast(e.message); }
-    };
     const del = document.getElementById('cash-delete-entry');
     if (del) del.onclick = async () => {
       if (!await confirmDialog({ title: 'Delete this entry?',
@@ -647,8 +639,7 @@ function openCashBookMenu() {
     <div class="cash-menu-list">
       <button type="button" class="account-row" id="cash-members"><span class="account-row-icon" aria-hidden="true">👥</span><span class="account-row-main"><b>Members</b><small>${d.members.length} ${d.members.length === 1 ? 'person' : 'people'} in this book</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
       <button type="button" class="account-row" id="cash-invite"><span class="account-row-icon" aria-hidden="true">🔗</span><span class="account-row-main"><b>Invite</b><small>Link, QR and WhatsApp</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
-      <button type="button" class="account-row" id="cash-chat"><span class="account-row-icon" aria-hidden="true">💬</span><span class="account-row-main"><b>Chat</b><small>${d.chat?.unread_count ? `${d.chat.unread_count} new message${d.chat.unread_count === 1 ? '' : 's'}` : 'Talk with book members'}</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
-      <button type="button" class="account-row" id="cash-reports"><span class="account-row-icon" aria-hidden="true">📊</span><span class="account-row-main"><b>${state.cashbookView === 'reports' ? 'Entries' : 'Reports'}</b><small>${state.cashbookView === 'reports' ? 'Back to cash entries' : 'Date-wise totals and PDF'}</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
+      ${state.cashbookView === 'reports' ? '<button type="button" class="account-row" id="cash-reports"><span class="account-row-icon" aria-hidden="true">📋</span><span class="account-row-main"><b>Entries</b><small>Back to cash entries</small></span><span class="account-chevron" aria-hidden="true">›</span></button>' : ''}
       <button type="button" class="account-row" id="cash-refresh"><span class="account-row-icon" aria-hidden="true">↻</span><span class="account-row-main"><b>Refresh app</b><small>Load the latest version</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
     </div>
     ${isOwner ? `<label>Cash book name</label><input id="cb-edit-name" value="${esc(b.name)}" maxlength="80">
@@ -656,21 +647,14 @@ function openCashBookMenu() {
     <div style="height:12px"></div><button class="btn" id="cb-save-settings" style="width:100%">Save settings</button>
     <div style="height:18px"></div>
     <button class="btn danger" id="cb-delete-book" style="width:100%">Delete cash book</button>
-    <p class="muted">Deleting removes all entries, bill photos and chat in this book for every member.</p>`
+    <p class="muted">Deleting removes all entries and bill photos in this book for every member.</p>`
     : '<p class="muted">Only the cash book creator can change book settings or delete the book.</p>'}`);
   document.getElementById('sheet-x').onclick = closeSheet;
   document.getElementById('cash-members').onclick = () => { closeSheet(); loadFriends().catch(() => {}).finally(openCashMembersSheet); };
   document.getElementById('cash-invite').onclick = () => { closeSheet(); openCashInviteSheet(); };
-  document.getElementById('cash-chat').onclick = async () => {
-    closeSheet();
-    const book = state.cashbook.cashbook;
-    state.list = { list: { ...book }, members: state.cashbook.members, entries: [], settlements: [],
-      balances: [], payments: [], summary: {}, chat: state.cashbook.chat };
-    state.listCache[book.id] = state.list;
-    try { await openChat(book.id); } catch (e) { toast(e.message); }
-  };
   document.getElementById('cash-refresh').onclick = () => { closeSheet(); fullAppRefresh(); };
-  document.getElementById('cash-reports').onclick = () => {
+  const cashReportsBtn = document.getElementById('cash-reports');
+  if (cashReportsBtn) cashReportsBtn.onclick = () => {
     closeSheet();
     state.cashbookView = state.cashbookView === 'reports' ? 'home' : 'reports';
     render();
@@ -691,7 +675,7 @@ function openCashBookMenu() {
   const del = document.getElementById('cb-delete-book');
   if (del) del.onclick = async () => {
     if (!await confirmDialog({ title: `Delete "${b.name}"?`,
-      body: 'All entries, bill photos and chat in this cash book will be deleted for every member. This cannot be undone.',
+      body: 'All entries and bill photos in this cash book will be deleted for every member. This cannot be undone.',
       confirmLabel: 'Continue', danger: true })) return;
     const typed = await promptSheet({ title: 'Final warning',
       body: `Type the exact cash book name to delete it forever: ${b.name}`,
@@ -741,6 +725,7 @@ function bindCashbook() {
     render();
   });
   ensureCashReportLoaded();
+  on('cash-open-reports', () => { state.cashbookView = 'reports'; render(); });
   on('cash-add-in', () => openCashEntrySheet('in'));
   on('cash-add-out', () => openCashEntrySheet('out'));
   const search = document.getElementById('cash-search');

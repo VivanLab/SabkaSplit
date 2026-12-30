@@ -116,7 +116,7 @@ export async function listsWithBalances(env, userId) {
 
 
 // ---------- Cashbook ----------
-// Cash book = lists.kind='cashbook' (members/invite/chat reuse), entries
+// Cash book = lists.kind='cashbook' (members/invite reuse, no chat), entries
 // cash_entries me. Split home/balances/activity se hamesha bahar.
 export const CASH_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const validCashDate = (d) => CASH_DATE_RE.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z'));
@@ -183,18 +183,13 @@ export async function cashBooks(env, userId, today) {
             COALESCE(SUM(CASE WHEN ce.type='out' AND ce.mode='cash' THEN ce.amount_paise ELSE 0 END),0) AS cash_out_paise,
             COALESCE(SUM(CASE WHEN ce.entry_date=? AND ce.type='in' THEN ce.amount_paise ELSE 0 END),0) AS today_in_paise,
             COALESCE(SUM(CASE WHEN ce.entry_date=? AND ce.type='out' THEN ce.amount_paise ELSE 0 END),0) AS today_out_paise,
-            COUNT(ce.id) AS entry_count,
-            (SELECT COUNT(*) FROM chat_messages cm
-              LEFT JOIN chat_reads cr ON cr.list_id=cm.list_id AND cr.user_id=?
-              WHERE cm.list_id=l.id AND cm.deleted_at IS NULL AND cm.sender_id<>?
-                AND (cm.created_at>COALESCE(cr.last_read_created_at,0)
-                  OR (cm.created_at=COALESCE(cr.last_read_created_at,0) AND cm.id>COALESCE(cr.last_read_message_id,'')))) AS chat_unread_count
+            COUNT(ce.id) AS entry_count
      FROM lists l
      JOIN list_members mine ON mine.list_id=l.id AND mine.user_id=?
      LEFT JOIN cash_entries ce ON ce.list_id=l.id AND ce.deleted_at IS NULL
      WHERE COALESCE(l.kind,'split')='cashbook'
      GROUP BY l.id ORDER BY l.created_at DESC`)
-    .bind(today, today, userId, userId, userId).all();
+    .bind(today, today, userId).all();
   return results.map((b) => {
     const opening = Number(b.opening_balance_paise || 0);
     return {
@@ -207,7 +202,7 @@ export async function cashBooks(env, userId, today) {
       cash_in_hand_paise: opening + Number(b.cash_in_paise || 0) - Number(b.cash_out_paise || 0),
       today_in_paise: Number(b.today_in_paise || 0), today_out_paise: Number(b.today_out_paise || 0),
       today_balance_paise: Number(b.today_in_paise || 0) - Number(b.today_out_paise || 0),
-      entry_count: Number(b.entry_count || 0), chat_unread_count: Number(b.chat_unread_count || 0),
+      entry_count: Number(b.entry_count || 0),
       created_at: b.created_at,
     };
   });

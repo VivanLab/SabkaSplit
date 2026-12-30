@@ -318,7 +318,7 @@ body.chat-keyboard .chat-messages{padding-bottom:12px}
 .cash-menu-list{margin:2px 0 16px}
 .cash-inout-spacer{height:78px}
 .cash-inout-bar{position:fixed;left:12px;right:12px;max-width:616px;margin:0 auto;
-  bottom:calc(88px + env(safe-area-inset-bottom));z-index:35}
+  bottom:calc(96px + env(safe-area-inset-bottom));z-index:35}
 .cash-inout-bar button{min-height:56px;border-radius:15px}
 @media (max-width:360px){.cash-inout-bar{left:8px;right:8px}}
 
@@ -347,7 +347,8 @@ body.chat-keyboard .chat-messages{padding-bottom:12px}
 
 /* ss-v1.12.50 local: reference-clean cashbook — blue book header,
    always-visible entry-count search, light summary strip, clean empty. */
-.stickyhead.cash-sticky{background:var(--bg);padding:0 0 10px;margin-bottom:2px;box-shadow:none}
+body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavior:none}
+.stickyhead.cash-sticky{position:sticky;top:-1px;margin-top:-1px;background:var(--bg);padding:0 0 10px;margin-bottom:2px;box-shadow:none}
 .stickyhead.cash-sticky .cash-blue-head{margin:0 -14px;padding:calc(14px + env(safe-area-inset-top)) 16px 16px;
   background:linear-gradient(135deg,#075DB8,#064E9E);color:#fff}
 .stickyhead.cash-sticky .cash-topline{gap:10px;align-items:center}
@@ -405,25 +406,25 @@ body.chat-keyboard .chat-messages{padding-bottom:12px}
 /* ss-v1.12.50 local: reference-clean cashbook report — blue date bar,
    Total In-Out=Net strip, day rows, Download report bottom. */
 .stickyhead.cash-sticky:has(.cash-report-range){padding-bottom:0}
-.cash-report-range{display:flex;gap:10px;margin:0 -14px -10px;padding:0 16px 14px;
+.cash-report-range{display:flex;gap:8px;margin:0 -14px -10px;padding:0 12px 12px;
   background:linear-gradient(135deg,#075DB8,#064E9E)}
 .cash-report-dates-bar{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) 1px minmax(0,1fr);
   align-items:stretch;background:#fff;border-radius:13px;overflow:hidden;box-shadow:0 3px 12px rgba(3,47,94,.18)}
 .cash-report-date{position:relative;display:flex;align-items:center;justify-content:center;gap:7px;
-  min-width:0;padding:13px 6px;color:#075DB8;cursor:pointer}
+  min-width:0;padding:11px 4px;color:#075DB8;cursor:pointer}
 .cash-report-date>span{flex:none;font-size:18px;line-height:1}
-.cash-report-date b{min-width:0;font-size:15.5px;font-weight:700;white-space:nowrap}
+.cash-report-date b{min-width:0;font-size:14.5px;font-weight:700;white-space:nowrap}
 .cash-report-date input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
 .cash-report-date-sep{background:#D9E5F1;margin:10px 0}
-.cash-report-filter{flex:none;width:52px;border:0;border-radius:13px;background:#fff;color:#075DB8;
+.cash-report-filter{flex:none;width:46px;border:0;border-radius:13px;background:#fff;color:#075DB8;
   display:grid;place-items:center;cursor:pointer;box-shadow:0 3px 12px rgba(3,47,94,.18)}
 .cash-report-filter:active{transform:scale(.96)}
 .cash-report-filter svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .cash-report-totals{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1.15fr) 36px;
-  align-items:center;gap:7px;margin:0 -14px;padding:15px 14px;background:var(--brand-soft)}
+  align-items:center;gap:6px;margin:0 -14px;padding:12px 12px;background:var(--brand-soft)}
 .cash-report-total{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;text-align:center}
 .cash-report-total small{color:var(--muted);font-size:13px;white-space:nowrap}
-.cash-report-total b{font-size:19px;line-height:1.2;overflow-wrap:anywhere}
+.cash-report-total b{font-size:17.5px;line-height:1.2;overflow-wrap:anywhere}
 .cash-report-op{color:var(--ink);font-size:20px;font-weight:800}
 .cash-report-details-toggle{width:36px;height:36px;border:0;border-radius:50%;background:var(--card);
   color:var(--brand-dark);font:inherit;font-size:23px;font-weight:800;line-height:.7;cursor:pointer;transition:transform .18s}
@@ -436,23 +437,24 @@ body.chat-keyboard .chat-messages{padding-bottom:12px}
 .cash-report-details b{font-size:15.5px;overflow-wrap:anywhere}
 .cash-report-cols,.cash-report-day{display:grid;align-items:center;gap:8px;
   grid-template-columns:minmax(58px,.85fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 18px}
-.cash-report-cols{margin:0 -14px;padding:10px 18px;background:color-mix(in srgb,var(--field) 72%,var(--bg));
+.cash-report-cols{margin:0 -14px;padding:8px 16px;background:color-mix(in srgb,var(--field) 72%,var(--bg));
   color:var(--muted);font-size:13px}
 .cash-report-cols span:nth-child(n+2){text-align:right}
-.cash-report-days{display:flex;flex-direction:column;gap:9px;padding-top:10px}
+.cash-report-days{display:flex;flex-direction:column;gap:6px;padding-top:8px}
 .cash-report-day{width:100%;text-align:left;background:var(--card);color:var(--ink);border:0;
-  border-radius:13px;padding:16px 14px;font:inherit;cursor:pointer;box-shadow:0 1px 5px rgba(11,47,87,.05)}
+  border-radius:12px;padding:11px 12px;font:inherit;cursor:pointer;box-shadow:0 1px 5px rgba(11,47,87,.05)}
 .cash-report-day:active{background:var(--brand-soft)}
-.cash-report-day b{text-align:right;font-size:16px;overflow-wrap:anywhere}
-.cash-report-day-date{font-size:15.5px;white-space:nowrap}
+.cash-report-day b{text-align:right;font-size:15px;overflow-wrap:anywhere}
+.cash-report-day-date{font-size:14.5px;white-space:nowrap}
 .cash-report-zero{color:var(--brand-dark)}
+.cash-report-day.is-empty{opacity:.58;box-shadow:none}
 .cash-report-chev{color:var(--brand-dark);font-size:25px;line-height:1;text-align:right}
 .cash-report-loading{min-height:34dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;text-align:center;color:var(--muted)}
 .cash-report-loading b{color:var(--ink)}
-.cash-report-download-spacer{height:82px}
+.cash-report-download-spacer{height:98px}
 .cash-report-download-bar{position:fixed;left:12px;right:12px;max-width:616px;margin:0 auto;
-  bottom:calc(88px + env(safe-area-inset-bottom));z-index:35}
-.cash-report-download{width:100%;min-height:56px;border:2px solid var(--brand);border-radius:14px;
+  bottom:calc(96px + env(safe-area-inset-bottom));z-index:35}
+.cash-report-download{width:100%;min-height:52px;border:2px solid var(--brand);border-radius:14px;
   background:var(--card);color:var(--brand-dark);font:inherit;font-size:17px;font-weight:800;cursor:pointer;
   box-shadow:0 8px 22px rgba(11,47,87,.13)}
 .cash-report-download:active{transform:scale(.985)}
@@ -472,7 +474,7 @@ body.chat-keyboard .chat-messages{padding-bottom:12px}
 }
 @media (max-width:360px){.cash-report-download-bar{left:8px;right:8px}.cash-report-date>span{display:none}}
 
-/* ss-v1.12.52 local: cash entry sheet ek hi viewport me fit — calculator
+/* ss-v1.12.54 local: cash entry sheet ek hi viewport me fit — calculator
    flexible height leta hai, Note/Date/Bill photo/Save neeche cut nahi hote.
    Split-CSS import order ke liye selectors jaan-bujh kar specific hain. */
 .sheet .panel:has(> .cash-entry-sheet){height:min(94dvh,740px);max-height:94dvh;overflow:hidden;
@@ -529,3 +531,34 @@ body.chat-keyboard .chat-messages{padding-bottom:12px}
   .cash-entry-sheet .cash-photo-preview img{width:38px;height:38px}
 }
 @media (prefers-reduced-motion:reduce){.cash-entry-sheet .cash-save-btn{transition:none}}
+
+/* ss-v1.12.54 local: bottom bar Reports left third + OUT/IN, compact cashbook page text. */
+.cash-inout-bar{grid-template-columns:1fr 1fr 1fr;gap:8px}
+.cash-inout-bar button{min-height:50px;padding:10px 4px;font-size:15.5px;border-radius:14px;white-space:nowrap}
+.cash-inout-bar .cash-reports-btn{background:var(--card);color:var(--brand-dark);border:2px solid var(--brand);box-shadow:0 6px 16px rgba(11,47,87,.12)}
+.cash-inout-spacer{height:68px}
+.stickyhead.cash-sticky{padding-bottom:7px}
+.stickyhead.cash-sticky .cash-blue-head{padding:calc(10px + env(safe-area-inset-top)) 14px 11px}
+.stickyhead.cash-sticky .cash-title{font-size:19px}
+.stickyhead.cash-sticky .cash-head-ic{width:27px;height:27px;font-size:16px}
+.stickyhead.cash-sticky .cash-search-main{margin-top:8px;min-height:44px;border-radius:12px;padding:0 11px}
+.stickyhead.cash-sticky .cash-search-main>span{font-size:21px}
+.stickyhead.cash-sticky .cash-search-main input{font-size:15px;padding:10px 0}
+.cash-summary-strip{padding:10px 8px 10px 12px;margin:4px 0 9px;border-radius:14px}
+.cash-summary-main{gap:7px}
+.cash-summary-item{gap:7px}
+.cash-summary-ic{width:36px;height:36px;font-size:18px}
+.cash-summary-item b{font-size:15.5px}
+.cash-summary-item small{font-size:12px}
+.cash-summary-toggle{width:32px;height:32px;font-size:21px}
+.cash-summary-details{margin-top:9px;padding-top:8px;gap:8px}
+.cash-summary-details b{font-size:14px}
+.cash-dayhead{font-size:12.5px;margin:9px 2px 5px}
+.cash-entries{padding:2px 12px;border-radius:14px}
+.cash-entry{gap:10px;padding:9px 0}
+.cash-entry-ic{width:34px;height:34px;font-size:16px}
+.cash-entry-main{gap:1px}
+.cash-entry-main b{font-size:15px;line-height:1.25}
+.cash-entry-main small{font-size:12px}
+.cash-entry-amt{font-size:15.5px}
+@media (max-width:360px){.cash-inout-bar{gap:6px}.cash-inout-bar button{font-size:14.5px}}

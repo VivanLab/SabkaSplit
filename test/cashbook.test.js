@@ -87,7 +87,7 @@ test('cashbook: member-only, search, edit, delete, split entry blocked', async (
   assert.equal(detail.data.summary.total_out_paise, 0);
 });
 
-test('cashbook: report daywise + PDF + share in chat + export', async () => {
+test('cashbook: report daywise + PDF + chat blocked + export', async () => {
   const report = await call(`/api/cashbooks/${bookId}/report?from=${today}&to=${today}`, { cookie: A.cookie });
   assert.equal(report.data.report.total_in_paise, 105800);
   assert.equal(report.data.report.net_balance_paise, 105800);
@@ -96,8 +96,13 @@ test('cashbook: report daywise + PDF + share in chat + export', async () => {
   const entry = detail.data.entries[0];
   const shared = await call(`/api/cashbooks/${bookId}/entries/${entry.id}/share-chat`,
     { method: 'POST', cookie: A.cookie, body: {} });
-  assert.equal(shared.status, 201, JSON.stringify(shared.data));
-  assert.match(shared.data.message.body, /Cash IN/);
+  assert.equal(shared.status, 403, JSON.stringify(shared.data));
+  assert.match(shared.data.error, /Chat is not available/);
+  const chatBlocked = await call(`/api/lists/${bookId}/messages`, { cookie: A.cookie });
+  assert.equal(chatBlocked.status, 403);
+  assert.equal(detail.data.chat, undefined);
+  const books = await call('/api/cashbooks', { cookie: A.cookie });
+  assert.equal(books.data.cashbooks[0].chat_unread_count, undefined);
   const exp = await call('/api/me/export.json', { cookie: A.cookie });
   assert.equal(exp.data.cashbooks.length, 1);
   assert.equal(exp.data.cashbooks[0].entries.length, 2);
@@ -163,7 +168,7 @@ test('cashbook clean page: blue header, count search, light summary, menu + fixe
   assert.match(app, /Hello! Let's make today's entries/);
   assert.match(css, /\.cash-summary-strip/);
   assert.match(app, /class="cash-menu-list"/);
-  for (const id of ['cash-members','cash-invite','cash-chat','cash-reports','cash-refresh'])
+  for (const id of ['cash-members','cash-invite','cash-reports','cash-refresh'])
     assert.ok(app.includes(`id="${id}"`), id + ' in menu');
   assert.match(css, /\.cash-inout-bar\{position:fixed/);
   assert.equal((app.match(/id="goto-payments"/g) || []).length, 1);
@@ -240,4 +245,31 @@ test('cash calculator only on amount: note/date focus hides it, amount tap shows
   assert.match(app, /classList\.toggle\('calc-hidden', !open\)/, 'toggle without redraw, keyboard stays');
   assert.match(css, /\.cash-entry-sheet\.calc-hidden \.cash-calc\{display:none\}/);
   assert.match(app, /id="cash-amount"[^>]*inputmode="none" readonly/, 'amount still calculator-only, no phone keyboard');
+});
+
+test('cashbook chat UI/share/unread removed, split chat untouched, report compact', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.ok(!app.includes('id="cash-chat"'));
+  assert.ok(!app.includes('id="cash-share-chat"'));
+  assert.ok(!app.includes('cashbookUnread'));
+  assert.match(app, /navItem\('cashbook', 'Cashbook'\)/);
+  assert.match(app, /id="chat-btn"/, 'split list chat remains');
+  assert.match(app, /cashReportDayRows/, 'empty report days kept');
+  assert.match(app, /is-empty/);
+  assert.match(css, /\.cash-report-day\.is-empty/);
+  assert.match(css, /wrap:has\(>\.stickyhead\.cash-sticky\)\{overscroll-behavior:none\}/);
+  assert.match(css, /\.stickyhead\.cash-sticky\{position:sticky;top:-1px;margin-top:-1px/);
+  assert.match(css, /bottom:calc\(96px \+ env\(safe-area-inset-bottom\)\)/);
+});
+
+test('cashbook bottom Reports left third + OUT/IN, compact page', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.ok(app.indexOf('id="cash-open-reports"') < app.indexOf('id="cash-add-out"'));
+  assert.ok(app.indexOf('id="cash-add-out"') < app.indexOf('id="cash-add-in"'));
+  assert.match(app, /on\('cash-open-reports'/);
+  assert.match(css, /\.cash-inout-bar\{grid-template-columns:1fr 1fr 1fr/);
+  assert.match(css, /\.cash-summary-item b\{font-size:15\.5px\}/);
+  assert.match(css, /\.cash-entry-main b\{font-size:15px/);
 });

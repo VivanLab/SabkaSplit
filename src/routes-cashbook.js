@@ -1,7 +1,5 @@
 import { cashBooks, cashEntries, cashEntryShape, cashPhotoInsert, cashReport, cashSummary, validCashDate, validateCashEntry } from './books.js';
-import { CHAT_SELECT, chatMessageShape, chatSummary } from './chat.js';
 import { bad, json, now, parsePhoto, randomToken, rateLimit, uid } from './core.js';
-import { pushListMessage, queuePush } from './push.js';
 import { listMembers, logHistory, makeFriends, requireMember } from './users.js';
 
 export async function handleCashbookRoutes({ request, env, url, ctx, path, method, body, me }) {
@@ -46,8 +44,8 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
     const today = validCashDate(url.searchParams.get('today') || '')
       ? url.searchParams.get('today') : new Date().toISOString().slice(0, 10);
     if (sub === '' && method === 'GET') {
-      const [members, entries, chat] = await Promise.all([
-        listMembers(env, bookId), cashEntries(env, bookId), chatSummary(env, bookId, me.id)]);
+      const [members, entries] = await Promise.all([
+        listMembers(env, bookId), cashEntries(env, bookId)]);
       const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
       const filtered = q ? entries.filter((e) => e.note.toLowerCase().includes(q)
         || String(e.amount_paise / 100).includes(q) || e.creator_name.toLowerCase().includes(q)) : entries;
@@ -55,7 +53,7 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
         cashbook: { id: book.id, name: book.name, owner_id: book.owner_id, invite_token: book.invite_token,
           icon: book.icon || '📒', color: book.color || '#1769c2', kind: 'cashbook',
           opening_balance_paise: Number(book.opening_balance_paise || 0) },
-        members, entries: filtered, summary: cashSummary(entries, book.opening_balance_paise, today), chat,
+        members, entries: filtered, summary: cashSummary(entries, book.opening_balance_paise, today),
       });
     }
     if (sub === '' && method === 'PATCH') {
@@ -142,18 +140,7 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
           'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
           'content-disposition': 'inline; filename="bill"' } });
       }
-      if (action === '/share-chat' && method === 'POST') {
-        const text = `Cash ${existing.type.toUpperCase()} ₹${(existing.amount_paise / 100).toLocaleString('en-IN')}`
-          + `${existing.note ? ' · ' + existing.note : ''} · ${existing.mode === 'online' ? 'Online' : 'Cash'} · ${existing.entry_date}`;
-        const id = uid(), t = now();
-        await env.DB.prepare(
-          `INSERT INTO chat_messages (id, list_id, sender_id, body, client_uuid, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`).bind(id, bookId, me.id, text, uid(), t).run();
-        const row = await env.DB.prepare(`${CHAT_SELECT} WHERE cm.id = ?`).bind(id).first();
-        const message = chatMessageShape(row);
-        queuePush(ctx, pushListMessage(env, bookId, me, row));
-        return json({ message }, 201);
-      }
+      if (action === '/share-chat') return bad('Chat is not available in cash books', 403);
       if (action === '' && method === 'PATCH') {
         const v = validateCashEntry(body);
         if (v.error) return bad(v.error);

@@ -17,7 +17,7 @@ export async function handleSocialRoutes({ request, env, url, ctx, path, method,
                 l.name AS list_name
          FROM chat_messages cm
          JOIN list_members mine ON mine.list_id = cm.list_id AND mine.user_id = ?
-         JOIN lists l ON l.id = cm.list_id
+         JOIN lists l ON l.id = cm.list_id AND COALESCE(l.kind, 'split') = 'split'
          LEFT JOIN users u ON u.id = cm.sender_id
          LEFT JOIN chat_reads cr ON cr.list_id = cm.list_id AND cr.user_id = ?
          LEFT JOIN chat_clears cc ON cc.list_id = cm.list_id AND cc.user_id = ?
