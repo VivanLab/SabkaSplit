@@ -406,7 +406,6 @@ function viewAccount() {
     <div class="card account-menu">
       ${row('profile', ICONS.profile, 'Your profile', 'Name, username, mobile and UPI ID')}
       <button type="button" class="account-row" id="goto-payments"><span class="account-row-icon" aria-hidden="true">${ICONS.payments}</span><span class="account-row-main"><b>Payments</b><small>Amounts to pay, receive and confirm</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
-      ${row('payments', ICONS.payments, 'Payments', 'Pay, receive and confirm settlements')}
       <button type="button" class="account-row" id="goto-activity"><span class="account-row-icon" aria-hidden="true">🕘</span><span class="account-row-main"><b>Activity</b><small>Recent changes across your split lists</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
       ${row('login', ICONS.login, 'Login details', 'Email, password and close account')}
       ${row('chatlock', ICONS.chatlock, 'Safe Chat lock', state.me.safe_chat_lock ? 'On · 4-digit PIN' : 'Off · set a 4-digit PIN')}

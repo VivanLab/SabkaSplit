@@ -47,6 +47,8 @@ test('footer: centre + raised gradient circle, label kata nahi, context waisa hi
   assert.match(css, /\.bottombar \.pluscircle\{[^}]*transform:translateY\(-15px\)/);
   assert.match(css, /\.bottombar \.pluslabel\{[^}]*white-space:nowrap/);
   assert.match(css, /\.bottombar\.floating-nav\{[^}]*overflow:visible/);
+  assert.match(css, /\.bottombar\.floating-nav \.plus\{[^}]*width:100%[^}]*background:transparent/);
+  assert.match(css, /\.bottombar\.floating-nav \.pluslabel\{[^}]*margin-top:-11px/);
 });
 
 test('footer: content/scan/toast footer ke peeche nahi chhupte, version markers', () => {
@@ -56,9 +58,9 @@ test('footer: content/scan/toast footer ke peeche nahi chhupte, version markers'
   assert.match(css, /#toast\{bottom:calc\(112px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /html\[data-theme="dark"\] \.bottombar\.floating-nav/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
-  assert.ok(app.includes("VERSION = 'ss-v1.12.46'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.46'"));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.46'));
-  assert.ok(index.includes('/style.css?v=ss-v1.12.46'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.46'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.49'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.49'"));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.49'));
+  assert.ok(index.includes('/style.css?v=ss-v1.12.49'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.49'"));
 });

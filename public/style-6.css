@@ -64,9 +64,9 @@
 /* ss-v1.12.34 local: per-list chat + in-app notifications */
 .chat-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#DC2626;color:#fff;font-size:11px;font-weight:900;line-height:1;flex:none}
 .chat-badge.inline{margin-left:5px;vertical-align:2px}
-.mainbtns-4{grid-template-columns:.82fr 1fr .82fr 1.12fr;gap:6px}
-.mainbtns-4 .btn{white-space:normal;overflow:visible;text-overflow:clip;min-height:44px;padding:7px 3px;font-size:13px;line-height:1.2}
-@media (max-width:380px){.mainbtns-4{gap:4px}.mainbtns-4 .btn{font-size:12px;padding-inline:2px}}
+.mainbtns.mainbtns-4{grid-template-columns:.82fr 1fr .82fr 1.12fr;gap:6px}
+.mainbtns.mainbtns-4 .btn{white-space:normal;overflow:visible;text-overflow:clip;min-height:40px;padding:6px 2px;font-size:12.5px;line-height:1.15}
+@media (max-width:380px){.mainbtns.mainbtns-4{gap:4px}.mainbtns.mainbtns-4 .btn{font-size:11.5px;padding-inline:1px}}
 .home-chat-line{display:flex;align-items:center;gap:7px;width:100%;margin-top:11px;padding:9px 10px;border:1px solid var(--line);border-radius:13px;background:var(--field);color:var(--ink);font:inherit;text-align:left;cursor:pointer;min-width:0}
 .home-chat-text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px}
 .home-chat-time{flex:none;color:var(--muted);font-size:12px;white-space:nowrap}
@@ -295,3 +295,52 @@ body.chat-keyboard .chat-messages{padding-bottom:12px}
 .cash-back-home{width:100%;margin:14px 0}
 .default-home-seg{margin-top:8px}
 @media (max-width:380px){.cash-hero-stats{grid-template-columns:1fr 1fr}.cash-book-top{align-items:flex-start}}
+
+/* ss-v1.12.49 local: split-CSS import order guard — base style.css baad me
+   aata hai, isliye centre + ke final rules zyada specific rakhe hain.
+   Plus exact centre column me, Expense/List label circle se overlap nahi. */
+.bottombar.floating-nav{grid-template-columns:repeat(5,minmax(0,1fr))}
+.bottombar.floating-nav .plus{width:100%;height:auto;min-height:58px;margin:0;padding:0;background:transparent;box-shadow:none;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start}
+.bottombar.floating-nav .pluscircle{margin-inline:auto;transform:translateY(-15px)}
+.bottombar.floating-nav .pluslabel{margin-top:-11px;text-align:center}
+.bottombar.floating-nav .plus:active .pluscircle{transform:translateY(-15px) scale(.94)}
+
+/* ss-v1.12.49 local: real-cashbook clean book page — no top action row,
+   search icon in header, OUT/IN fixed just above footer. */
+.cash-topline{gap:10px}
+.cash-title{font-size:21px;line-height:1.2}
+.cash-search-toggle{font-size:27px;line-height:1;font-weight:700}
+.cash-search-toggle.on{background:var(--brand-soft);color:var(--brand-dark)}
+.cash-sticky .cash-search{margin:8px 0 2px;background:var(--card)}
+.cash-hero-clean{padding:16px 18px 14px;margin:10px 0 12px;border-radius:18px}
+.cash-hero-clean>b{font-size:32px}
+.cash-hero-clean .cash-hero-stats{margin-top:12px;padding-top:11px}
+.cash-menu-list{margin:2px 0 16px}
+.cash-inout-spacer{height:78px}
+.cash-inout-bar{position:fixed;left:12px;right:12px;max-width:616px;margin:0 auto;
+  bottom:calc(88px + env(safe-area-inset-bottom));z-index:35}
+.cash-inout-bar button{min-height:56px;border-radius:15px}
+@media (max-width:360px){.cash-inout-bar{left:8px;right:8px}}
+
+/* ss-v1.12.49 local: cashbook header dropdown — tab seedha last book,
+   naam tap par sheet me books + checkmark + Create New Cashbook. */
+.cash-book-switch{display:flex;align-items:center;gap:10px;min-width:0;text-align:left;
+  background:transparent;border:0;color:var(--ink);font:inherit;padding:4px 2px;cursor:pointer;border-radius:14px}
+.cash-book-switch:active{background:var(--brand-soft)}
+.cash-book-switch .listbadge{flex:none}
+.cash-book-switch .cash-title{min-width:0;overflow-wrap:anywhere}
+.cash-switch-chev{flex:none;color:var(--brand-dark);font-size:20px;font-weight:800;line-height:1}
+.cash-switch-list{display:flex;flex-direction:column;margin:2px 0 14px;max-height:62dvh;overflow-y:auto}
+.cash-switch-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:transparent;
+  color:var(--ink);border:0;border-bottom:1px solid var(--line);padding:13px 8px;cursor:pointer;font:inherit}
+.cash-switch-row:last-child{border-bottom:0}
+.cash-switch-row.on{background:var(--brand-soft);border-radius:14px;border-bottom-color:transparent}
+.cash-switch-row .listbadge{flex:none}
+.cash-switch-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.cash-switch-main b{font-size:16.5px;overflow-wrap:anywhere}
+.cash-switch-main small,.cash-switch-bal small{color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.cash-switch-bal{display:flex;flex-direction:column;align-items:flex-end;gap:2px;white-space:nowrap}
+.cash-switch-bal b{font-size:16px}
+.cash-switch-check{flex:none;width:24px;text-align:center;color:var(--brand-dark);font-size:21px;font-weight:900}
+.cash-switch-create{width:100%;min-height:54px;font-size:16.5px}
+@media (max-width:380px){.cash-switch-bal{display:none}.cash-book-switch{gap:8px}}

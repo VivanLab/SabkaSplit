@@ -149,3 +149,34 @@ test('footer Splits/Safe Chat/Cashbook/Settings, Activity in Settings, default h
   assert.match(app, /Cash OUT/); assert.match(app, /Cash IN/);
   assert.match(app, /kind: 'cashbook'/, 'offline queue branch');
 });
+
+test('cashbook clean page: no top action row, menu + search icon + fixed OUT/IN, one Payments row', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.ok(!app.includes('class="cash-actions"'), 'top Members/Invite/Chat/Reports row gone');
+  assert.match(app, /id="cash-search-toggle"/);
+  assert.match(app, /class="cash-menu-list"/);
+  for (const id of ['cash-members','cash-invite','cash-chat','cash-reports','cash-refresh'])
+    assert.ok(app.includes(`id="${id}"`), id + ' in menu');
+  assert.match(css, /\.cash-inout-bar\{position:fixed/);
+  assert.equal((app.match(/id="goto-payments"/g) || []).length, 1);
+  assert.ok(!app.includes("row('payments'"), 'duplicate Payments row gone');
+});
+
+test('cashbook header dropdown: tab opens last book, switch sheet checkmark + create', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.match(app, /tk-last-cashbook:/, 'last book per account/device persisted');
+  assert.match(app, /rememberCashbook\(detail\.cashbook\.id\)/, 'open book remembered');
+  assert.match(app, /defaultCashbook\(cashbooks\)/, 'last/default book auto-open');
+  assert.match(app, /id="cash-book-switch"/, 'header book name is dropdown');
+  assert.match(app, /function openCashbookSwitcher/);
+  assert.match(app, /data-switch-cashbook=/);
+  assert.match(app, /aria-selected=/);
+  assert.match(app, /cash-switch-check/);
+  assert.match(app, /\+ Create New Cashbook/);
+  assert.ok(!app.includes('data-open-cashbook'), 'books list page gone');
+  assert.ok(!app.includes('id="cash-back"'), 'back to list gone');
+  assert.match(css, /\.cash-switch-row\.on/);
+  assert.match(css, /\.cash-switch-create/);
+});

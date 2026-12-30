@@ -79,7 +79,7 @@ function render() {
     render(); // instant from cache, refresh behind it
     const refresh = state.tab === 'lists' ? (isGetCacheFresh('/api/lists') ? null : loadLists())
       : state.tab === 'friends' ? (safeChatLocked() || isGetCacheFresh('/api/friends') ? null : loadFriends())
-      : state.tab === 'cashbook' ? (state.cashbooks ? null : loadCashbooks())
+      : state.tab === 'cashbook' ? (state.cashbook ? null : loadCashbooks())
       : state.tab === 'activity' ? (isGetCacheFresh('/api/activity') ? null : loadActivity())
       : state.tab === 'payments' ? refreshAllLists()
       : state.tab === 'admin' && !state.admin ? loadAdminAccounts() : null;

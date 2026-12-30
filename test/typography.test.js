@@ -24,7 +24,7 @@ test('typography: Inter self-hosted subsets + Noto Devanagari + system fallback'
 });
 
 test('typography: text cut nahi — wrap rules, category button ellipsis gaya', () => {
-  assert.match(css, /\.mainbtns-4 \.btn\{white-space:normal;overflow:visible/);
+  assert.match(css, /\.mainbtns\.mainbtns-4 \.btn\{white-space:normal;overflow:visible/);
   assert.match(css, /\.filter-chip\{white-space:normal;overflow:visible/);
   assert.match(css, /\.listhead \.members,\.subline[^}]*white-space:normal;overflow:visible/);
   assert.match(css, /overflow-wrap:anywhere/);

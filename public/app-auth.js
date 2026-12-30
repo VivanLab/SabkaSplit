@@ -374,8 +374,8 @@ async function boot() {
         applyRoute(route);
         if (route.tab === 'friends') loadFriends().then(() => { if (state.tab === 'friends') render(); }).catch(() => {});
         if (route.tab === 'cashbook') {
-          loadCashbooks().then(() => route.cashbookId ? openCashbook(route.cashbookId) : null)
-            .then(() => { if (state.tab === 'cashbook') render(); }).catch(() => {});
+          if (route.cashbookId) state.openCashbookId = route.cashbookId;
+          loadCashbooks().then(() => { if (state.tab === 'cashbook') render(); }).catch(() => {});
         }
         if (route.tab === 'activity') loadActivity().then(() => { if (state.tab === 'activity') render(); }).catch(() => {});
         if (route.tab === 'payments') refreshAllLists().then(() => { if (state.tab === 'payments') render(); }).catch(() => {});
