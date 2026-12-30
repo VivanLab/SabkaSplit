@@ -39,7 +39,7 @@ test('p3 auth: compact warning, collapsed compact install guide, blue recovery c
   for (const x of ['.auth-warning-compact{', '.install-guide-compact{',
     '.install-guide-compact[open] .install-guide-chevron{transform:rotate(180deg)}',
     '.recovery-card{', 'linear-gradient(160deg,var(--brand-soft)',
-    '.recovery-code-big{', 'clamp(21px,6.4vw,29px)']) assert.ok(css.includes(x), x);
+    '.recovery-code-big{', 'font-size:20px']) assert.ok(css.includes(x), x);
   // zero-scroll shell rules preserved
   assert.ok(css.includes('body.auth-mode{position:fixed;inset:0;width:100%;height:100dvh;overflow:hidden;'));
   assert.ok(css.includes('.auth-wrap{height:var(--auth-vh,100dvh);max-height:100dvh;overflow:hidden;'));
@@ -180,8 +180,8 @@ test('p3 insights/history: summary, category/member bars, History label kept acc
     '.history-timeline .act-card{border-radius:18px}']) assert.ok(css.includes(x), x);
 });
 
-test('p3 version ss-v1.12.57, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.57'"));
+test('p3 version ss-v1.12.58, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.58'"));
   assert.ok(css.includes('ss-v1.12.33 P3 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

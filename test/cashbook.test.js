@@ -274,14 +274,14 @@ test('cashbook bottom Reports left third + OUT/IN, compact page', () => {
   assert.ok(app.indexOf('id="cash-add-out"') < app.indexOf('id="cash-add-in"'));
   assert.match(app, /on\('cash-open-reports'/);
   assert.match(css, /\.cash-inout-bar\{grid-template-columns:1fr 1fr 1fr/);
-  assert.match(css, /\.cash-summary-item b\{font-size:17px;font-weight:600/);
+  assert.match(css, /\.cash-summary-item b\{font-size:15\.5px;font-weight:600/);
   assert.match(css, /\.cash-entry-note\{color:#075DB8;font-size:14px;font-weight:400/);
 });
 
 test('cashbook report reference neat-clean typography', () => {
   const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
-  assert.match(css, /\.cash-report-total b\{font-size:18px;font-weight:500/);
-  assert.match(css, /\.cash-report-total small\{color:#666;font-size:12\.5px;font-weight:400\}/);
+  assert.match(css, /\.cash-report-total b\{font-size:17px;font-weight:500/);
+  assert.match(css, /\.cash-report-total small\{color:#666;font-size:12px;font-weight:400\}/);
   assert.match(css, /\.cash-report-day\{min-height:58px;[^}]*border-radius:7px;box-shadow:none/);
   assert.match(css, /\.cash-report-day b\{font-size:14\.5px;font-weight:500/);
   assert.match(css, /\.cash-report-download\{min-height:56px;border:1\.5px solid #1B78D6;[^}]*font-weight:500;box-shadow:none\}/);

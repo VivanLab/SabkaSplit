@@ -47,3 +47,15 @@ test('footer: exact sequence Splits Safe Chat + Cashbook Settings, 5 barabar col
   // 320px par bhi har column label se chauda: (320-16 inset-8 padding)/5 = 59.2px
   assert.ok((320 - 16 - 8) / 5 > 55);
 });
+
+test('typography: neat scale guard — no 700+ UI weight, inputs stay 16px', () => {
+  assert.match(css, /--fs-body:14\.5px;--fs-amount:15\.5px/);
+  assert.match(css, /--fs-header:20px;--fs-hero:24px;--fs-display:28px/);
+  assert.match(css, /body\{font-size:var\(--fs-body\);line-height:1\.4/);
+  assert.match(css, /input,select,textarea\{font-size:16px\}/);
+  assert.match(css, /\.chat-bubble\{font-size:var\(--fs-body\);font-weight:var\(--fw-regular\)/);
+  assert.match(css, /\.bottombar \.navitem\{font-size:var\(--fs-caption\);font-weight:var\(--fw-medium\)\}/);
+  const weights = [...css.matchAll(/font-weight:(\d+)(?=[;}])/g)].map(m => Number(m[1]));
+  assert.ok(weights.length > 200);
+  assert.ok(Math.max(...weights) <= 600, `max UI weight ${Math.max(...weights)}`);
+});
