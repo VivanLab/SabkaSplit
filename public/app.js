@@ -5,7 +5,7 @@
 (function () {
   var files = ['install.js','app-core.js','app-chat.js','app-auth.js','app-shell.js',
     'app-activity.js','app-views.js','app-detail.js','app-receipt.js','cashbook.js','app-boot.js'];
-  var v = '?v=ss-v1.12.49';
+  var v = '?v=ss-v1.12.52';
   files.forEach(function (f) {
     var s = document.createElement('script');
     s.src = '/' + f + v;

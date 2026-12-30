@@ -150,11 +150,18 @@ test('footer Splits/Safe Chat/Cashbook/Settings, Activity in Settings, default h
   assert.match(app, /kind: 'cashbook'/, 'offline queue branch');
 });
 
-test('cashbook clean page: no top action row, menu + search icon + fixed OUT/IN, one Payments row', () => {
+test('cashbook clean page: blue header, count search, light summary, menu + fixed OUT/IN, one Payments row', () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
   assert.ok(!app.includes('class="cash-actions"'), 'top Members/Invite/Chat/Reports row gone');
-  assert.match(app, /id="cash-search-toggle"/);
+  assert.match(app, /cash-blue-head/);
+  assert.match(app, /Search \$\{entryCount\}/);
+  assert.match(app, /cash-summary-strip/);
+  assert.match(app, /id="cash-summary-toggle"/);
+  assert.match(app, /Net balance/); assert.match(app, /Online balance/);
+  assert.match(app, /Today IN/); assert.match(app, /Today OUT/);
+  assert.match(app, /Hello! Let's make today's entries/);
+  assert.match(css, /\.cash-summary-strip/);
   assert.match(app, /class="cash-menu-list"/);
   for (const id of ['cash-members','cash-invite','cash-chat','cash-reports','cash-refresh'])
     assert.ok(app.includes(`id="${id}"`), id + ' in menu');
@@ -179,4 +186,58 @@ test('cashbook header dropdown: tab opens last book, switch sheet checkmark + cr
   assert.ok(!app.includes('id="cash-back"'), 'back to list gone');
   assert.match(css, /\.cash-switch-row\.on/);
   assert.match(css, /\.cash-switch-create/);
+});
+
+test('cashbook report clean reference: auto month, totals strip, day tap, download', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.match(app, /cashMonthStart/, 'current month default');
+  assert.match(app, /ensureCashReportLoaded\(\)/, 'report auto-loads on open');
+  assert.match(app, /class="cash-report-range"/, 'blue header date range bar');
+  assert.match(app, /id="cash-report-filter"/, 'filter button');
+  assert.match(app, /data-cash-report-preset=/, 'date presets');
+  assert.match(app, /Total In/); assert.match(app, /Total Out/); assert.match(app, /Net Balance/);
+  assert.match(app, /cash-report-totals/);
+  assert.match(app, /cashReportDayRows/, 'every date row in range');
+  assert.match(app, /data-cash-report-day=/, 'day row tap target');
+  assert.match(app, /state\.cashDateFilter = el\.dataset\.cashReportDay/, 'day tap filters entries');
+  assert.match(app, /id="cash-date-filter-clear"/, 'show all entries again');
+  assert.match(app, /Download report/, 'download button');
+  assert.match(css, /\.cash-report-download-bar\{position:fixed/);
+  assert.match(css, /\.cash-report-day\{/);
+  assert.ok(!app.includes('id="cash-report-show"'), 'old Show report button gone');
+  assert.ok(!app.includes('cash-report-card'), 'old report card gone');
+});
+
+test('cash entry sheet fits one viewport, beautiful Save, all controls visible', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.match(app, /class="cash-entry-sheet\$\{/);
+  assert.match(app, /class="save-pill cash-save-btn" id="cash-save"/);
+  assert.match(app, /✓<\/span> Save/);
+  assert.ok(!app.includes('class="savepill" id="cash-save"'), 'unstyled Save class gone');
+  assert.match(app, /class="cash-amount-row"/);
+  assert.match(app, /class="cash-entry-meta"/);
+  for (const id of ['cash-amount','cash-note','cash-date','cash-photo-row','cash-save'])
+    assert.ok(app.includes(`id="${id}"`), id + ' present');
+  assert.match(css, /\.sheet \.panel:has\(> \.cash-entry-sheet\)\{height:min\(94dvh,740px\)[^}]*overflow:hidden/);
+  assert.match(css, /\.cash-entry-sheet\{height:100%;min-height:0;display:flex;flex-direction:column/);
+  assert.match(css, /\.cash-entry-sheet \.cash-calc\{flex:1 1 auto;min-height:0;[^}]*grid-template-rows:repeat\(5,minmax\(0,1fr\)\)/);
+  assert.match(css, /\.cash-entry-sheet \.cash-save-btn\{[^}]*linear-gradient\(135deg,#F97316,#C2410C\)/);
+  assert.match(css, /@media \(max-height:700px\)/);
+});
+
+test('cash calculator only on amount: note/date focus hides it, amount tap shows it', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  assert.match(app, /let calcOpen = true/, 'calculator open by default for amount entry');
+  assert.match(app, /cash-entry-sheet\$\{calcOpen \? '' : ' calc-hidden'\}/, 'hidden state survives redraw');
+  assert.match(app, /class="cash-calc" aria-label="Calculator" \$\{calcOpen \? '' : 'hidden'\}/);
+  assert.match(app, /amountEl\.addEventListener\('pointerdown', \(\) => setCalcOpen\(true\)\)/, 'amount tap shows calculator');
+  assert.match(app, /amountEl\.addEventListener\('focus', \(\) => setCalcOpen\(true\)\)/);
+  assert.match(app, /getElementById\('cash-note'\)\?\.addEventListener\('focus', \(\) => setCalcOpen\(false\)\)/, 'note focus hides calculator, keyboard opens');
+  assert.match(app, /getElementById\('cash-date'\)\?\.addEventListener\('focus', \(\) => setCalcOpen\(false\)\)/);
+  assert.match(app, /classList\.toggle\('calc-hidden', !open\)/, 'toggle without redraw, keyboard stays');
+  assert.match(css, /\.cash-entry-sheet\.calc-hidden \.cash-calc\{display:none\}/);
+  assert.match(app, /id="cash-amount"[^>]*inputmode="none" readonly/, 'amount still calculator-only, no phone keyboard');
 });

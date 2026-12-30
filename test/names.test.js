@@ -83,10 +83,10 @@ test('names UI: home greeting full name + wrap layout + version/shell markers', 
   assert.match(css, /\.home-topline \.hello-name\{[^}]*white-space:normal/);
   assert.match(css, /\.home-topline \.hello-name\{[^}]*overflow:visible/);
   assert.match(css, /\.topline \.net\{[^}]*white-space:nowrap/);
-  assert.ok(index.includes('/names.js?v=ss-v1.12.49'));
+  assert.ok(index.includes('/names.js?v=ss-v1.12.52'));
   assert.ok(index.indexOf('/names.js') < index.indexOf('/activity.js'));
   assert.ok(index.indexOf('/names.js') < index.indexOf('/app.js'));
-  assert.ok(sw.includes("'/names.js?v=ss-v1.12.49'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.49'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.49'"));
+  assert.ok(sw.includes("'/names.js?v=ss-v1.12.52'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.52'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.52'"));
 });
