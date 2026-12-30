@@ -1,8 +1,8 @@
-@import url("/style-2.css?v=ss-v1.12.60");
-@import url("/style-3.css?v=ss-v1.12.60");
-@import url("/style-4.css?v=ss-v1.12.60");
-@import url("/style-5.css?v=ss-v1.12.60");
-@import url("/style-6.css?v=ss-v1.12.60");
+@import url("/style-2.css?v=ss-v1.12.61");
+@import url("/style-3.css?v=ss-v1.12.61");
+@import url("/style-4.css?v=ss-v1.12.61");
+@import url("/style-5.css?v=ss-v1.12.61");
+@import url("/style-6.css?v=ss-v1.12.61");
 html,body{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 button,input,select,textarea,a{touch-action:manipulation}
 :root{
@@ -41,7 +41,7 @@ html[data-theme="light"]{--bg:#F6F9FD;--card:#FFFFFF;--ink:#102A43;--navy:#0B2F5
   --cta-grad:linear-gradient(135deg,#C2410C,#9A3412);--cta-grad-bright:linear-gradient(135deg,#EA580C,#C2410C)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 a{color:var(--brand-dark);font-weight:600}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Devanagari","Noto Sans","Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink);
   font-variant-numeric:tabular-nums;padding-bottom:84px}
 .boot{text-align:center;padding:64px 16px;color:var(--muted)}
 .wrap{max-width:640px;margin:0 auto;padding:10px 14px}
@@ -62,7 +62,7 @@ h1{color:var(--navy);font-size:20px;margin:4px 0 2px} h2{font-size:15.5px;margin
 .googlebtn{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;
   min-height:48px;padding:11px 16px;margin:8px 0 2px;background:#fff;color:#1f1f1f;
   border:1px solid #dadce0;border-radius:14px;font-size:16px;font-weight:600;
-  font-family:"Google Sans",Roboto,system-ui,sans-serif;text-decoration:none;cursor:pointer;
+  font-family:inherit;text-decoration:none;cursor:pointer;
   box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .googlebtn:active{background:#f8f9fa}
 .googlebtn:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}

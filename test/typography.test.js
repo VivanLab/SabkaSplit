@@ -1,26 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, existsSync } from 'node:fs';
 import { readAppSource, readStyleSource } from './source-bundle.js';
 
 const css = readStyleSource();
 const app = readAppSource();
 const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+const privacy = readFileSync(new URL('../public/privacy.html', import.meta.url), 'utf8');
+const terms = readFileSync(new URL('../public/terms.html', import.meta.url), 'utf8');
 
-test('typography: Inter self-hosted subsets + Noto Devanagari + system fallback', () => {
-  for (const f of ['inter-latin.woff2', 'inter-latin-ext.woff2', 'noto-devanagari.woff2']) {
-    const st = statSync(new URL(`../public/fonts/${f}`, import.meta.url));
-    assert.ok(st.size > 10000 && st.size < 90000, `${f} subset size ${st.size}`);
-    assert.ok(css.includes(`/fonts/${f}`), `${f} css me`);
-    assert.ok(sw.includes(`/fonts/${f}`), `${f} sw shell me`);
-  }
-  assert.match(css, /font-weight:400 800;font-display:swap/);
-  assert.match(css, /--font-ui:"Inter","Noto Sans Devanagari",system-ui/);
+test('typography: system font stack + Noto Devanagari Hindi fallback, Inter gaya', () => {
+  const st = statSync(new URL('../public/fonts/noto-devanagari.woff2', import.meta.url));
+  assert.ok(st.size > 10000 && st.size < 90000, `noto subset size ${st.size}`);
+  assert.ok(css.includes('/fonts/noto-devanagari.woff2'), 'noto css me');
+  assert.ok(sw.includes('/fonts/noto-devanagari.woff2'), 'noto sw shell me');
+  assert.match(css, /--font-ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Devanagari"/);
   assert.match(css, /font-variant-numeric:tabular-nums/);
+  assert.match(css, /button,input,select,textarea\{font-family:inherit;font-variant-numeric:tabular-nums\}/);
   assert.match(css, /input,select,textarea\{font-size:16px\}/);
-  assert.ok(index.includes('rel="preload" href="/fonts/inter-latin.woff2"'));
+  assert.ok(!/Inter|inter-latin/.test(css + index + sw + privacy + terms), 'Inter kahin nahi bacha');
+  assert.ok(!existsSync(new URL('../public/fonts/inter-latin.woff2', import.meta.url)), 'inter file deleted');
   assert.ok(!/fonts\.googleapis|fonts\.gstatic/.test(css + index), 'bahar ki font dependency nahi');
+  assert.match(privacy + terms, /-apple-system,BlinkMacSystemFont/);
 });
 
 test('typography: text cut nahi — wrap rules, category button ellipsis gaya', () => {

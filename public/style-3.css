@@ -98,23 +98,17 @@ body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{di
 .account-free-note{text-align:center;margin:12px 8px 0}
 .account-back{flex:none}
 
-/* Inter typography + no-cut safety (ss-v1.12.16 local, no deploy).
-   Self-hosted variable subsets; system fallback if font file kabhi fail ho.
-   Hindi glyphs ke liye Noto Sans Devanagari, phir phone ka system font. */
-@font-face{font-family:"Inter";src:url("/fonts/inter-latin.woff2") format("woff2");
-  font-style:normal;font-weight:400 800;font-display:swap;
-  unicode-range:U+0000-00FF,U+2013-2014,U+2018-201D,U+2026,U+20B9,U+2192,U+2212,U+2713}
-@font-face{font-family:"Inter";src:url("/fonts/inter-latin-ext.woff2") format("woff2");
-  font-style:normal;font-weight:400 800;font-display:swap;
-  unicode-range:U+0100-024F,U+1E00-1EFF,U+2000-206F,U+20A0-20BF,U+2190-21FF,U+2212,U+25BE,U+2713,U+2714}
+/* System typography (ss-v1.12.61 local, no deploy).
+   Phone ka apna font (iPhone SF / Android Roboto) — reference apps jaisa patla neat.
+   Hindi glyphs ke liye self-hosted Noto Sans Devanagari fallback. */
 @font-face{font-family:"Noto Sans Devanagari";src:url("/fonts/noto-devanagari.woff2") format("woff2");
   font-style:normal;font-weight:400 800;font-display:swap;
   unicode-range:U+0900-097F,U+200C-200D,U+20B9}
-:root{--font-ui:"Inter","Noto Sans Devanagari",system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
+:root{--font-ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Devanagari","Noto Sans","Helvetica Neue",Arial,sans-serif}
 html,body{font-family:var(--font-ui)}
 body{font-size:15.5px;line-height:1.45;font-weight:400;font-optical-sizing:auto;
-  font-variant-numeric:tabular-nums;font-feature-settings:"cv05" 1,"ss02" 1}
-button,input,select,textarea{font-family:inherit}
+  font-variant-numeric:tabular-nums}
+button,input,select,textarea{font-family:inherit;font-variant-numeric:tabular-nums}
 input,select,textarea{font-size:16px}
 h1{font-size:24px;line-height:1.2;font-weight:600;letter-spacing:-.02em;overflow-wrap:anywhere}
 h2{font-size:17px;line-height:1.3;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere}

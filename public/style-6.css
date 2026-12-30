@@ -735,7 +735,7 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 .cash-report-entries:active,.cash-report-download:active{transform:scale(.985)}
 @media (max-width:360px){.cash-report-download-bar{gap:8px}.cash-report-entries,.cash-report-download{font-size:14px;padding-inline:4px}}
 
-/* ss-v1.12.60 local: cashbook header/search smaller; report filter and
+/* ss-v1.12.61 local: cashbook header/search smaller; report filter and
    footer actions inside viewport. Sticky head already bleeds to viewport
    edges (margin-inline:-12px), so children must not bleed again. */
 .stickyhead.cash-sticky{margin-inline:-12px}
