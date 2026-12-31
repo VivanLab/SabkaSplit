@@ -2,6 +2,11 @@ import { cashBooks, cashDayDetailSql, cashEntriesPage, cashEntryShape, cashPhoto
 import { INVITE_TTL_MS, bad, json, now, parsePhoto, randomToken, rateLimit, uid } from './core.js';
 import { listMembers, logHistory, makeFriends, requireMember } from './users.js';
 
+const historyStmt = (env, listId, actorId, action, summary) => env.DB.prepare(
+  `INSERT INTO history (id, list_id, actor_id, action, summary, created_at, settlement_id, objection_id)
+   VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`)
+  .bind(uid(), listId, actorId, action, summary, now());
+
 export async function handleCashbookRoutes({ request, env, url, ctx, path, method, body, me }) {
   // ----- cashbooks -----
   if (path === '/api/cashbooks' && method === 'GET') {
@@ -37,9 +42,13 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
   const cashMatch = path.match(/^\/api\/cashbooks\/([A-Za-z0-9-]+)(\/.*)?$/);
   if (cashMatch) {
     const bookId = cashMatch[1], sub = cashMatch[2] || '';
-    const book = await env.DB.prepare("SELECT * FROM lists WHERE id = ? AND COALESCE(kind,'split')='cashbook'").bind(bookId).first();
+    // Book + membership ek hi query (entry save par ek D1 round-trip kam).
+    const book = await env.DB.prepare(
+      `SELECT l.*, m.role AS member_role FROM lists l
+       LEFT JOIN list_members m ON m.list_id = l.id AND m.user_id = ?
+       WHERE l.id = ? AND COALESCE(l.kind,'split')='cashbook'`).bind(me.id, bookId).first();
     if (!book) return bad('Cash book not found', 404);
-    const membership = await requireMember(env, bookId, me.id);
+    const membership = book.member_role ? { role: book.member_role } : null;
     if (!membership) return bad('You are not a member of this cash book', 403);
     const today = validCashDate(url.searchParams.get('today') || '')
       ? url.searchParams.get('today') : new Date().toISOString().slice(0, 10);
@@ -123,20 +132,22 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(id, bookId, v.type, v.amount_paise, v.mode, v.note, v.entry_date, me.id, clientUuid, t, t)];
       if (photo.present && !photo.remove) stmts.push(cashPhotoInsert(env, id, bookId, photo, me.id, t));
+      stmts.push(historyStmt(env, bookId, me.id, 'cash_entry_create',
+        `${me.name} added Cash ${v.type.toUpperCase()} ₹${(v.amount_paise / 100).toFixed(2)}${v.note ? ': ' + v.note : ''}`));
       await env.DB.batch(stmts);
-      await logHistory(env, bookId, me.id, 'cash_entry_create',
-        `${me.name} added Cash ${v.type.toUpperCase()} ₹${(v.amount_paise / 100).toFixed(2)}${v.note ? ': ' + v.note : ''}`);
-      const row = await env.DB.prepare(
-        `SELECT ce.*, u.name AS creator_name, p.mime AS photo_mime FROM cash_entries ce
-         LEFT JOIN users u ON u.id=ce.created_by LEFT JOIN cash_entry_photos p ON p.entry_id=ce.id WHERE ce.id=?`)
-        .bind(id).first();
-      return json({ entry: cashEntryShape(row) }, 201);
+      return json({ entry: cashEntryShape({ id, list_id: bookId, ...v, created_by: me.id,
+        creator_name: me.name, client_uuid: clientUuid,
+        photo_mime: photo.present && !photo.remove ? photo.mime : null,
+        created_at: t, updated_at: t }) }, 201);
     }
     const entryMatch = sub.match(/^\/entries\/([A-Za-z0-9-]+)(\/photo|\/share-chat)?$/);
     if (entryMatch) {
       const entryId = entryMatch[1], action = entryMatch[2] || '';
       const existing = await env.DB.prepare(
-        'SELECT * FROM cash_entries WHERE id = ? AND list_id = ? AND deleted_at IS NULL')
+        `SELECT ce.*, u.name AS creator_name, p.mime AS photo_mime FROM cash_entries ce
+         LEFT JOIN users u ON u.id = ce.created_by
+         LEFT JOIN cash_entry_photos p ON p.entry_id = ce.id
+         WHERE ce.id = ? AND ce.list_id = ? AND ce.deleted_at IS NULL`)
         .bind(entryId, bookId).first();
       if (!existing) return bad('Cash entry not found', 404);
       if (action === '/photo' && method === 'GET') {
@@ -162,22 +173,22 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
           .bind(v.type, v.amount_paise, v.mode, v.note, v.entry_date, t, entryId, bookId)];
         if (photo.present && photo.remove) stmts.push(env.DB.prepare('DELETE FROM cash_entry_photos WHERE entry_id=?').bind(entryId));
         else if (photo.present) stmts.push(cashPhotoInsert(env, entryId, bookId, photo, me.id, t));
+        stmts.push(historyStmt(env, bookId, me.id, 'cash_entry_update',
+          `${me.name} changed Cash ${v.type.toUpperCase()} ₹${(v.amount_paise / 100).toFixed(2)}${v.note ? ': ' + v.note : ''}`));
         await env.DB.batch(stmts);
-        await logHistory(env, bookId, me.id, 'cash_entry_update',
-          `${me.name} changed Cash ${v.type.toUpperCase()} ₹${(v.amount_paise / 100).toFixed(2)}${v.note ? ': ' + v.note : ''}`);
-        const row = await env.DB.prepare(
-          `SELECT ce.*, u.name AS creator_name, p.mime AS photo_mime FROM cash_entries ce
-           LEFT JOIN users u ON u.id=ce.created_by LEFT JOIN cash_entry_photos p ON p.entry_id=ce.id WHERE ce.id=?`)
-          .bind(entryId).first();
-        return json({ entry: cashEntryShape(row) });
+        const creator = existing.creator_name || me.name;
+        return json({ entry: cashEntryShape({ ...existing, ...v, creator_name: creator,
+          photo_mime: photo.present ? (photo.remove ? null : photo.mime)
+            : (existing.photo_mime || null), updated_at: t }) });
       }
       if (action === '' && method === 'DELETE') {
+        const t = now();
         await env.DB.batch([
           env.DB.prepare('DELETE FROM cash_entry_photos WHERE entry_id = ?').bind(entryId),
-          env.DB.prepare('UPDATE cash_entries SET deleted_at = ?, updated_at = ? WHERE id = ?').bind(now(), now(), entryId),
+          env.DB.prepare('UPDATE cash_entries SET deleted_at = ?, updated_at = ? WHERE id = ?').bind(t, t, entryId),
+          historyStmt(env, bookId, me.id, 'cash_entry_delete',
+            `${me.name} deleted Cash ${existing.type.toUpperCase()} ₹${(existing.amount_paise / 100).toFixed(2)}${existing.note ? ': ' + existing.note : ''}`),
         ]);
-        await logHistory(env, bookId, me.id, 'cash_entry_delete',
-          `${me.name} deleted Cash ${existing.type.toUpperCase()} ₹${(existing.amount_paise / 100).toFixed(2)}${existing.note ? ': ' + existing.note : ''}`);
         return json({ ok: true, deleted: true, entry_id: entryId });
       }
     }

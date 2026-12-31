@@ -632,7 +632,7 @@ body .addbar{bottom:calc(98px + env(safe-area-inset-bottom))}
 body #toast{bottom:calc(106px + env(safe-area-inset-bottom))}
 body .cash-inout-bar,body .cash-report-download-bar{bottom:calc(90px + env(safe-area-inset-bottom))}
 
-/* ss-v1.12.69 local: report top chevron = range sheet, date row expand
+/* ss-v1.12.70 local: report top chevron = range sheet, date row expand
    entries (entry tap = edit), main default sirf aaj ki entries. */
 body .cash-day-range-meta{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:11px;
   padding:8px 11px;background:var(--field);border-radius:10px}
@@ -640,11 +640,6 @@ body .cash-day-range-meta span{display:flex;flex-direction:column;min-width:0;ga
 body .cash-day-range-meta small{color:var(--muted);font-size:11px;line-height:1.12}
 body .cash-day-range-meta b{font-size:13px;line-height:1.12;font-weight:500;
   font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-body .cash-report-day.open{border-color:var(--brand)}
-body .cash-report-day-entries{display:flex;flex-direction:column;gap:6px;padding:2px 0 4px 14px}
-body .cash-report-day-entries[role="status"]{flex-direction:row;align-items:center;
-  color:var(--muted);font-size:12.5px;padding:8px 0 8px 14px}
-body .cash-report-day-entries.is-empty{color:var(--muted);font-size:12.5px;padding:8px 0 8px 14px}
 body .cash-report-day-retry,body .cash-report-day-more{min-height:36px;font-size:13px}
 /* Sheet colours: light = pale tint + dark text (forced-light par phone
    dark-mode media query dark card na lagaye), dark = graphite + light text. */
@@ -705,3 +700,15 @@ html[data-theme="dark"] body .cash-day-eq.net b{color:#8fc2ff}
   html:not([data-theme="light"]) body .cash-day-eq.net,
   html:not([data-theme="light"]) body .cash-day-eq.net b{color:#8fc2ff}
 }
+
+/* ss-v1.12.70 Cashbook report day page: reference jaisa alag page */
+.cash-daypage-sticky{top:0;background:var(--bg);padding:calc(6px + env(safe-area-inset-top)) 2px 8px}
+.cash-daypage-head{display:grid;grid-template-columns:40px 1fr 40px;align-items:center;gap:6px}
+.cash-daypage-head h1{margin:0;text-align:center;font-size:17px;font-weight:500;color:var(--ink);overflow-wrap:break-word}
+.cash-daypage-back{width:40px;height:40px;border:0;border-radius:50%;background:transparent;color:var(--ink);font-size:30px;line-height:1;cursor:pointer}
+.cash-daypage-summary{margin-top:2px}
+.cash-daypage-error{margin:6px 12px 10px;font-size:12.5px}
+.cash-daypage-error button{border:0;background:transparent;color:var(--blue);font:inherit;font-weight:600;padding:2px}
+.cash-daypage-dayhead{margin-top:14px}
+.cash-daypage-addbar{grid-template-columns:1fr}
+.cash-daypage-add{background:var(--blue);border-color:var(--blue);color:#fff}

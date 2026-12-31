@@ -9,7 +9,7 @@ const cashReportRange = () => {
   return { from: state.cashFrom, to: state.cashTo };
 };
 const cashReportKeyFor = (bookId, from, to) => `${bookId}|${from}|${to}`;
-const invalidateCashReport = () => { state.cashReport = null; state.cashReportKey = ''; state.cashReportError = ''; state.cashReportDayEntries = null; };
+const invalidateCashReport = () => { state.cashReport = null; state.cashReportKey = ''; state.cashReportError = ''; };
 const cashDateLabel = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN',
   { weekday: 'short', day: '2-digit', month: 'short', year: '2-digit' });
 const cashDayLabel = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN',
@@ -66,37 +66,38 @@ function cashSummaryLocal(entries, opening) {
 function mergeCashPending(detail) {
   if (!detail) return detail;
   const serverUuids = new Set(detail.entries.map((e) => e.client_uuid).filter(Boolean));
-  const allPending = state.pending.filter((x) => x.kind === 'cashbook'
-    && x.list_id === detail.cashbook.id && !serverUuids.has(x.client_uuid));
+  const allPending = state.pending.filter((x) => x.kind?.startsWith('cashbook')
+    && x.list_id === detail.cashbook.id
+    && !(x.kind === 'cashbook' && serverUuids.has(x.client_uuid)));
   if (!allPending.length) return detail;
   const q = state.cashSearch.trim().toLowerCase();
-  // Main default sirf aaj ki entries; search saari dates, date filter usi date.
   const visibleDate = q ? '' : (state.cashDateFilter || cashToday());
-  const visible = allPending.filter((x) => (!visibleDate || x.entry.entry_date === visibleDate)
-    && (!q || (x.entry.note || '').toLowerCase().includes(q)
-      || String(x.entry.amount_paise / 100).includes(q)
-      || (x.entry.creator_name || '').toLowerCase().includes(q)));
-  const entries = [...visible.map((x) => ({ ...x.entry, pending: true })), ...detail.entries]
-    .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || (b.created_at || 0) - (a.created_at || 0));
+  const matches = (e) => (!visibleDate || e.entry_date === visibleDate)
+    && (!q || (e.note || '').toLowerCase().includes(q)
+      || String(e.amount_paise / 100).includes(q)
+      || (e.creator_name || '').toLowerCase().includes(q));
+  let entries = [...detail.entries];
   const summary = { ...detail.summary };
-  const t = cashToday();
   for (const x of allPending) {
-    const e = x.entry, amt = Number(e.amount_paise || 0), sign = e.type === 'in' ? amt : -amt;
-    if (e.type === 'in') summary.total_in_paise += amt; else summary.total_out_paise += amt;
-    summary.net_balance_paise += sign;
-    if (e.mode === 'online') summary.online_balance_paise += sign; else summary.cash_in_hand_paise += sign;
-    if (e.entry_date === t) {
-      if (e.type === 'in') summary.today_in_paise += amt; else summary.today_out_paise += amt;
-      const modeKey = `today_${e.mode === 'online' ? 'online' : 'cash'}_${e.type}_paise`;
-      summary[modeKey] = Number(summary[modeKey] || 0) + amt;
-      summary.today_balance_paise += sign;
-      summary.today_entry_count = Number(summary.today_entry_count || 0) + 1;
+    const status = x.status || 'waiting';
+    if (x.kind === 'cashbook') {
+      const e = { ...x.entry, pending: true, pending_status: status };
+      if (matches(e)) entries.push(e);
+      applyCashSummaryDelta(summary, null, x.entry);
+    } else if (x.kind === 'cashbook-edit') {
+      const e = { ...x.entry, pending: true, pending_status: status };
+      entries = entries.filter((y) => y.id !== x.entry_id);
+      if (matches(e)) entries.push(e);
+      applyCashSummaryDelta(summary, x.old_entry, x.entry);
+    } else if (x.kind === 'cashbook-delete') {
+      entries = entries.filter((y) => y.id !== x.entry_id);
+      applyCashSummaryDelta(summary, x.entry, null);
     }
-    summary.entry_count += 1;
   }
-  summary.running_balance_paise = summary.cash_in_hand_paise + summary.online_balance_paise;
+  entries.sort((a, b) => b.entry_date.localeCompare(a.entry_date) || (b.created_at || 0) - (a.created_at || 0));
   return { ...detail, entries, summary };
 }
+
 let cashSearchTimer = null;
 let cashLoadingMore = false;
 const cashDetailPath = (id, { cursor = '' } = {}) => {
@@ -162,7 +163,7 @@ function cashEntryRow(e) {
       aria-label="${cashModeLabel(e.mode)} ${isIn ? 'IN' : 'OUT'} ${rs(e.amount_paise)}${note ? ' ' + esc(note) : ''}">
     <span class="cash-entry-main"><small class="cash-entry-time">${cashEntryTime(e)}</small>
       ${note ? `<span class="cash-entry-note">${esc(note)}${photo}</span>` : ''}
-      <small class="cash-entry-meta">${cashModeLabel(e.mode)} · ${esc(e.creator_name || '')}${note ? '' : photo}${e.pending ? ' · ⏳ Waiting to sync' : ''}</small></span>
+      <small class="cash-entry-meta">${cashModeLabel(e.mode)} · ${esc(e.creator_name || '')}${note ? '' : photo}${e.pending ? ` · ${e.pending_status === 'error' ? '⚠ Sync failed' : e.pending_status === 'syncing' ? '⏳ Syncing…' : '⏳ Waiting to sync'}` : ''}</small></span>
     <span class="cash-entry-out">${isIn ? '' : rs(e.amount_paise)}</span>
     <span class="cash-entry-in">${isIn ? rs(e.amount_paise) : ''}</span>
   </button>`;
@@ -181,6 +182,7 @@ function viewCashbook() {
   const d = mergeCashPending(state.cashbook);
   const b = d.cashbook, s = d.summary;
   const entryCount = Number(s.entry_count ?? d.entries.length);
+  if (state.cashbookView === 'day') return viewCashReportDay(d);
   const head = `<div class="stickyhead cash-sticky">
     <div class="cash-blue-head"><div class="topline cash-topline">
       <button type="button" class="cash-book-switch grow" id="cash-book-switch"
@@ -287,7 +289,7 @@ function openCashbookSwitcher() {
       const restore = setButtonBusy(el, 'Opening…');
       if (!restore) return;
       try {
-        state.cashbookView = 'home'; state.cashSearch = ''; state.cashReport = null; state.cashReportKey = ''; state.cashReportError = ''; state.cashReportOpenDay = ''; state.cashReportDayEntries = null; state.cashDateFilter = '';
+        state.cashbookView = 'home'; state.cashSearch = ''; state.cashReport = null; state.cashReportKey = ''; state.cashReportError = ''; state.cashReportDay = ''; state.cashReportDayDetail = null; state.cashReportDayEntries = null; state.cashReportScrollY = 0; state.cashDateFilter = '';
         await openCashbook(el.dataset.switchCashbook);
         closeSheet(); render();
       } catch (e) { restore(); toast(e.message); }
@@ -303,22 +305,27 @@ const cashSignedPlus=(v)=>(v>0?'+ ':'')+rsSigned(v);
 function cashDayWithPending(day, bookId) {
   const out = { ...day };
   const serverUuids = new Set((state.cashbook?.entries || []).map((e) => e.client_uuid).filter(Boolean));
-  for (const x of state.pending.filter((y) => y.kind === 'cashbook' && y.list_id === bookId
-    && !serverUuids.has(y.client_uuid))) {
-    const e = x.entry, amt = Number(e.amount_paise || 0), sign = e.type === 'in' ? amt : -amt;
+  const addDay = (e, sign) => {
     if (e.entry_date === out.date) {
-      out[`${e.type === 'in' ? 'total_in' : 'total_out'}_paise`] += amt;
-      out[`${e.mode === 'online' ? 'online' : 'cash'}_${e.type}_paise`] += amt;
-      out.entry_count += 1;
+      out[`${e.type === 'in' ? 'total_in' : 'total_out'}_paise`] += sign * Number(e.amount_paise || 0);
+      out[`${e.mode === 'online' ? 'online' : 'cash'}_${e.type}_paise`] += sign * Number(e.amount_paise || 0);
+      out.entry_count += sign;
     }
     if (e.entry_date <= out.date) {
-      if (e.mode === 'online') out.online_balance_paise += sign; else out.cash_in_hand_paise += sign;
+      const delta = sign * (e.type === 'in' ? Number(e.amount_paise || 0) : -Number(e.amount_paise || 0));
+      if (e.mode === 'online') out.online_balance_paise += delta; else out.cash_in_hand_paise += delta;
     }
+  };
+  for (const x of state.pending.filter((y) => y.kind?.startsWith('cashbook') && y.list_id === bookId)) {
+    if (x.kind === 'cashbook' && !serverUuids.has(x.client_uuid)) addDay(x.entry, 1);
+    else if (x.kind === 'cashbook-edit') { addDay(x.old_entry, -1); addDay(x.entry, 1); }
+    else if (x.kind === 'cashbook-delete') addDay(x.entry, -1);
   }
   out.net_balance_paise = out.total_in_paise - out.total_out_paise;
   out.running_balance_paise = out.cash_in_hand_paise + out.online_balance_paise;
   return out;
 }
+
 function cashDayFromSummary() {
   const s = mergeCashPending(state.cashbook).summary, n = (k) => Number(s[k] || 0);
   return { date: cashToday(), total_in_paise: s.today_in_paise, total_out_paise: s.today_out_paise,
@@ -334,13 +341,18 @@ function cashDayFromSummary() {
 function cashReportWithPending(report, bookId) {
   if (!report) return report;
   const serverUuids = new Set((state.cashbook?.entries || []).map((e) => e.client_uuid).filter(Boolean));
-  const pending = state.pending.filter((x) => x.kind === 'cashbook' && x.list_id === bookId
-    && !serverUuids.has(x.client_uuid));
-  if (!pending.length) return report;
+  const deltas = [];
+  for (const x of state.pending.filter((y) => y.kind?.startsWith('cashbook') && y.list_id === bookId)) {
+    if (x.kind === 'cashbook' && !serverUuids.has(x.client_uuid)) deltas.push([x.entry, 1]);
+    else if (x.kind === 'cashbook-edit') deltas.push([x.old_entry, -1], [x.entry, 1]);
+    else if (x.kind === 'cashbook-delete') deltas.push([x.entry, -1]);
+  }
+  if (!deltas.length) return report;
   const r = { ...report, days: (report.days || []).map((d) => ({ ...d })) };
   const byDate = new Map(r.days.map((d) => [d.date, d]));
-  for (const x of pending) {
-    const e = x.entry, amt = Number(e.amount_paise || 0), sign = e.type === 'in' ? amt : -amt;
+  for (const [e, mult] of deltas) {
+    const amt = mult * Number(e.amount_paise || 0);
+    const sign = mult * (e.type === 'in' ? Number(e.amount_paise || 0) : -Number(e.amount_paise || 0));
     const online = e.mode === 'online';
     if (e.entry_date < r.from) {
       r.opening_balance_paise += sign;
@@ -352,7 +364,7 @@ function cashReportWithPending(report, bookId) {
       if (e.type === 'in') r.total_in_paise += amt; else r.total_out_paise += amt;
       r[`${online ? 'online' : 'cash'}_${e.type}_paise`] =
         Number(r[`${online ? 'online' : 'cash'}_${e.type}_paise`] || 0) + amt;
-      r.entry_count += 1;
+      r.entry_count += mult;
       r.closing_balance_paise += sign;
       if (online) r.online_balance_paise += sign; else r.cash_in_hand_paise += sign;
       let d = byDate.get(e.entry_date);
@@ -364,7 +376,7 @@ function cashReportWithPending(report, bookId) {
       if (e.type === 'in') d.total_in_paise += amt; else d.total_out_paise += amt;
       d[`${online ? 'online' : 'cash'}_${e.type}_paise`] =
         Number(d[`${online ? 'online' : 'cash'}_${e.type}_paise`] || 0) + amt;
-      d.entry_count += 1;
+      d.entry_count += mult;
     }
     // Range ke baad ki pending is report me nahi aati.
   }
@@ -418,7 +430,7 @@ function drawCashDaySheet(day, { loading = false, error = '' } = {}) {
         <span><small>Opening</small><b>${rsSigned(day.opening_balance_paise)}</b></span>
         <span><small>Closing</small><b>${rsSigned(day.closing_balance_paise)}</b></span>
         <span><small>Entries</small><b>${day.entry_count}</b></span></div>` : ''}
-      ${isRange ? '' : `<button type="button" class="btn secondary cash-day-entries" id="cash-day-entries"
+      ${isRange || state.cashbookView === 'day' ? '' : `<button type="button" class="btn secondary cash-day-entries" id="cash-day-entries"
         ${day.entry_count === 0 ? 'disabled' : ''}>${day.entry_count === 0 ? 'No entries on this date' : 'View entries'}</button>`}`;
   sheet(`<div class="cash-day-sheet" role="dialog" aria-modal="true" aria-label="Cash book details for ${title}">
     <div class="cash-day-sheet-head"><span class="cash-day-sheet-ic" aria-hidden="true">▥</span>
@@ -429,19 +441,18 @@ function drawCashDaySheet(day, { loading = false, error = '' } = {}) {
   const retry = document.getElementById('cash-day-retry');
   if (retry) retry.onclick = () => openCashDaySheet(date);
   const view = document.getElementById('cash-day-entries');
-  if (view) view.onclick = async () => {
-    closeSheet();
-    state.cashDateFilter = date === cashToday() ? '' : date;
-    state.cashSearch = ''; state.cashbookView = 'home';
-    render();
-    try { await reloadCashEntries(); } catch (e) { toast(e.message); }
-  };
+  if (view) view.onclick = () => { closeSheet(); openCashReportDay(date); };
 }
 async function openCashDaySheet(date) {
   const bookId = state.cashbook.cashbook.id;
   const token = ++cashDaySheetToken;
-  if (date === cashToday() && state.cashbookView !== 'reports') {
+  if (date === cashToday() && state.cashbookView === 'home') {
     drawCashDaySheet(cashDayFromSummary());
+    return;
+  }
+  if (state.cashbookView === 'day' && state.cashReportDayDetail?.date === date
+      && state.cashReportDayDetail.bookId === bookId && state.cashReportDayDetail.day) {
+    drawCashDaySheet(cashDayWithPending(state.cashReportDayDetail.day, bookId));
     return;
   }
   drawCashDaySheet({ date }, { loading: true });
@@ -463,32 +474,26 @@ function openCashReportSheet() {
   cashDaySheetToken++;
   drawCashDaySheet(cashReportWithPending(r, state.cashbook.cashbook.id));
 }
-// Report date row expand: us din ki entries inline, entry tap = Edit.
-function cashReportDayEntriesHtml(date) {
+// Day page entries: server page + offline pending (create/edit/delete) usi date ke.
+function cashDayPageEntries(date) {
   const box = state.cashReportDayEntries;
-  if (!box || box.date !== date || box.loading) {
-    return `<div class="cash-report-day-entries" role="status">
-      <span class="spinner" aria-hidden="true"></span><span>Loading entries…</span></div>`;
+  let entries = [...(box?.entries || [])];
+  const serverUuids = new Set(entries.map((e) => e.client_uuid).filter(Boolean));
+  for (const x of state.pending.filter((y) => y.kind?.startsWith('cashbook')
+      && y.list_id === state.cashbook.cashbook.id)) {
+    const status = x.status || 'waiting';
+    if (x.kind === 'cashbook' && x.entry.entry_date === date && !serverUuids.has(x.client_uuid))
+      entries.push({ ...x.entry, pending: true, pending_status: status });
+    else if (x.kind === 'cashbook-edit') {
+      entries = entries.filter((e) => e.id !== x.entry_id);
+      if (x.entry.entry_date === date)
+        entries.push({ ...x.entry, pending: true, pending_status: status });
+    } else if (x.kind === 'cashbook-delete')
+      entries = entries.filter((e) => e.id !== x.entry_id);
   }
-  if (box.error) {
-    return `<div class="cash-report-day-entries"><span>Entries could not load</span>
-      <button type="button" class="btn secondary cash-report-day-retry" data-cash-report-day-retry="${date}">Try again</button></div>`;
-  }
-  const serverUuids = new Set(box.entries.map((e) => e.client_uuid).filter(Boolean));
-  const pendingRows = state.pending.filter((x) => x.kind === 'cashbook'
-    && x.list_id === state.cashbook.cashbook.id && x.entry.entry_date === date
-    && !serverUuids.has(x.client_uuid)).map((x) => ({ ...x.entry, pending: true }));
-  const entries = [...pendingRows, ...box.entries]
-    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
-  if (!entries.length) {
-    return `<div class="cash-report-day-entries is-empty"><span>No entries on this date</span></div>`;
-  }
-  return `<div class="cash-report-day-entries"><div class="cash-entries">
-    ${entries.map(cashEntryRow).join('')}</div>
-    ${box.hasMore ? `<button type="button" class="btn secondary cash-report-day-more"
-      data-cash-report-day-more="${date}" ${box.loadingMore ? 'disabled aria-busy="true"' : ''}>
-      ${box.loadingMore ? 'Loading…' : 'Load more entries'}</button>` : ''}</div>`;
+  return entries.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
 }
+
 function viewCashReports(d) {
   const { from, to } = cashReportRange();
   const key = cashReportKeyFor(d.cashbook.id, from, to);
@@ -518,16 +523,14 @@ function viewCashReports(d) {
       <div class="cash-report-days">
       ${rows.map((day) => {
         const balance = Number(day.balance_paise ?? (day.total_in_paise - day.total_out_paise));
-        const open = state.cashReportOpenDay === day.date;
-        return `<button type="button" class="cash-report-day${day.entry_count ? '' : ' is-empty'}${open ? ' open' : ''}" data-cash-report-day="${day.date}"
-          aria-expanded="${open}"
-          aria-label="${fmtDate(day.date)}, total in ${rs(day.total_in_paise)}, total out ${rs(day.total_out_paise)}, balance ${rsSigned(balance)}. ${open ? 'Hide' : 'Show'} entries">
+        return `<button type="button" class="cash-report-day${day.entry_count ? '' : ' is-empty'}" data-cash-report-day="${day.date}"
+          aria-label="${fmtDate(day.date)}, total in ${rs(day.total_in_paise)}, total out ${rs(day.total_out_paise)}, balance ${rsSigned(balance)}. Open day entries">
           <span class="cash-report-day-date">${cashReportDayLabel(day.date, r)}</span>
           <b class="pos">${rs(day.total_in_paise)}</b>
           <b class="neg">${rs(day.total_out_paise)}</b>
           <b class="${balance === 0 ? 'cash-report-zero' : balClass(balance)}">${rs(balance)}</b>
-          <span class="cash-report-chev" aria-hidden="true">${open ? '⌄' : '›'}</span>
-        </button>${open ? cashReportDayEntriesHtml(day.date) : ''}`;
+          <span class="cash-report-chev" aria-hidden="true">›</span>
+        </button>`;
       }).join('') || '<div class="cash-empty cash-empty-search"><b>No entries in this range</b></div>'}
       </div>`
     : `<div class="cash-report-loading" role="status"><span class="spinner" aria-hidden="true"></span><b>Loading report…</b></div>`;
@@ -552,22 +555,22 @@ async function loadCashReportDayEntries(date, { append = false } = {}) {
   if (append && prev.nextCursor) params.set('cursor', prev.nextCursor);
   try {
     const detail = await api(`/api/cashbooks/${bookId}?${params}`, { fresh: true });
-    if (state.cashReportOpenDay !== date || state.cashbook?.cashbook?.id !== bookId) return;
+    if (state.cashbookView !== 'day' || state.cashReportDay !== date || state.cashbook?.cashbook?.id !== bookId) return;
     const seen = new Set((append ? prev.entries : []).map((e) => e.id));
     state.cashReportDayEntries = { date, bookId,
       entries: [...(append ? prev.entries : []), ...detail.entries.filter((e) => !seen.has(e.id))],
       loading: false, error: '', hasMore: !!detail.has_more, nextCursor: detail.next_cursor || null };
   } catch (e) {
-    if (state.cashReportOpenDay !== date) return;
+    if (state.cashbookView !== 'day' || state.cashReportDay !== date) return;
     state.cashReportDayEntries = append ? { ...prev, loadingMore: false }
       : { date, bookId, entries: [], loading: false, error: e.message || 'Please try again.', hasMore: false, nextCursor: null };
     if (append) toast(e.message);
   }
-  if (state.tab === 'cashbook' && state.cashbookView === 'reports') render();
+  if (state.tab === 'cashbook' && state.cashbookView === 'day') render();
 }
 function ensureCashReportDayEntries() {
-  const date = state.cashReportOpenDay;
-  if (!date || state.tab !== 'cashbook' || state.cashbookView !== 'reports' || !state.cashbook) return;
+  const date = state.cashReportDay;
+  if (!date || state.tab !== 'cashbook' || state.cashbookView !== 'day' || !state.cashbook) return;
   const box = state.cashReportDayEntries;
   if (box && box.date === date && box.bookId === state.cashbook.cashbook.id) return;
   loadCashReportDayEntries(date).catch(() => {});
@@ -606,7 +609,7 @@ function ensureCashReportLoaded() {
 function setCashReportRange(from, to) {
   if (!from || !to || from > to) { toast('Choose a valid date range'); render(); return; }
   state.cashFrom = from; state.cashTo = to;
-  state.cashReportOpenDay = ''; state.cashReportDayEntries = null;
+  state.cashReportDayEntries = null; state.cashReportDayDetail = null;
   state.cashReport = null; state.cashReportError = '';
   state.cashReportKey = cashReportKeyFor(state.cashbook.cashbook.id, from, to);
   loadCashReport({ renderAfter: true }).catch(() => {});
@@ -701,18 +704,18 @@ function openNewCashbookSheet() {
       const { cashbook } = await api('/api/cashbooks', { method: 'POST',
         body: { name, opening_balance_paise: opening, friend_ids: [...chosen] } });
       closeSheet(); toast(`Cash book "${cashbook.name}" created ✓`);
-      state.tab = 'cashbook'; state.cashbookView = 'home'; state.cashReport = null; state.cashReportKey = ''; state.cashDateFilter = '';
+      state.tab = 'cashbook'; state.cashbookView = 'home'; state.cashReport = null; state.cashReportKey = ''; state.cashReportDay = ''; state.cashReportDayDetail = null; state.cashReportDayEntries = null; state.cashDateFilter = '';
       await Promise.all([loadCashbooks(true), openCashbook(cashbook.id, { fresh: true })]); render();
     } catch (err) { restore(); toast(err.message); }
   };
 }
-function openCashEntrySheet(type = 'in', existing = null) {
+function openCashEntrySheet(type = 'in', existing = null, presetDate = '') {
   const book = state.cashbook?.cashbook;
   if (!book) return;
   let draft = existing ? {
     type: existing.type, amount: String(existing.amount_paise / 100),
     mode: existing.mode, note: existing.note || '', entry_date: existing.entry_date,
-  } : { type, amount: '', mode: 'cash', note: '', entry_date: cashToday() };
+  } : { type, amount: '', mode: 'cash', note: '', entry_date: presetDate || cashToday() };
   let photo = existing?.photo_data_url
     ? { data_url: existing.photo_data_url, mime: existing.photo_mime || 'image/jpeg' }
     : (existing?.has_photo ? 'existing' : null);
@@ -752,9 +755,9 @@ function openCashEntrySheet(type = 'in', existing = null) {
             <span><button type="button" class="btn secondary" id="cash-photo-change">Change</button>
             <button type="button" class="btn danger" id="cash-photo-remove">Remove</button></span></div>`
         : '<button type="button" class="cash-photo-add" id="cash-photo-add"><span aria-hidden="true">📷</span> Attach bills</button>'}</div></div></div>
-      ${existing && !existing.pending ? `<div class="btnrow cash-entry-actions">
+      ${existing ? `<div class="btnrow cash-entry-actions">
         <button type="button" class="btn danger" id="cash-delete-entry">Delete entry</button></div>` : ''}
-      ${existing?.pending ? '<p class="muted cash-pending-note">⏳ Waiting to sync — will save online automatically.</p>' : ''}
+      ${existing?.pending ? `<p class="muted cash-pending-note">${existing.pending_status === 'error' ? '⚠ Sync failed — Save again to retry.' : '⏳ Syncing — will save online automatically.'}</p>` : ''}
       </div>
       <div class="cash-entry-spacer" aria-hidden="true"></div>
       <button class="cash-save-btn ${isIn ? 'in' : 'out'}" id="cash-save" aria-label="Save cash entry">Save</button>
@@ -828,43 +831,63 @@ function openCashEntrySheet(type = 'in', existing = null) {
       if (!await confirmDialog({ title: 'Delete this entry?',
         body: `${existing.type === 'in' ? 'Cash IN' : 'Cash OUT'} ${rs(existing.amount_paise)}${existing.note ? ' · ' + existing.note : ''} will be removed and balances will change.`,
         confirmLabel: 'Delete entry', danger: true })) return;
-      try {
-        await api(`/api/cashbooks/${book.id}/entries/${existing.id}`, { method: 'DELETE', body: {} });
-        invalidateCashReport(); closeSheet(); toast('Entry deleted');
-        await Promise.all([openCashbook(book.id, { fresh: true }), loadCashbooks(true)]); render();
-      } catch (e) { toast(e.message); }
+      // Optimistic delete: row + totals turant, server sync peeche.
+      const createItem = state.pending.find((x) => x.kind === 'cashbook'
+        && x.entry?.id === existing.id);
+      const editItem = state.pending.find((x) => x.kind === 'cashbook-edit'
+        && x.entry_id === existing.id);
+      invalidateCashReport(); closeSheet(); toast('Entry deleted');
+      if (createItem) { queueDelete(createItem.client_uuid).catch(() => {}); render(); return; }
+      const oldEntry = editItem?.old_entry || existing;
+      const item = { kind: 'cashbook-delete', client_uuid: editItem?.client_uuid || uid(),
+        entry_id: existing.id, list_id: book.id, list_name: book.name,
+        user_id: state.me.id, entry: oldEntry, created_at: Date.now(), status: 'waiting' };
+      const saved = queuePut(item); render();
+      saved.then(() => syncPending()).catch(() => {});
     };
-    document.getElementById('cash-save').onclick = async (e) => {
+    let saving = false;
+    document.getElementById('cash-save').onclick = (e) => {
+      if (saving) return; // double tap = ek hi entry
       readDraft();
       const amountPaise = calcPaise(draft.amount);
       if (!amountPaise || amountPaise <= 0) { toast('Enter a valid amount'); return; }
       if (!draft.entry_date) { toast('Choose a date'); return; }
+      saving = true;
       const payload = { type: draft.type, amount_paise: amountPaise, mode: draft.mode,
         note: draft.note.trim(), entry_date: draft.entry_date, client_uuid: clientUuid };
       if (photo === 'removed') payload.photo = { remove: true };
       else if (photo && photo !== 'existing') payload.photo = window.TKPhoto.photoPayload(photo);
-      const restore = setButtonBusy(e.currentTarget, 'Saving…');
-      if (!restore) return;
-      try {
-        if (existing && !existing.pending) {
-          await api(`/api/cashbooks/${book.id}/entries/${existing.id}`, { method: 'PATCH', body: payload, timeoutMs: 60000 });
-          toast('Entry saved ✓');
-        } else if (!isOnline()) {
-          const entry = { id: 'pending-' + clientUuid, list_id: book.id, ...payload,
-            description: payload.note || (payload.type === 'in' ? 'Cash IN' : 'Cash OUT'),
-            creator_name: state.me.name, created_by: state.me.id, created_at: Date.now(),
-            has_photo: Boolean(payload.photo), photo_data_url: photo?.data_url || null, pending: true };
-          await queuePut({ kind: 'cashbook', client_uuid: clientUuid, list_id: book.id,
-            list_name: book.name, user_id: state.me.id, payload, entry, created_at: Date.now(), status: 'waiting' });
-          toast('Saved on this phone — will sync when internet returns');
-        } else {
-          await api(`/api/cashbooks/${book.id}/entries`, { method: 'POST', body: payload, timeoutMs: 60000 });
-          toast(draft.type === 'in' ? 'Cash IN saved ✓' : 'Cash OUT saved ✓');
-        }
-        invalidateCashReport(); closeSheet();
-        if (isOnline()) { await Promise.all([openCashbook(book.id, { fresh: true }), loadCashbooks(true)]); }
-        render();
-      } catch (err) { restore(); toast(err.message); }
+      const entry = { id: existing && !String(existing.id).startsWith('pending-')
+          ? existing.id : 'pending-' + clientUuid,
+        list_id: book.id, type: payload.type, amount_paise: payload.amount_paise,
+        mode: payload.mode, note: payload.note, entry_date: payload.entry_date,
+        description: payload.note || (payload.type === 'in' ? 'Cash IN' : 'Cash OUT'),
+        creator_name: existing?.creator_name || state.me.name,
+        created_by: existing?.created_by || state.me.id,
+        created_at: existing?.created_at || Date.now(), client_uuid: clientUuid,
+        has_photo: photo === 'removed' ? false : Boolean(payload.photo || existing?.has_photo),
+        photo_data_url: photo?.data_url || null, pending: true };
+      let item;
+      const createItem = existing ? state.pending.find((x) => x.kind === 'cashbook'
+        && x.entry?.id === existing.id) : null;
+      const editItem = existing ? state.pending.find((x) => x.kind === 'cashbook-edit'
+        && x.entry_id === existing.id) : null;
+      if (createItem) item = { ...createItem, payload, entry, status: 'waiting', last_error: '' };
+      else if (existing) item = { kind: 'cashbook-edit',
+        client_uuid: editItem?.client_uuid || uid(), entry_id: existing.id,
+        list_id: book.id, list_name: book.name, user_id: state.me.id,
+        payload, entry, old_entry: editItem?.old_entry || existing,
+        created_at: editItem?.created_at || Date.now(), status: 'waiting' };
+      else item = { kind: 'cashbook', client_uuid: clientUuid, list_id: book.id,
+        list_name: book.name, user_id: state.me.id, payload, entry,
+        created_at: Date.now(), status: 'waiting' };
+      // Instant save: sheet band, entry + totals isi frame me, network peeche.
+      // client_uuid dedupe se retry/double-sync par duplicate nahi banta.
+      const saved = queuePut(item);
+      invalidateCashReport(); closeSheet(); render();
+      toast(isOnline() ? (draft.type === 'in' ? 'Cash IN saved ✓' : 'Cash OUT saved ✓')
+        : 'Saved on this phone — will sync when internet returns');
+      saved.then(() => syncPending()).catch(() => {});
     };
   }
   draw();

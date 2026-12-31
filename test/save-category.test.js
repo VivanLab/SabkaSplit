@@ -25,7 +25,7 @@ test('category unset opens picker on Save and selecting saves immediately', () =
 test('fast optimistic save uses one stable client_uuid and server dedupe', () => {
   assert.match(app, /saveClientUuid = saveClientUuid \|\| newClientUuid\(\)/);
   assert.match(app, /await queueIt\(saveClientUuid\);\s*if \(isOnline\(\)\) syncPending\(\);/);
-  assert.match(app, /body: \{ \.\.\.item\.payload, client_uuid: item\.client_uuid \}/);
+  assert.match(app, /body: item\.kind === 'cashbook-delete' \? \{\}/); assert.match(app, /\{ \.\.\.item\.payload, client_uuid: item\.client_uuid \}/);
   assert.match(worker, /SELECT id, list_id, created_by FROM entries WHERE client_uuid = \?/);
   assert.match(worker, /deduped: true/);
 });

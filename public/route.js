@@ -12,7 +12,8 @@
 
   const TABS = ['lists', 'list', 'friends', 'cashbook', 'payments', 'activity', 'admin', 'account'];
   const LIST_TABS = ['entries', 'balance', 'insights', 'history', 'search', 'chat'];
-  const DEFAULT_ROUTE = { tab: 'lists', listId: null, cashbookId: null, cashbookView: 'home', listTab: 'entries', scrollY: 0 };
+  const DEFAULT_ROUTE = { tab: 'lists', listId: null, cashbookId: null, cashbookView: 'home', cashDay: null, cashFrom: null, cashTo: null, listTab: 'entries', scrollY: 0 };
+  const validDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
 
   function normalizeRoute(raw) {
     if (!raw || typeof raw !== 'object') return { ...DEFAULT_ROUTE };
@@ -27,7 +28,10 @@
       tab,
       listId: tab === 'list' ? listId : null,
       cashbookId: tab === 'cashbook' ? cashbookId : null,
-      cashbookView: raw.cashbookView === 'reports' ? 'reports' : 'home',
+      cashbookView: ['reports', 'day'].includes(raw.cashbookView) && (raw.cashbookView !== 'day' || validDate(raw.cashDay)) ? raw.cashbookView : 'home',
+      cashDay: tab === 'cashbook' ? validDate(raw.cashDay) : null,
+      cashFrom: tab === 'cashbook' ? validDate(raw.cashFrom) : null,
+      cashTo: tab === 'cashbook' ? validDate(raw.cashTo) : null,
       listTab: LIST_TABS.includes(raw.listTab) ? raw.listTab : 'entries',
       scrollY: Number.isFinite(raw.scrollY) && raw.scrollY > 0 ? Math.round(raw.scrollY) : 0,
     };
@@ -40,6 +44,9 @@
       listId: state.tab === 'list' ? state.list?.list?.id : null,
       cashbookId: state.tab === 'cashbook' ? state.cashbook?.cashbook?.id : null,
       cashbookView: state.cashbookView,
+      cashDay: state.cashReportDay || null,
+      cashFrom: state.cashFrom || null,
+      cashTo: state.cashTo || null,
       listTab: state.listTab,
       scrollY,
     });
@@ -47,7 +54,7 @@
 
   function routeKey(route) {
     const r = normalizeRoute(route);
-    return [r.tab, r.listId || '', r.cashbookId || '', r.tab === 'list' ? r.listTab : r.tab === 'cashbook' ? r.cashbookView : ''].join('|');
+    return [r.tab, r.listId || '', r.cashbookId || '', r.tab === 'list' ? r.listTab : r.tab === 'cashbook' ? r.cashbookView : '', r.cashDay || '', r.cashFrom || '', r.cashTo || ''].join('|');
   }
 
   // Saved list ab user ki lists me hai ya nahi. Nahi hai (delete ho gayi /

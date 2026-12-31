@@ -25,7 +25,7 @@ test('route: list + subview (balances/insights/history/search) restore', () => {
   for (const listTab of ['entries', 'balance', 'insights', 'history', 'search']) {
     const saved = TKRoute.routeFromState(
       { tab: 'list', list: { list: { id: 'jibhi' } }, listTab }, 340);
-    assert.deepEqual(saved, { tab: 'list', listId: 'jibhi', cashbookId: null, cashbookView: 'home', listTab, scrollY: 340 });
+    assert.deepEqual(saved, { tab: 'list', listId: 'jibhi', cashbookId: null, cashbookView: 'home', cashDay: null, cashFrom: null, cashTo: null, listTab, scrollY: 340 });
     const { route, staleList } = TKRoute.resolveRoute(saved, [{ id: 'jibhi' }]);
     assert.equal(staleList, false);
     assert.deepEqual(route, saved);
@@ -61,11 +61,23 @@ test('route: refresh wahi screen rakhta hai — snapshot list screen nahi banati
   assert.ok(app.includes('clearSnapshot(); clearRoute();'));
 });
 
-test('route: version markers ss-v1.12.69', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.69'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.69'"));
-  assert.ok(index.includes('/route.js?v=ss-v1.12.69'));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.69'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.69'"));
-  assert.ok(sw.includes("'/route.js?v=ss-v1.12.69'"));
+test('route: version markers ss-v1.12.70', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.70'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.70'"));
+  assert.ok(index.includes('/route.js?v=ss-v1.12.70'));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.70'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.70'"));
+  assert.ok(sw.includes("'/route.js?v=ss-v1.12.70'"));
+});
+
+test('route: cashbook day page + report range refresh par restore', () => {
+  const saved = TKRoute.routeFromState({ tab: 'cashbook', openCashbookId: 'book1',
+    cashbookView: 'day', cashReportDay: '2026-12-31',
+    cashFrom: '2026-12-01', cashTo: '2026-12-31' }, 0);
+  assert.equal(saved.cashbookView, 'day');
+  assert.equal(saved.cashDay, '2026-12-31');
+  assert.deepEqual(TKRoute.normalizeRoute(JSON.parse(JSON.stringify(saved))), saved);
+  assert.equal(TKRoute.normalizeRoute({ tab: 'cashbook', cashbookView: 'day',
+    cashDay: 'junk' }).cashbookView, 'home', 'kharab date day page nahi kholta');
+  assert.match(app, /state\.cashReportDay = r\.cashDay/, 'boot day restore');
 });

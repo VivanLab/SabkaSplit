@@ -1,6 +1,6 @@
 export const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 export const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-export const APP_VERSION = 'ss-v1.12.69';
+export const APP_VERSION = 'ss-v1.12.70';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 export const GOOGLE_ONLY = '!google-only!';

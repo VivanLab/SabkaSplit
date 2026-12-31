@@ -175,5 +175,5 @@ test('chat UI: badges, banner, polling, offline Sending, empty, busy, route', ()
   assert.ok(privacy.includes('List chat'));
   assert.ok(privacy.includes('visible only to that list'));
   assert.equal(globalThis.TKRoute.normalizeRoute({ tab: 'list', listId: 'x', listTab: 'chat' }).listTab, 'chat');
-  assert.ok(app.includes("VERSION = 'ss-v1.12.69'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.70'"));
 });

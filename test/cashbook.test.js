@@ -250,8 +250,8 @@ test('cashbook report clean reference: auto month, totals strip, day tap, downlo
   assert.match(app, /cashReportDayRows/, 'every date row in range');
   assert.match(app, /data-cash-report-day=/, 'day row tap target');
   assert.doesNotMatch(app, /openCashDaySheet\(el\.dataset\.cashReportDay\)/, 'report day tap par sheet nahi');
-  assert.match(app, /state\.cashReportOpenDay = date/, 'report day tap entries expand karta hai');
-  assert.match(app, /cashDateFilter = date === cashToday\(\) \? '' : date/, 'main View entries today-default');
+  assert.match(app, /openCashReportDay\(el\.dataset\.cashReportDay\)/, 'report day tap alag day page kholta hai');
+  assert.match(app, /openCashReportDay\(date\)/, 'sheet View entries day page kholta hai');
   assert.match(app, /id="cash-date-filter-clear"/, 'show all entries again');
   assert.match(app, /Download report/, 'download button');
   assert.match(css, /\.cash-report-download-bar\{position:fixed/);
@@ -435,7 +435,7 @@ test('cashbook speed: page-wise entries, server search/date, report aggregates',
   assert.match(app, /api\\\/cashbooks/, 'cashbook GET cacheable');
 });
 
-test('cashbook font smaller + line height lower (ss-v1.12.69 local)', () => {
+test('cashbook font smaller + line height lower (ss-v1.12.70 local)', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   // Main: entry rows 54px -> 46px, tighter gaps/padding, smaller fonts.
   assert.match(css, /body \.cash-entries\{gap:3px\}/);
@@ -558,7 +558,7 @@ test('cashbook report presets: year ranges, boundaries, selected compact sheet, 
   assert.match(text, /Rs\. 12,34,567\.89/, 'PDF long-range amount not cut');
 });
 
-test('ss-v1.12.69 report top sheet + day expand/edit + main today-only', async () => {
+test('ss-v1.12.70 report top sheet + separate day page/edit + main today-only', async () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   // Report top chevron: range sheet, purani Opening/Closing/Entries strip nahi.
@@ -571,14 +571,16 @@ test('ss-v1.12.69 report top sheet + day expand/edit + main today-only', async (
   assert.ok(!app.includes('class="cash-report-details"'), 'old Opening/Closing/Entries strip gone');
   assert.match(app, /cash-day-range-meta/, 'sheet me Opening/Closing/Entries compact');
   assert.match(app, /day\.from === day\.to/, 'sheet title exact date/range');
-  // Date row expand, entry edit.
-  assert.match(app, /aria-expanded="\$\{open\}"/, 'day row expanded state');
-  assert.match(app, /cashReportDayEntriesHtml\(day\.date\)/, 'expanded day entries inline');
-  assert.match(app, /entries\.map\(cashEntryRow\)/, 'expanded entries same edit rows');
-  assert.match(app, /state\.cashReportDayEntries\?\.entries/, 'entry click expanded entry dhundhta hai');
+  // Date row alag day page, inline drop nahi; entry edit wahi.
+  assert.ok(!app.includes('data-cash-report-day="${day.date}"\n          aria-expanded'), 'inline expand state gone');
+  assert.ok(!app.includes('cashReportDayEntriesHtml'), 'inline day entries gone');
+  assert.match(app, /function viewCashReportDay/, 'separate day page');
+  assert.match(app, /Report of \$\{cashDayLabel\(date\)\}/, 'reference title');
+  assert.match(app, /entries\.map\(cashEntryRow\)/, 'day page same edit rows');
+  assert.match(app, /cashDayPageEntries\(state\.cashReportDay\)/, 'entry click day entry dhundhta hai');
   assert.match(app, /openCashEntrySheet\(entry\.type, entry\)/, 'entry click Edit kholta hai');
-  assert.match(app, /No entries on this date/, 'empty day expand state');
-  assert.match(css, /body \.cash-report-day-entries\{/);
+  assert.match(app, /No entries on this date/, 'empty day state');
+  assert.match(css, /\.cash-daypage-head\{/);
   // Main default today-only; search all dates.
   assert.match(app, /else params\.set\('date', state\.cashDateFilter \|\| cashToday\(\)\)/,
     'main default server query date=today');
@@ -616,7 +618,7 @@ test('ss-v1.12.69 report top sheet + day expand/edit + main today-only', async (
     { method: 'DELETE', cookie: A.cookie, body: {} });
 });
 
-test('ss-v1.12.69 sheet colours light tint + dark graphite, WCAG AA', () => {
+test('ss-v1.12.70 sheet colours light tint + dark graphite, WCAG AA', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   assert.match(css, /html\[data-theme="light"\] body \.cash-day-eq\.in\{background:#e7f4ec;color:#0f5c2e\}/,
     'forced light par pale green, phone dark media override nahi');
@@ -647,7 +649,7 @@ test('ss-v1.12.69 sheet colours light tint + dark graphite, WCAG AA', () => {
     assert.ok(ratio(fg, bg) >= 4.5, `${fg} on ${bg} = ${ratio(fg, bg).toFixed(2)} AA`);
 });
 
-test('ss-v1.12.69 cash entry row default Cash in/out label hata, custom note rehta hai', () => {
+test('ss-v1.12.70 cash entry row default Cash in/out label hata, custom note rehta hai', () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   const src = readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8');
@@ -682,11 +684,117 @@ test('ss-v1.12.69 cash entry row default Cash in/out label hata, custom note reh
   const photoOnly = ctx.cashEntryRow({ ...base, type: 'in', note: 'Cash in', has_photo: 1 });
   assert.ok(!photoOnly.includes('cash-entry-note'), 'photo ke saath bhi default label nahi');
   assert.match(photoOnly, /Bill photo attached/, 'photo icon meta me rehta hai');
-  // Same shared row: main/search (rows.map) + report expanded (entries.map).
+  // Same shared row: main/search (rows.map) + day page (entries.map).
   assert.match(app, /rows\.map\(cashEntryRow\)/, 'main/search same row');
-  assert.match(app, /entries\.map\(cashEntryRow\)/, 'report expanded same row');
+  assert.match(app, /entries\.map\(cashEntryRow\)/, 'day page same row');
   assert.ok(!src.includes("e.note || (isIn ? 'Cash in' : 'Cash out')"),
     'default label fallback gone');
   assert.match(css, /body \.cash-entry\.cash-entry-no-note\{min-height:38px\}/,
     'no-note row compact, blank gap nahi');
+});
+
+test('ss-v1.12.70 day page: back/range/scroll, summary sheet, add preset, pending', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
+  assert.match(app, /state\.cashReportScrollY = appScrollY\(\)/, 'report scroll save');
+  assert.match(app, /history\.pushState\(\{ cashDay: date \}/, 'browser back entry');
+  assert.match(app, /addEventListener\('popstate'/, 'browser back day page band karta hai');
+  assert.match(app, /scrollAppTo\(y\); saveRoute\(y\)/, 'back par report scroll restore');
+  assert.match(app, /Cash in hand\$\{date === cashToday\(\) \? '' : ' · as of '/,
+    'past date cash-in-hand as-of label');
+  assert.match(app, /<small>Day Balance<\/small>/, 'past date par Day Balance, Today nahi');
+  assert.match(app, /on\('cash-day-summary-toggle', \(\) => openCashDaySheet\(state\.cashReportDay\)\)/,
+    'day chevron reference IN-OUT sheet');
+  assert.match(app, /Total OUT/); assert.match(app, /Total IN/);
+  assert.match(app, /Add entry to \$\{cashDayLabel\(date\)\}/, 'reference Add entry button');
+  assert.match(app, /openCashEntrySheet\('in', null, state\.cashReportDay\)/,
+    'Add entry usi date preset');
+  assert.match(app, /entry_date: presetDate \|\| cashToday\(\)/);
+  assert.match(app, /function cashDayPageEntries/, 'pending day entries merge');
+  assert.match(app, /x\.kind === 'cashbook-edit'/, 'pending edit day page me');
+  assert.match(app, /x\.kind === 'cashbook-delete'/, 'pending delete day page se hata');
+  assert.match(css, /\.cash-daypage-addbar\{grid-template-columns:1fr\}/);
+});
+
+test('ss-v1.12.70 day entries: 205 entries pagination, empty day, member-only', async () => {
+  const created = await call('/api/cashbooks', { method: 'POST', cookie: A.cookie,
+    body: { name: 'Many Entries Book', opening_balance_paise: 0 } });
+  const manyId = created.data.cashbook.id;
+  const me = await call('/api/me', { cookie: A.cookie });
+  const ins = env.db.prepare(`INSERT INTO cash_entries
+    (id, list_id, type, amount_paise, mode, note, entry_date, created_by, client_uuid, created_at, updated_at)
+    VALUES (?, ?, 'in', 100, 'cash', ?, '2026-12-31', ?, NULL, ?, ?)`);
+  for (let i = 0; i < 205; i++) ins.run('many-' + i, manyId, 'Entry ' + i, me.data.user.id, 1000 + i, 1000 + i);
+  const page1 = await call(`/api/cashbooks/${manyId}?today=${today}&date=2026-12-31&limit=200`,
+    { cookie: A.cookie });
+  assert.equal(page1.data.entries.length, 200);
+  assert.equal(page1.data.has_more, true);
+  const page2 = await call(`/api/cashbooks/${manyId}?today=${today}&date=2026-12-31&limit=200&cursor=${encodeURIComponent(page1.data.next_cursor)}`,
+    { cookie: A.cookie });
+  assert.equal(page2.data.entries.length, 5, 'load more baaki 5');
+  assert.equal(new Set([...page1.data.entries, ...page2.data.entries].map((e) => e.id)).size, 205,
+    'pagination duplicate nahi');
+  const day = await call(`/api/cashbooks/${manyId}/day?date=2026-12-31`, { cookie: A.cookie });
+  assert.equal(day.data.day.entry_count, 205);
+  assert.equal(day.data.day.cash_in_hand_paise, 20500);
+  const empty = await call(`/api/cashbooks/${manyId}/day?date=2026-12-30`, { cookie: A.cookie });
+  assert.equal(empty.data.day.entry_count, 0, 'empty day zeros');
+  assert.equal((await call(`/api/cashbooks/${manyId}/day?date=2026-12-31`,
+    { cookie: C.cookie })).status, 403, 'day summary member-only');
+  assert.equal((await call(`/api/cashbooks/${manyId}?date=2026-12-31`,
+    { cookie: C.cookie })).status, 403, 'day entries member-only');
+});
+
+test('ss-v1.12.70 optimistic cash save: instant local, background sync, no reload', () => {
+  const app = readAppSource();
+  // Save: queue + sheet band + render pehle, network baad me; double-tap guard.
+  assert.match(app, /if \(saving\) return; \/\/ double tap = ek hi entry/);
+  const saveAt = app.indexOf('const saved = queuePut(item);', app.indexOf('Instant save: sheet band'));
+  assert.ok(saveAt > 0);
+  const saveBlock = app.slice(saveAt, saveAt + 700);
+  assert.match(saveBlock, /closeSheet\(\); render\(\);|invalidateCashReport\(\); closeSheet\(\); render\(\);/, 'sheet turant band, entry dikhta hai');
+  assert.match(saveBlock, /saved\.then\(\(\) => syncPending\(\)\)/, 'sync background me');
+  assert.ok(!saveBlock.includes('openCashbook'), 'save ke baad full reload nahi');
+  assert.ok(!saveBlock.includes('loadCashbooks'), 'save ke baad books reload nahi');
+  // Sync success local apply; sirf split entries par purana reload.
+  assert.match(app, /applyCashSyncedEntry\(item, data\.entry \|\| null\)/);
+  assert.match(app, /if \(splitSynced\) \{/, 'cash sync par lists reload nahi');
+  assert.match(app, /item\.status = 'syncing'/, 'syncing state dikhta hai');
+  assert.match(app, /Sync failed/, 'failed state dikhta hai');
+  assert.match(app, /optimistic row rollback/, 'permanent reject rollback');
+  assert.match(app, /kind: 'cashbook-edit'/, 'edit optimistic queue');
+  assert.match(app, /kind: 'cashbook-delete'/, 'delete optimistic queue');
+  // Totals maths: create/edit/delete/backdated summary + day delta exact.
+  const src = readFileSync(new URL('../public/cashbook-2.js', import.meta.url), 'utf8');
+  const ctx = { console, cashToday: () => '2026-12-31' }; ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src.slice(src.indexOf('function applyCashSummaryDelta'),
+    src.indexOf('// ----- Report day page')), ctx);
+  const summary = { total_in_paise: 0, total_out_paise: 0, net_balance_paise: 1000,
+    cash_in_hand_paise: 1000, online_balance_paise: 0, running_balance_paise: 1000,
+    today_in_paise: 0, today_out_paise: 0, today_cash_in_paise: 0, today_cash_out_paise: 0,
+    today_online_in_paise: 0, today_online_out_paise: 0, today_balance_paise: 0,
+    today_entry_count: 0, entry_count: 0 };
+  const e1 = { type: 'in', amount_paise: 50000, mode: 'cash', entry_date: '2026-12-31' };
+  ctx.applyCashSummaryDelta(summary, null, e1);
+  assert.equal(summary.cash_in_hand_paise, 51000);
+  assert.equal(summary.today_balance_paise, 50000);
+  const e2 = { type: 'out', amount_paise: 20000, mode: 'online', entry_date: '2026-12-30' };
+  ctx.applyCashSummaryDelta(summary, e1, e2); // edit + backdate
+  assert.equal(summary.cash_in_hand_paise, 1000, 'backdated online cash-in-hand nahi badalta');
+  assert.equal(summary.online_balance_paise, -20000);
+  assert.equal(summary.today_entry_count, 0);
+  assert.equal(summary.entry_count, 1);
+  ctx.applyCashSummaryDelta(summary, e2, null); // delete
+  assert.equal(summary.net_balance_paise, 1000);
+  assert.equal(summary.entry_count, 0);
+  const day = { date: '2026-12-31', total_in_paise: 0, total_out_paise: 0,
+    cash_in_paise: 0, cash_out_paise: 0, online_in_paise: 0, online_out_paise: 0,
+    cash_in_hand_paise: 1000, online_balance_paise: 0, net_balance_paise: 0,
+    running_balance_paise: 1000, entry_count: 0 };
+  ctx.applyCashDayDelta(day, null, { type: 'in', amount_paise: 700, mode: 'cash', entry_date: '2026-12-30' });
+  assert.equal(day.cash_in_hand_paise, 1700, 'purani entry running me, day total me nahi');
+  assert.equal(day.entry_count, 0);
+  ctx.applyCashDayDelta(day, null, { type: 'out', amount_paise: 300, mode: 'online', entry_date: '2027-01-02' });
+  assert.equal(day.running_balance_paise, 1700, 'future entry as-of me nahi');
 });

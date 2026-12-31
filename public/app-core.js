@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, emailVerification: false, verifyToken: null, turnstileSiteKey: '', androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, pushPrefs: null, csvImport: null, resetToken: null, menuOpen: false, friends: null, friendSearch: null, cashbooks: null, cashbook: null, openCashbookId: null, cashbookView: 'home', cashSearch: '', cashReport: null, cashFrom: '', cashTo: '', cashReportLoading: false, cashReportError: '', cashReportKey: '', cashReportOpenDay: '', cashReportDayEntries: null, cashDateFilter: '', pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', safeChatUnlocked: false, chatLockPending: null, admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.69';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, emailVerification: false, verifyToken: null, turnstileSiteKey: '', androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, pushPrefs: null, csvImport: null, resetToken: null, menuOpen: false, friends: null, friendSearch: null, cashbooks: null, cashbook: null, openCashbookId: null, cashbookView: 'home', cashSearch: '', cashReport: null, cashFrom: '', cashTo: '', cashReportLoading: false, cashReportError: '', cashReportKey: '', cashReportDay: '', cashReportDayDetail: null, cashReportDayEntries: null, cashReportScrollY: 0, cashDateFilter: '', pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', safeChatUnlocked: false, chatLockPending: null, admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'ss-v1.12.70';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -183,7 +183,7 @@ function themePref() { try { return localStorage.getItem('tk-theme') || 'system'
 function syncThemeColor(pref = themePref()) {
   const dark = pref === 'dark'
     || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  const cashbook = !!(state.me && state.tab === 'cashbook');
+  const cashbook = !!(state.me && state.tab === 'cashbook' && state.cashbookView !== 'day');
   const color = cashbook ? '#075DB8' : dark ? '#000000' : '#F6F9FD';
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', color);
@@ -657,7 +657,7 @@ async function syncPending(manual = false) {
   if (!state.me || (!state.pending.length && !state.chatPending.length)) return;
   if (!isOnline()) { if (manual) toast('Still offline — entries and messages are safe on this phone'); return; }
   state.syncing = true;
-  let synced = 0, chatSynced = 0, stopped = false;
+  let synced = 0, splitSynced = 0, cashSynced = 0, chatSynced = 0, stopped = false;
   try {
     for (const item of [...state.chatPending]) {
       if (item.user_id && item.user_id !== state.me.id) continue;
@@ -689,29 +689,48 @@ async function syncPending(manual = false) {
       }
     }
     for (const item of stopped ? [] : [...state.pending]) {
+      const isCash = item.kind?.startsWith('cashbook');
+      if (isCash) {
+        item.status = 'syncing';
+        if (state.tab === 'cashbook') render();
+      }
       try {
-        await api(item.kind === 'cashbook' ? `/api/cashbooks/${item.list_id}/entries` : `/api/lists/${item.list_id}/entries`, {
-          method: 'POST', body: { ...item.payload, client_uuid: item.client_uuid },
+        const data = await api(isCash
+          ? `/api/cashbooks/${item.list_id}/entries${item.entry_id ? '/' + item.entry_id : ''}`
+          : `/api/lists/${item.list_id}/entries`, {
+          method: item.kind === 'cashbook-edit' ? 'PATCH'
+            : item.kind === 'cashbook-delete' ? 'DELETE' : 'POST',
+          body: item.kind === 'cashbook-delete' ? {}
+            : { ...item.payload, client_uuid: item.client_uuid },
           timeoutMs: item.payload?.photo ? 60000 : 20000, retries: item.payload?.photo ? 1 : 0,
         });
+        if (isCash && typeof applyCashSyncedEntry === 'function')
+          applyCashSyncedEntry(item, data.entry || null);
         await queueDelete(item.client_uuid);
-        synced++;
+        synced++; if (isCash) cashSynced++; else splitSynced++;
+        if (isCash && state.tab === 'cashbook') render();
       } catch (e) {
         item.retries = (item.retries || 0) + 1;
         item.last_error = e.status === 401
           ? 'Login expired — log in again, then sync. Your entries are safe.'
           : (e.message || 'Sync failed');
+        // Cash entry server ne permanent reject ki (member removed/validation):
+        // optimistic row rollback, galat totals nahi rukte.
+        if (isCash && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status)) {
+          await queueDelete(item.client_uuid);
+          toast(`Entry could not save: ${item.last_error}`);
+          if (state.tab === 'cashbook') render();
+          continue;
+        }
         item.status = e.status ? 'error' : 'waiting';
         await queuePut(item);
-        if (!e.status || e.status === 401) { stopped = true; break; } // net gaya / login gaya
-        // List delete/member removed jaisi permanent galti: entry queue me
-        // rehti hai, error dikhta hai, baaki sync hote rehte hain.
+        if (isCash && state.tab === 'cashbook') render();
+        if (!e.status || e.status === 401) { stopped = true; break; }
       }
     }
   } finally { state.syncing = false; }
   if (state.syncAgain) { state.syncAgain = false; if (state.pending.length || state.chatPending.length) setTimeout(() => syncPending(), 0); }
-  if (synced) {
-    if (state.tab === 'cashbook') { await Promise.all([loadCashbooks(true).catch(() => {}), state.cashbook ? openCashbook(state.cashbook.cashbook.id, { fresh: true }).catch(() => {}) : Promise.resolve()]); }
+  if (splitSynced) {
     const openId = state.list?.list.id;
     await loadLists().catch(() => {});
     if (openId && state.lists.some((l) => l.id === openId)) {
@@ -719,7 +738,9 @@ async function syncPending(manual = false) {
       await openList(openId).catch(() => {});
       state.listTab = tab;
     }
-    toast(`Synced ✓ ${synced} ${synced === 1 ? 'entry' : 'entries'} saved online`);
+    toast(`Synced ✓ ${splitSynced} ${splitSynced === 1 ? 'entry' : 'entries'} saved online`);
+  } else if (cashSynced && manual) {
+    toast(`Synced ✓ ${cashSynced} ${cashSynced === 1 ? 'entry' : 'entries'} saved online`);
   } else if (chatSynced) {
     // Background sync: no toast, no notification poll, no full render.
     // Sirf chat bubbles/badges update, composer focus waise hi rahega.
@@ -731,7 +752,7 @@ async function syncPending(manual = false) {
   } else if (manual && (state.pending.length || state.chatPending.length)) {
     toast(state.pending[0]?.last_error || state.chatPending[0]?.last_error || 'Could not sync yet — saved on this phone');
   }
-  if (state.me && synced) render();
+  if (state.me && splitSynced) render();
   return { synced, chatSynced, stopped };
 }
 
@@ -744,7 +765,7 @@ function openPendingSheet() {
     when internet returns. Nothing is lost if you close the app.</p>
     ${items.map((x) => `
       <div class="card" style="margin:8px 0">
-        <b>${esc(x.entry.description)}</b> · ${rs(x.entry.amount_paise)}
+        <b>${esc(x.entry.description || x.entry.note || 'Cash entry')}</b> · ${rs(x.entry.amount_paise)}
         <div class="muted">${esc(x.list_name || 'List')} · ${fmtDate(x.entry.entry_date)} · ${esc(x.entry.type)}</div>
         ${x.last_error ? `<div class="err" style="margin-top:6px">${esc(x.last_error)}</div>` : ''}
         <div class="btnrow" style="margin-top:8px">
@@ -765,7 +786,7 @@ function openPendingSheet() {
   });
   document.querySelectorAll('[data-pending-copy]').forEach((b) => b.onclick = async () => {
     const x = state.pending.find((i) => i.client_uuid === b.dataset.pendingCopy);
-    const text = x ? `${x.entry.description} — ${rs(x.entry.amount_paise)} (${x.list_name || 'list'}, ${x.entry.entry_date})` : '';
+    const text = x ? `${x.entry.description || x.entry.note || 'Cash entry'} — ${rs(x.entry.amount_paise)} (${x.list_name || 'list'}, ${x.entry.entry_date})` : '';
     try { await navigator.clipboard.writeText(text); toast('Details copied'); }
     catch { toast(text); }
   });

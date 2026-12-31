@@ -263,6 +263,7 @@ const AUTH_ERRORS = {
 function applyRoute(route, { fromSnapshot = false } = {}) {
   const r = window.TKRoute ? window.TKRoute.normalizeRoute(route) : route;
   state.listTab = r.listTab; state.cashbookView = r.cashbookView || 'home';
+  state.cashReportDay = r.cashDay || ''; state.cashFrom = r.cashFrom || ''; state.cashTo = r.cashTo || '';
   pendingScrollRestore = r.scrollY > 0 ? r.scrollY : null;
   if (r.tab === 'list') {
     const cached = state.listCache[r.listId]

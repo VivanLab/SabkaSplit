@@ -93,7 +93,7 @@ function render() {
   document.getElementById('nav-plus').onclick = () => {
     // Context-aware single + : in a list = add expense, Friends = add
     // friend (focus username search), everywhere else = new list.
-    if (state.tab === 'cashbook') { if (state.cashbook) openCashEntrySheet('in'); else openNewCashbookSheet(); }
+    if (state.tab === 'cashbook') { if (state.cashbook) openCashEntrySheet('in', null, state.cashbookView === 'day' ? state.cashReportDay : ''); else openNewCashbookSheet(); }
     else if (state.tab === 'list' && state.list) openEntrySheet();
     else if (state.tab === 'friends') {
       const q = document.getElementById('friend-q');

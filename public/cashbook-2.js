@@ -127,12 +127,215 @@ function openCashBookMenu() {
     if (!typed || typed.trim() !== b.name) { if (typed) toast('Name did not match — cash book not deleted'); return; }
     try {
       await api(`/api/cashbooks/${b.id}`, { method: 'DELETE', body: { confirm_name: typed.trim() } });
-      closeSheet(); state.cashbook = null; state.cashReport = null; state.cashReportKey = ''; state.cashDateFilter = ''; if (lastCashbookId() === b.id) rememberCashbook(null);
+      closeSheet(); state.cashbook = null; state.cashbookView = 'home'; state.cashReport = null; state.cashReportKey = ''; state.cashReportDay = ''; state.cashReportDayDetail = null; state.cashReportDayEntries = null; state.cashDateFilter = ''; if (lastCashbookId() === b.id) rememberCashbook(null);
       toast('Cash book deleted');
       await loadCashbooks(true); render();
     } catch (e) { toast(e.message); }
   };
 }
+// ----- Optimistic cash entry speed: local totals turant, sync peeche -----
+function applyCashSummaryDelta(summary, oldEntry, newEntry) {
+  if (!summary) return summary;
+  const t = cashToday();
+  const apply = (e, sign) => {
+    if (!e) return;
+    const amt = Number(e.amount_paise || 0);
+    const delta = sign * (e.type === 'in' ? amt : -amt);
+    if (e.type === 'in') summary.total_in_paise += sign * amt;
+    else summary.total_out_paise += sign * amt;
+    summary.net_balance_paise += delta;
+    if (e.mode === 'online') summary.online_balance_paise += delta;
+    else summary.cash_in_hand_paise += delta;
+    if (e.entry_date === t) {
+      if (e.type === 'in') summary.today_in_paise += sign * amt;
+      else summary.today_out_paise += sign * amt;
+      const k = `today_${e.mode === 'online' ? 'online' : 'cash'}_${e.type}_paise`;
+      summary[k] = Number(summary[k] || 0) + sign * amt;
+      summary.today_balance_paise += delta;
+      summary.today_entry_count = Number(summary.today_entry_count || 0) + sign;
+    }
+    summary.entry_count = Number(summary.entry_count || 0) + sign;
+  };
+  apply(oldEntry, -1); apply(newEntry, 1);
+  summary.running_balance_paise = summary.cash_in_hand_paise + summary.online_balance_paise;
+  return summary;
+}
+function applyCashDayDelta(day, oldEntry, newEntry) {
+  if (!day) return day;
+  const apply = (e, sign) => {
+    if (!e) return;
+    const amt = Number(e.amount_paise || 0);
+    if (e.entry_date === day.date) {
+      day[`${e.type === 'in' ? 'total_in' : 'total_out'}_paise`] += sign * amt;
+      day[`${e.mode === 'online' ? 'online' : 'cash'}_${e.type}_paise`] += sign * amt;
+      day.entry_count += sign;
+    }
+    if (e.entry_date <= day.date) {
+      const delta = sign * (e.type === 'in' ? amt : -amt);
+      if (e.mode === 'online') day.online_balance_paise += delta;
+      else day.cash_in_hand_paise += delta;
+    }
+  };
+  apply(oldEntry, -1); apply(newEntry, 1);
+  day.net_balance_paise = day.total_in_paise - day.total_out_paise;
+  day.running_balance_paise = day.cash_in_hand_paise + day.online_balance_paise;
+  return day;
+}
+function applyCashSyncedEntry(item, serverEntry) {
+  // Background sync success: pending merge pehle hi totals dikha raha tha,
+  // ab base state ko final karke queue hatne par bhi wahi numbers rahen.
+  const oldEntry = item.kind === 'cashbook' ? null : (item.old_entry || item.entry);
+  const newEntry = item.kind === 'cashbook-delete' ? null : serverEntry;
+  const book = (state.cashbooks || []).find((b) => b.id === item.list_id);
+  if (book) {
+    const cashDelta = (e, sign) => e && e.mode !== 'online'
+      ? sign * (e.type === 'in' ? e.amount_paise : -e.amount_paise) : 0;
+    book.cash_in_hand_paise = Number(book.cash_in_hand_paise || 0)
+      + cashDelta(oldEntry, -1) + cashDelta(newEntry, 1);
+    book.entry_count = Number(book.entry_count || 0) + (newEntry ? 1 : 0) - (oldEntry ? 1 : 0);
+  }
+  if (state.cashbook?.cashbook?.id === item.list_id) {
+    applyCashSummaryDelta(state.cashbook.summary, oldEntry, newEntry);
+    let entries = state.cashbook.entries.filter((e) =>
+      e.id !== item.entry_id && e.client_uuid !== item.client_uuid);
+    const q = state.cashSearch.trim().toLowerCase();
+    const visible = newEntry && (q
+      ? (newEntry.note || '').toLowerCase().includes(q)
+        || String(newEntry.amount_paise / 100).includes(q)
+        || (newEntry.creator_name || '').toLowerCase().includes(q)
+      : newEntry.entry_date === (state.cashDateFilter || cashToday()));
+    if (visible) entries.push(newEntry);
+    state.cashbook.entries = entries.sort((a, b) =>
+      b.entry_date.localeCompare(a.entry_date) || (b.created_at || 0) - (a.created_at || 0));
+    const totals = state.cashbook.day_totals || (state.cashbook.day_totals = {});
+    for (const [e, sign] of [[oldEntry, -1], [newEntry, 1]]) {
+      if (!e) continue;
+      const d = totals[e.entry_date] || (totals[e.entry_date] =
+        { total_in_paise: 0, total_out_paise: 0, entry_count: 0 });
+      d[e.type === 'in' ? 'total_in_paise' : 'total_out_paise'] += sign * e.amount_paise;
+      d.entry_count += sign;
+    }
+  }
+  const detail = state.cashReportDayDetail;
+  if (detail?.bookId === item.list_id && detail.day)
+    applyCashDayDelta(detail.day, oldEntry, newEntry);
+  const box = state.cashReportDayEntries;
+  if (box?.bookId === item.list_id) {
+    box.entries = box.entries.filter((e) =>
+      e.id !== item.entry_id && e.client_uuid !== item.client_uuid);
+    if (newEntry && newEntry.entry_date === box.date) box.entries.push(newEntry);
+    box.entries.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  }
+  invalidateCashReport();
+  saveSnapshot();
+}
+
+// ----- Report day page (alag page, inline drop nahi) -----
+function viewCashReportDay(d) {
+  const date = state.cashReportDay || cashToday();
+  const detailBox = state.cashReportDayDetail;
+  const detail = detailBox?.date === date && detailBox?.bookId === d.cashbook.id
+    ? detailBox : null;
+  const day = detail?.day ? cashDayWithPending(detail.day, d.cashbook.id) : null;
+  const reportDay = !day && state.cashReport
+    ? (cashReportWithPending(state.cashReport, d.cashbook.id).days || [])
+        .find((x) => x.date === date) : null;
+  const entries = cashDayPageEntries(date);
+  const box = state.cashReportDayEntries;
+  const loading = !day && detail?.loading;
+  const count = day ? day.entry_count : reportDay ? reportDay.entry_count : entries.length;
+  const totalOut = day ? day.total_out_paise : reportDay?.total_out_paise;
+  const totalIn = day ? day.total_in_paise : reportDay?.total_in_paise;
+  const cashHand = day ? day.cash_in_hand_paise : null;
+  const dayBalance = day ? day.net_balance_paise
+    : reportDay ? reportDay.total_in_paise - reportDay.total_out_paise : null;
+  const entriesHtml = box?.loading && !entries.length
+    ? `<div class="cash-report-loading" role="status"><span class="spinner" aria-hidden="true"></span><b>Loading entries…</b></div>`
+    : box?.error && !entries.length
+      ? `<div class="cash-empty cash-empty-search"><b>Entries could not load</b><p>${esc(box.error)}</p>
+          <button type="button" class="btn secondary" data-cash-day-retry="${date}">Try again</button></div>`
+      : entries.length ? `<div class="cash-entries">${entries.map(cashEntryRow).join('')}</div>
+          ${box?.hasMore ? `<button type="button" class="btn secondary cash-report-day-more"
+            data-cash-day-more="${date}" ${box.loadingMore ? 'disabled aria-busy="true"' : ''}>
+            ${box.loadingMore ? 'Loading…' : 'Load more entries'}</button>` : ''}`
+        : `<div class="cash-empty cash-empty-search"><div class="cash-empty-art" aria-hidden="true"><span>📋</span></div>
+            <b>No entries on this date</b><p>Add the first entry for ${cashDayLabel(date)} below.</p></div>`;
+  return `<div class="stickyhead cash-daypage-sticky"><div class="cash-daypage-head">
+      <button type="button" class="cash-daypage-back" id="cash-day-back" aria-label="Back to report">‹</button>
+      <h1>Report of ${cashDayLabel(date)}</h1><span aria-hidden="true"></span></div></div>
+    <section class="cash-summary-strip cash-daypage-summary" aria-label="Day summary">
+      <div class="cash-summary-main">
+        <div class="cash-summary-item"><span class="cash-summary-ic hand" aria-hidden="true">₹</span>
+          <span><b class="${cashHand === null ? '' : cashHand < 0 ? 'neg' : 'pos'}">${cashHand === null ? '…' : cashSignedPlus(cashHand)}</b>
+          <small>Cash in hand${date === cashToday() ? '' : ' · as of ' + cashDayLabel(date)}</small></span></div>
+        <div class="cash-summary-item"><span class="cash-summary-ic coins" aria-hidden="true">◉</span>
+          <span><b class="cash-today-bal">${dayBalance === null ? '…' : cashSignedPlus(dayBalance)}</b><small>Day Balance</small></span></div>
+        <button type="button" class="cash-summary-toggle" id="cash-day-summary-toggle"
+          aria-label="Show day balance details" aria-haspopup="dialog" ${loading ? 'disabled aria-busy="true"' : ''}>⌄</button>
+      </div>
+      ${detail?.error ? `<p class="err cash-daypage-error">Balance details could not load.
+        <button type="button" data-cash-day-retry="${date}">Try again</button></p>` : ''}
+    </section>
+    <div class="cash-dayhead cash-daypage-dayhead">
+      <span class="cash-day-label"><small>${count} ${count === 1 ? 'Entry' : 'Entries'}</small><b>${fmtDate(date)}</b></span>
+      <span class="cash-day-total out"><small>Total OUT</small><b>${totalOut === undefined ? '…' : rs(totalOut)}</b></span>
+      <span class="cash-day-total in"><small>Total IN</small><b>${totalIn === undefined ? '…' : rs(totalIn)}</b></span></div>
+    ${entriesHtml}
+    <div class="cash-report-download-spacer" aria-hidden="true"></div>
+    <div class="cash-report-download-bar cash-daypage-addbar">
+      <button type="button" class="cash-report-download cash-daypage-add" id="cash-day-add">
+        <span aria-hidden="true">＋</span> Add entry to ${cashDayLabel(date)}</button>
+    </div>`;
+}
+async function loadCashReportDayDetail(date) {
+  const bookId = state.cashbook.cashbook.id;
+  state.cashReportDayDetail = { date, bookId, day: null, loading: true, error: '' };
+  render();
+  try {
+    const { day } = await api(`/api/cashbooks/${bookId}/day?date=${date}`, { fresh: true });
+    if (state.cashbookView !== 'day' || state.cashReportDay !== date
+        || state.cashbook?.cashbook?.id !== bookId) return;
+    state.cashReportDayDetail = { date, bookId, day, loading: false, error: '' };
+  } catch (e) {
+    if (state.cashbookView !== 'day' || state.cashReportDay !== date) return;
+    state.cashReportDayDetail = { date, bookId, day: null, loading: false,
+      error: e.message || 'Please try again.' };
+  }
+  if (state.tab === 'cashbook' && state.cashbookView === 'day') render();
+}
+function ensureCashReportDayDetail() {
+  const date = state.cashReportDay;
+  if (!date || state.tab !== 'cashbook' || state.cashbookView !== 'day' || !state.cashbook) return;
+  const box = state.cashReportDayDetail;
+  if (box && box.date === date && box.bookId === state.cashbook.cashbook.id) return;
+  loadCashReportDayDetail(date).catch(() => {});
+}
+function openCashReportDay(date, { push = true } = {}) {
+  if (!date || !state.cashbook) return;
+  if (state.cashbookView === 'reports') state.cashReportScrollY = appScrollY();
+  const same = state.cashReportDay === date
+    && state.cashReportDayEntries?.bookId === state.cashbook.cashbook.id;
+  state.cashReportDay = date;
+  if (!same) { state.cashReportDayEntries = null; state.cashReportDayDetail = null; }
+  state.cashbookView = 'day';
+  if (push) { try { history.pushState({ cashDay: date }, '', location.pathname); } catch {} }
+  render();
+  ensureCashReportDayEntries();
+  ensureCashReportDayDetail();
+}
+function closeCashReportDay() {
+  state.cashbookView = 'reports';
+  render();
+  const y = state.cashReportScrollY || 0;
+  requestAnimationFrame(() => { scrollAppTo(y); saveRoute(y); });
+}
+window.addEventListener('popstate', (e) => {
+  if (state.tab !== 'cashbook') return;
+  if (state.cashbookView === 'day' && !e.state?.cashDay) closeCashReportDay();
+  else if (state.cashbookView === 'reports' && e.state?.cashDay)
+    openCashReportDay(e.state.cashDay, { push: false });
+});
+
 function bindCashbook() {
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   on('goto-activity', async () => {
@@ -161,21 +364,24 @@ function bindCashbook() {
   const cashTo = document.getElementById('cash-to');
   if (cashFrom) cashFrom.onchange = () => setCashReportRange(cashFrom.value, state.cashTo || cashToday());
   if (cashTo) cashTo.onchange = () => setCashReportRange(state.cashFrom || cashMonthStart(), cashTo.value);
-  $app.querySelectorAll('[data-cash-report-day]').forEach((el) => el.onclick = () => {
-    const date = el.dataset.cashReportDay;
-    if (state.cashReportOpenDay === date) {
-      state.cashReportOpenDay = ''; state.cashReportDayEntries = null; render();
-    } else {
-      state.cashReportOpenDay = date; state.cashReportDayEntries = null;
-      loadCashReportDayEntries(date).catch(() => {});
-    }
+  $app.querySelectorAll('[data-cash-report-day]').forEach((el) => el.onclick = () =>
+    openCashReportDay(el.dataset.cashReportDay));
+  $app.querySelectorAll('[data-cash-day-retry]').forEach((el) => el.onclick = () => {
+    state.cashReportDayEntries = null; state.cashReportDayDetail = null;
+    loadCashReportDayEntries(el.dataset.cashDayRetry).catch(() => {});
+    loadCashReportDayDetail(el.dataset.cashDayRetry).catch(() => {});
   });
-  $app.querySelectorAll('[data-cash-report-day-retry]').forEach((el) => el.onclick = () =>
-    loadCashReportDayEntries(el.dataset.cashReportDayRetry).catch(() => {}));
-  $app.querySelectorAll('[data-cash-report-day-more]').forEach((el) => el.onclick = () =>
-    loadCashReportDayEntries(el.dataset.cashReportDayMore, { append: true }).catch(() => {}));
+  $app.querySelectorAll('[data-cash-day-more]').forEach((el) => el.onclick = () =>
+    loadCashReportDayEntries(el.dataset.cashDayMore, { append: true }).catch(() => {}));
+  on('cash-day-back', () => {
+    if (history.state?.cashDay === state.cashReportDay) history.back();
+    else closeCashReportDay();
+  });
+  on('cash-day-summary-toggle', () => openCashDaySheet(state.cashReportDay));
+  on('cash-day-add', () => openCashEntrySheet('in', null, state.cashReportDay));
   ensureCashReportLoaded();
   ensureCashReportDayEntries();
+  ensureCashReportDayDetail();
   on('cash-open-reports', () => { state.cashbookView = 'reports'; render(); });
   on('cash-open-entries', async () => {
     const hadFilter = !!state.cashDateFilter;
@@ -214,9 +420,7 @@ function bindCashbook() {
   $app.querySelectorAll('[data-cash-entry]').forEach((el) => el.onclick = () => {
     const id = el.dataset.cashEntry;
     const entry = mergeCashPending(state.cashbook).entries.find((x) => x.id === id)
-      || (state.cashReportDayEntries?.entries || []).find((x) => x.id === id)
-      || state.pending.filter((x) => x.kind === 'cashbook' && x.list_id === state.cashbook.cashbook.id)
-        .map((x) => ({ ...x.entry, pending: true })).find((x) => x.id === id);
+      || cashDayPageEntries(state.cashReportDay).find((x) => x.id === id);
     if (entry) openCashEntrySheet(entry.type, entry);
   });
 }
