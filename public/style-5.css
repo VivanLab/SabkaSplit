@@ -511,6 +511,7 @@ body .cash-day-label b{font-size:13px;line-height:1.12}
 body .cash-day-total b{font-size:13px;line-height:1.12}
 body .cash-entries{gap:3px}
 body .cash-entry{min-height:46px}
+body .cash-entry.cash-entry-no-note{min-height:38px}
 body .cash-entry-main{padding:4px 8px;line-height:1.12;gap:0}
 body .cash-entry-time{color:#6b7280;font-size:10.5px;line-height:1.12}
 body .cash-entry-note{font-size:12.5px;line-height:1.15}
@@ -630,3 +631,77 @@ body:not(.auth-mode) #app>.wrap{padding-bottom:calc(112px + env(safe-area-inset-
 body .addbar{bottom:calc(98px + env(safe-area-inset-bottom))}
 body #toast{bottom:calc(106px + env(safe-area-inset-bottom))}
 body .cash-inout-bar,body .cash-report-download-bar{bottom:calc(90px + env(safe-area-inset-bottom))}
+
+/* ss-v1.12.69 local: report top chevron = range sheet, date row expand
+   entries (entry tap = edit), main default sirf aaj ki entries. */
+body .cash-day-range-meta{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:11px;
+  padding:8px 11px;background:var(--field);border-radius:10px}
+body .cash-day-range-meta span{display:flex;flex-direction:column;min-width:0;gap:1px}
+body .cash-day-range-meta small{color:var(--muted);font-size:11px;line-height:1.12}
+body .cash-day-range-meta b{font-size:13px;line-height:1.12;font-weight:500;
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body .cash-report-day.open{border-color:var(--brand)}
+body .cash-report-day-entries{display:flex;flex-direction:column;gap:6px;padding:2px 0 4px 14px}
+body .cash-report-day-entries[role="status"]{flex-direction:row;align-items:center;
+  color:var(--muted);font-size:12.5px;padding:8px 0 8px 14px}
+body .cash-report-day-entries.is-empty{color:var(--muted);font-size:12.5px;padding:8px 0 8px 14px}
+body .cash-report-day-retry,body .cash-report-day-more{min-height:36px;font-size:13px}
+/* Sheet colours: light = pale tint + dark text (forced-light par phone
+   dark-mode media query dark card na lagaye), dark = graphite + light text. */
+body .cash-day-eq.in{background:#e7f4ec;color:#0f5c2e}
+body .cash-day-eq.out{background:#fdecec;color:#a61c1c}
+body .cash-day-eq.net{background:#e5f0fc;color:#0b3d91}
+body .cash-day-eq.in b{color:#0f5c2e}
+body .cash-day-eq.out b{color:#a61c1c}
+body .cash-day-eq.net b{color:#0b3d91}
+body .cash-day-eq.net b.pos{color:#137333}
+body .cash-day-eq.net b.neg{color:#b42318}
+body .cash-day-detail.in .cash-day-mode b{color:#137333}
+body .cash-day-detail.out .cash-day-mode b{color:#b42318}
+body .cash-day-running b{color:var(--ink)}
+body .cash-day-running b.pos{color:#137333}
+body .cash-day-running b.neg{color:#b42318}
+html[data-theme="light"] body .cash-day-eq.in{background:#e7f4ec;color:#0f5c2e}
+html[data-theme="light"] body .cash-day-eq.out{background:#fdecec;color:#a61c1c}
+html[data-theme="light"] body .cash-day-eq.net{background:#e5f0fc;color:#0b3d91}
+html[data-theme="light"] body .cash-day-eq.in b{color:#0f5c2e}
+html[data-theme="light"] body .cash-day-eq.out b{color:#a61c1c}
+html[data-theme="light"] body .cash-day-eq.net b{color:#0b3d91}
+html[data-theme="light"] body .cash-day-eq.net b.pos{color:#137333}
+html[data-theme="light"] body .cash-day-eq.net b.neg{color:#b42318}
+html[data-theme="light"] body .cash-day-detail.in .cash-day-mode b{color:#137333}
+html[data-theme="light"] body .cash-day-detail.out .cash-day-mode b{color:#b42318}
+html[data-theme="light"] body .cash-day-running b.pos{color:#137333}
+html[data-theme="light"] body .cash-day-running b.neg{color:#b42318}
+html[data-theme="dark"] body .cash-day-eq.in,
+html[data-theme="dark"] body .cash-day-eq.out,
+html[data-theme="dark"] body .cash-day-eq.net{background:#20242a}
+html[data-theme="dark"] body .cash-day-eq.in,
+html[data-theme="dark"] body .cash-day-eq.in b,
+html[data-theme="dark"] body .cash-day-eq.net b.pos,
+html[data-theme="dark"] body .cash-day-detail.in .cash-day-mode b,
+html[data-theme="dark"] body .cash-day-running b.pos{color:#30d158}
+html[data-theme="dark"] body .cash-day-eq.out,
+html[data-theme="dark"] body .cash-day-eq.out b,
+html[data-theme="dark"] body .cash-day-eq.net b.neg,
+html[data-theme="dark"] body .cash-day-detail.out .cash-day-mode b,
+html[data-theme="dark"] body .cash-day-running b.neg{color:#ff8a80}
+html[data-theme="dark"] body .cash-day-eq.net,
+html[data-theme="dark"] body .cash-day-eq.net b{color:#8fc2ff}
+@media (prefers-color-scheme:dark){
+  html:not([data-theme="light"]) body .cash-day-eq.in,
+  html:not([data-theme="light"]) body .cash-day-eq.out,
+  html:not([data-theme="light"]) body .cash-day-eq.net{background:#20242a}
+  html:not([data-theme="light"]) body .cash-day-eq.in,
+  html:not([data-theme="light"]) body .cash-day-eq.in b,
+  html:not([data-theme="light"]) body .cash-day-eq.net b.pos,
+  html:not([data-theme="light"]) body .cash-day-detail.in .cash-day-mode b,
+  html:not([data-theme="light"]) body .cash-day-running b.pos{color:#30d158}
+  html:not([data-theme="light"]) body .cash-day-eq.out,
+  html:not([data-theme="light"]) body .cash-day-eq.out b,
+  html:not([data-theme="light"]) body .cash-day-eq.net b.neg,
+  html:not([data-theme="light"]) body .cash-day-detail.out .cash-day-mode b,
+  html:not([data-theme="light"]) body .cash-day-running b.neg{color:#ff8a80}
+  html:not([data-theme="light"]) body .cash-day-eq.net,
+  html:not([data-theme="light"]) body .cash-day-eq.net b{color:#8fc2ff}
+}

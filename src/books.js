@@ -289,11 +289,15 @@ export async function cashEntriesPage(env, listId, { limit = 60, cursor = '', q 
 }
 export async function cashReportSql(env, listId, openingPaise, from, to, includeEntries = false) {
   const [before, grouped, rows] = await Promise.all([
-    env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN type='in' THEN amount_paise ELSE -amount_paise END),0) AS net
+    env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN type='in' THEN amount_paise ELSE -amount_paise END),0) AS net,
+        COALESCE(SUM(CASE WHEN mode='cash' THEN (CASE WHEN type='in' THEN amount_paise ELSE -amount_paise END) ELSE 0 END),0) AS cash_net,
+        COALESCE(SUM(CASE WHEN mode='online' THEN (CASE WHEN type='in' THEN amount_paise ELSE -amount_paise END) ELSE 0 END),0) AS online_net
       FROM cash_entries WHERE list_id=? AND deleted_at IS NULL AND entry_date < ?`).bind(listId, from).first(),
     env.DB.prepare(`SELECT entry_date AS date,
         COALESCE(SUM(CASE WHEN type='in' THEN amount_paise ELSE 0 END),0) AS total_in_paise,
         COALESCE(SUM(CASE WHEN type='out' THEN amount_paise ELSE 0 END),0) AS total_out_paise,
+        COALESCE(SUM(CASE WHEN type='in' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS cash_in_paise,
+        COALESCE(SUM(CASE WHEN type='out' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS cash_out_paise,
         COUNT(*) AS entry_count
       FROM cash_entries WHERE list_id=? AND deleted_at IS NULL AND entry_date BETWEEN ? AND ?
       GROUP BY entry_date ORDER BY entry_date ASC`).bind(listId, from, to).all(),
@@ -305,16 +309,31 @@ export async function cashReportSql(env, listId, openingPaise, from, to, include
       : Promise.resolve({ results: [] }),
   ]);
   const opening = Number(openingPaise || 0) + Number(before?.net || 0);
-  let running = opening, totalIn = 0, totalOut = 0, entryCount = 0;
+  // Opening balance cash hai; range se pehle ke Cash/Online net alag rakhe,
+  // taaki report sheet ka Running Balance (as of `to`) reconcile kare.
+  const openingCash = Number(openingPaise || 0) + Number(before?.cash_net || 0);
+  const openingOnline = Number(before?.online_net || 0);
+  let running = opening, totalIn = 0, totalOut = 0, entryCount = 0, cashIn = 0, cashOut = 0;
   const days = grouped.results.map((d) => {
     const tin = Number(d.total_in_paise || 0), tout = Number(d.total_out_paise || 0);
+    const cin = Number(d.cash_in_paise || 0), cout = Number(d.cash_out_paise || 0);
     totalIn += tin; totalOut += tout; entryCount += Number(d.entry_count || 0);
+    cashIn += cin; cashOut += cout;
     running += tin - tout;
     return { date: d.date, total_in_paise: tin, total_out_paise: tout,
+      cash_in_paise: cin, cash_out_paise: cout,
+      online_in_paise: tin - cin, online_out_paise: tout - cout,
       entry_count: Number(d.entry_count || 0), balance_paise: tin - tout, running_balance_paise: running };
   }).reverse();
+  const cashInHand = openingCash + cashIn - cashOut;
+  const onlineBalance = openingOnline + (totalIn - cashIn) - (totalOut - cashOut);
   return { from, to, opening_balance_paise: opening, total_in_paise: totalIn,
     total_out_paise: totalOut, net_balance_paise: totalIn - totalOut,
+    cash_in_paise: cashIn, cash_out_paise: cashOut,
+    online_in_paise: totalIn - cashIn, online_out_paise: totalOut - cashOut,
+    opening_cash_paise: openingCash, opening_online_paise: openingOnline,
+    cash_in_hand_paise: cashInHand, online_balance_paise: onlineBalance,
+    running_balance_paise: cashInHand + onlineBalance,
     closing_balance_paise: opening + totalIn - totalOut, entry_count: entryCount,
     days, entries: rows.results.map(cashEntryShape) };
 }
@@ -379,22 +398,38 @@ export function cashReport(entries, openingPaise, from, to) {
     + before.reduce((a, e) => a + (e.type === 'in' ? e.amount_paise : -e.amount_paise), 0);
   const byDay = new Map();
   for (const e of rows) {
-    if (!byDay.has(e.entry_date)) byDay.set(e.entry_date, { date: e.entry_date, total_in_paise: 0, total_out_paise: 0, entry_count: 0 });
+    if (!byDay.has(e.entry_date)) byDay.set(e.entry_date, { date: e.entry_date, total_in_paise: 0, total_out_paise: 0, cash_in_paise: 0, cash_out_paise: 0, entry_count: 0 });
     const d = byDay.get(e.entry_date);
     if (e.type === 'in') d.total_in_paise += e.amount_paise; else d.total_out_paise += e.amount_paise;
+    if (e.mode === 'cash') { if (e.type === 'in') d.cash_in_paise += e.amount_paise; else d.cash_out_paise += e.amount_paise; }
     d.entry_count++;
   }
   let running = opening;
   const days = [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)).map((d) => {
     running += d.total_in_paise - d.total_out_paise;
-    return { ...d, balance_paise: d.total_in_paise - d.total_out_paise, running_balance_paise: running };
+    return { ...d, online_in_paise: d.total_in_paise - d.cash_in_paise,
+      online_out_paise: d.total_out_paise - d.cash_out_paise,
+      balance_paise: d.total_in_paise - d.total_out_paise, running_balance_paise: running };
   });
-  const totalIn = rows.filter((e) => e.type === 'in').reduce((a, e) => a + e.amount_paise, 0);
-  const totalOut = rows.filter((e) => e.type === 'out').reduce((a, e) => a + e.amount_paise, 0);
+  const sum = (fn) => rows.filter(fn).reduce((a, e) => a + e.amount_paise, 0);
+  const totalIn = sum((e) => e.type === 'in'), totalOut = sum((e) => e.type === 'out');
+  const cashIn = sum((e) => e.type === 'in' && e.mode === 'cash');
+  const cashOut = sum((e) => e.type === 'out' && e.mode === 'cash');
+  const netOf = (list, mode) => list.filter((e) => e.mode === mode)
+    .reduce((a, e) => a + (e.type === 'in' ? e.amount_paise : -e.amount_paise), 0);
+  const openingCash = Number(openingPaise || 0) + netOf(before, 'cash');
+  const openingOnline = netOf(before, 'online');
+  const cashInHand = openingCash + cashIn - cashOut;
+  const onlineBalance = openingOnline + (totalIn - cashIn) - (totalOut - cashOut);
   return {
     from, to, opening_balance_paise: opening,
     total_in_paise: totalIn, total_out_paise: totalOut,
     net_balance_paise: totalIn - totalOut,
+    cash_in_paise: cashIn, cash_out_paise: cashOut,
+    online_in_paise: totalIn - cashIn, online_out_paise: totalOut - cashOut,
+    opening_cash_paise: openingCash, opening_online_paise: openingOnline,
+    cash_in_hand_paise: cashInHand, online_balance_paise: onlineBalance,
+    running_balance_paise: cashInHand + onlineBalance,
     closing_balance_paise: opening + totalIn - totalOut,
     entry_count: rows.length, days: days.reverse(), entries: rows,
   };

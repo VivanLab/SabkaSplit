@@ -7,7 +7,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 export const APP_FILES = ['app-core.js','app-chat.js','app-auth.js','app-shell.js','app-activity.js','app-views.js','app-detail.js','app-settlements.js','app-receipt.js','app-boot.js'];
 // Browser load order: cashbook.js sits between app chunks and boot (app.js).
-export const APP_LOAD_FILES = ['install.js',...APP_FILES.slice(0,-1),'cashbook.js','csv-import.js','push-settings.js','app-boot.js'];
+export const APP_LOAD_FILES = ['install.js',...APP_FILES.slice(0,-1),'cashbook.js','cashbook-2.js','csv-import.js','push-settings.js','app-boot.js'];
 export const STYLE_FILES = ['style.css','style-2.css','style-3.css','style-4.css','style-5.css','style-6.css'];
 export const WORKER_FILES = [
   'worker.js', 'config.js', 'core.js', 'users.js', 'chat.js', 'books.js',

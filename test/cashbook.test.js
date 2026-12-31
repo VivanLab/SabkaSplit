@@ -98,6 +98,19 @@ test('cashbook: report daywise + PDF + chat blocked + export', async () => {
   assert.equal(report.data.report.total_in_paise, 105800);
   assert.equal(report.data.report.net_balance_paise, 105800);
   assert.equal(report.data.report.days[0].running_balance_paise, 205800);
+  assert.equal(report.data.report.cash_in_paise, 85800, 'report range Cash IN breakdown');
+  assert.equal(report.data.report.online_in_paise, 20000, 'report range Online IN breakdown');
+  assert.equal(report.data.report.cash_out_paise, 0);
+  assert.equal(report.data.report.online_out_paise, 0);
+  assert.equal(report.data.report.opening_cash_paise, 100000, 'opening balance cash');
+  assert.equal(report.data.report.opening_online_paise, 0);
+  assert.equal(report.data.report.cash_in_hand_paise, 185800, 'closing cash in hand');
+  assert.equal(report.data.report.online_balance_paise, 20000, 'closing online balance');
+  assert.equal(report.data.report.running_balance_paise, 205800, 'running = closing');
+  assert.equal(report.data.report.closing_balance_paise, 205800);
+  assert.equal(report.data.report.entry_count, 2);
+  assert.equal((await call(`/api/cashbooks/${bookId}/report?from=${today}&to=${today}`,
+    { cookie: C.cookie })).status, 403, 'non-member report blocked');
   const detail = await call(`/api/cashbooks/${bookId}`, { cookie: A.cookie });
   const entry = detail.data.entries[0];
   const shared = await call(`/api/cashbooks/${bookId}/entries/${entry.id}/share-chat`,
@@ -236,8 +249,9 @@ test('cashbook report clean reference: auto month, totals strip, day tap, downlo
   assert.match(app, /cash-report-totals/);
   assert.match(app, /cashReportDayRows/, 'every date row in range');
   assert.match(app, /data-cash-report-day=/, 'day row tap target');
-  assert.match(app, /openCashDaySheet\(el\.dataset\.cashReportDay\)/, 'report day tap opens detail sheet');
-  assert.match(app, /state\.cashDateFilter = date/, 'View entries filters entries');
+  assert.doesNotMatch(app, /openCashDaySheet\(el\.dataset\.cashReportDay\)/, 'report day tap par sheet nahi');
+  assert.match(app, /state\.cashReportOpenDay = date/, 'report day tap entries expand karta hai');
+  assert.match(app, /cashDateFilter = date === cashToday\(\) \? '' : date/, 'main View entries today-default');
   assert.match(app, /id="cash-date-filter-clear"/, 'show all entries again');
   assert.match(app, /Download report/, 'download button');
   assert.match(css, /\.cash-report-download-bar\{position:fixed/);
@@ -421,7 +435,7 @@ test('cashbook speed: page-wise entries, server search/date, report aggregates',
   assert.match(app, /api\\\/cashbooks/, 'cashbook GET cacheable');
 });
 
-test('cashbook font smaller + line height lower (ss-v1.12.68 local)', () => {
+test('cashbook font smaller + line height lower (ss-v1.12.69 local)', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   // Main: entry rows 54px -> 46px, tighter gaps/padding, smaller fonts.
   assert.match(css, /body \.cash-entries\{gap:3px\}/);
@@ -447,7 +461,7 @@ test('cashbook font smaller + line height lower (ss-v1.12.68 local)', () => {
   assert.match(css, /cash-search-main input::placeholder\{font-size:12\.5px\}/);
 });
 
-test('cashbook reference dropdown sheet: main + report day, pending merge, compact CSS', () => {
+test('cashbook reference dropdown sheet: main today + report range, pending merge, compact CSS', () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   assert.match(app, /on\('cash-summary-toggle', \(\) => openCashDaySheet\(cashToday\(\)\)\)/,
@@ -467,7 +481,7 @@ test('cashbook reference dropdown sheet: main + report day, pending merge, compa
   assert.match(css, /body \.cash-day-equation\{display:grid;grid-template-columns:minmax\(0,1fr\) 16px/);
   assert.match(css, /body \.cash-day-eq b\{[^}]*font-variant-numeric:tabular-nums;overflow-wrap:anywhere\}/);
   assert.match(css, /body \.cash-day-mode\{display:flex;align-items:center;gap:6px;min-height:38px/);
-  assert.match(css, /html\[data-theme="dark"\] \.cash-day-eq\.in/);
+  assert.match(css, /html\[data-theme="dark"\] body \.cash-day-eq\.in/);
 });
 
 test('cashbook report presets: year ranges, boundaries, selected compact sheet, long PDF', async () => {
@@ -542,4 +556,137 @@ test('cashbook report presets: year ranges, boundaries, selected compact sheet, 
   const text = Buffer.from(bytes).toString('latin1');
   assert.match(text, /1 Jan 2024 - 31 Dec 2025/, 'PDF shows exact two-year range');
   assert.match(text, /Rs\. 12,34,567\.89/, 'PDF long-range amount not cut');
+});
+
+test('ss-v1.12.69 report top sheet + day expand/edit + main today-only', async () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
+  // Report top chevron: range sheet, purani Opening/Closing/Entries strip nahi.
+  assert.match(app, /on\('cash-report-details-toggle', openCashReportSheet\)/,
+    'report top chevron opens range sheet');
+  assert.match(app, /function openCashReportSheet/);
+  assert.match(app, /cashReportWithPending\(r, state\.cashbook\.cashbook\.id\)/,
+    'range sheet offline pending ke saath');
+  assert.ok(!app.includes('cashReportDetailsOpen'), 'old expanded strip state gone');
+  assert.ok(!app.includes('class="cash-report-details"'), 'old Opening/Closing/Entries strip gone');
+  assert.match(app, /cash-day-range-meta/, 'sheet me Opening/Closing/Entries compact');
+  assert.match(app, /day\.from === day\.to/, 'sheet title exact date/range');
+  // Date row expand, entry edit.
+  assert.match(app, /aria-expanded="\$\{open\}"/, 'day row expanded state');
+  assert.match(app, /cashReportDayEntriesHtml\(day\.date\)/, 'expanded day entries inline');
+  assert.match(app, /entries\.map\(cashEntryRow\)/, 'expanded entries same edit rows');
+  assert.match(app, /state\.cashReportDayEntries\?\.entries/, 'entry click expanded entry dhundhta hai');
+  assert.match(app, /openCashEntrySheet\(entry\.type, entry\)/, 'entry click Edit kholta hai');
+  assert.match(app, /No entries on this date/, 'empty day expand state');
+  assert.match(css, /body \.cash-report-day-entries\{/);
+  // Main default today-only; search all dates.
+  assert.match(app, /else params\.set\('date', state\.cashDateFilter \|\| cashToday\(\)\)/,
+    'main default server query date=today');
+  assert.match(app, /if \(state\.cashSearch\.trim\(\)\) params\.set\('q'/,
+    'search me date filter nahi, saari entries');
+  assert.match(app, /No entries today/, 'empty today state');
+  assert.match(app, /Older entries are in Reports and Search/);
+  assert.match(app, /const visibleDate = q \? '' : \(state\.cashDateFilter \|\| cashToday\(\)\)/,
+    'pending old date default main me nahi, search me hai');
+  // Server: date=today sirf aaj, search purani entry bhi, summary total same.
+  const old = await call(`/api/cashbooks/${bookId}/entries`, { method: 'POST', cookie: A.cookie,
+    body: { type: 'out', amount_paise: 12300, mode: 'cash', note: 'Backdated rent',
+      entry_date: '2020-01-02' } });
+  assert.equal(old.status, 201, JSON.stringify(old.data));
+  const todayOnly = await call(`/api/cashbooks/${bookId}?today=${today}&date=${today}`,
+    { cookie: A.cookie });
+  assert.ok(todayOnly.data.entries.every((e) => e.entry_date === today),
+    'main default entries sirf aaj ki');
+  assert.ok(!todayOnly.data.entries.some((e) => e.note === 'Backdated rent'));
+  const searched = await call(`/api/cashbooks/${bookId}?today=${today}&q=backdated`,
+    { cookie: A.cookie });
+  assert.equal(searched.data.entries.length, 1, 'search purani entry bhi lata hai');
+  assert.equal(searched.data.entries[0].entry_date, '2020-01-02');
+  assert.equal(todayOnly.data.summary.entry_count, searched.data.summary.entry_count,
+    'summary total entries unchanged');
+  assert.equal(todayOnly.data.summary.cash_in_hand_paise,
+    searched.data.summary.cash_in_hand_paise, 'cash in hand summary unchanged');
+  const oldReport = await call(`/api/cashbooks/${bookId}/report?from=2020-01-01&to=2020-01-31`,
+    { cookie: A.cookie });
+  assert.equal(oldReport.data.report.total_out_paise, 12300, 'backdated entry report me hai');
+  assert.equal(oldReport.data.report.cash_out_paise, 12300);
+  assert.equal(oldReport.data.report.opening_balance_paise, 100000);
+  assert.equal(oldReport.data.report.closing_balance_paise, 100000 - 12300);
+  await call(`/api/cashbooks/${bookId}/entries/${old.data.entry.id}`,
+    { method: 'DELETE', cookie: A.cookie, body: {} });
+});
+
+test('ss-v1.12.69 sheet colours light tint + dark graphite, WCAG AA', () => {
+  const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
+  assert.match(css, /html\[data-theme="light"\] body \.cash-day-eq\.in\{background:#e7f4ec;color:#0f5c2e\}/,
+    'forced light par pale green, phone dark media override nahi');
+  assert.match(css, /html\[data-theme="light"\] body \.cash-day-eq\.out\{background:#fdecec;color:#a61c1c\}/);
+  assert.match(css, /html\[data-theme="light"\] body \.cash-day-eq\.net\{background:#e5f0fc;color:#0b3d91\}/);
+  assert.match(css, /html\[data-theme="dark"\] body \.cash-day-eq\.net\{background:#20242a\}/,
+    'dark graphite card');
+  const lum = (h) => {
+    const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+      .map((x) => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const ratio = (a, b) => {
+    const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+    return (x + 0.05) / (y + 0.05);
+  };
+  const pairs = [
+    // Light equation/detail/running amounts.
+    ['#0f5c2e', '#e7f4ec'], ['#a61c1c', '#fdecec'], ['#0b3d91', '#e5f0fc'],
+    ['#137333', '#e5f0fc'], ['#b42318', '#e5f0fc'],
+    ['#137333', '#ffffff'], ['#b42318', '#ffffff'],
+    ['#137333', '#eef4fa'], ['#b42318', '#eef4fa'], ['#102a43', '#eef4fa'],
+    // Dark graphite equation/detail/running amounts.
+    ['#30d158', '#20242a'], ['#ff8a80', '#20242a'], ['#8fc2ff', '#20242a'],
+    ['#30d158', '#1c1c1e'], ['#ff8a80', '#1c1c1e'], ['#ffffff', '#2c2c2e'],
+  ];
+  for (const [fg, bg] of pairs)
+    assert.ok(ratio(fg, bg) >= 4.5, `${fg} on ${bg} = ${ratio(fg, bg).toFixed(2)} AA`);
+});
+
+test('ss-v1.12.69 cash entry row default Cash in/out label hata, custom note rehta hai', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8');
+  const start = src.indexOf('const cashEntryNote');
+  const end = src.indexOf('\nfunction viewCashbook()', start);
+  assert.ok(start >= 0 && end > start, 'cashEntryRow extract');
+  const ctx = {
+    esc: (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    rs: (p) => '₹' + (p / 100),
+    cashModeLabel: (m) => m === 'online' ? 'Online' : 'Cash',
+    cashEntryTime: () => '11:18 AM',
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src.slice(start, end), ctx);
+  const base = { id: 'e1', amount_paise: 1111100, mode: 'cash', creator_name: 'Dr Ashish' };
+  for (const [type, note] of [['out', 'Cash out'], ['in', 'Cash in'], ['out', ''],
+      ['in', ' Online in '], ['out', 'online OUT']]) {
+    const html = ctx.cashEntryRow({ ...base, type, note });
+    assert.ok(!html.includes('cash-entry-note'), `default label absent: ${note || '(empty)'}`);
+    assert.match(html, /cash-entry-no-note/, 'compact no-note row');
+    assert.match(html, /11:18 AM/, 'time rehta hai');
+    assert.match(html, /Cash · Dr Ashish/, 'mode/member rehta hai');
+    assert.match(html, type === 'in' ? /cash-entry-in">₹11111/ : /cash-entry-out">₹11111/,
+      'amount column unchanged');
+    assert.match(html, new RegExp(`aria-label="Cash ${type.toUpperCase()}`),
+      'screen reader label me type rehta hai');
+  }
+  const custom = ctx.cashEntryRow({ ...base, type: 'out', note: 'Medicine purchase' });
+  assert.match(custom, /cash-entry-note">Medicine purchase/, 'custom note dikhta hai');
+  assert.ok(!custom.includes('cash-entry-no-note'), 'custom note row normal height');
+  const photoOnly = ctx.cashEntryRow({ ...base, type: 'in', note: 'Cash in', has_photo: 1 });
+  assert.ok(!photoOnly.includes('cash-entry-note'), 'photo ke saath bhi default label nahi');
+  assert.match(photoOnly, /Bill photo attached/, 'photo icon meta me rehta hai');
+  // Same shared row: main/search (rows.map) + report expanded (entries.map).
+  assert.match(app, /rows\.map\(cashEntryRow\)/, 'main/search same row');
+  assert.match(app, /entries\.map\(cashEntryRow\)/, 'report expanded same row');
+  assert.ok(!src.includes("e.note || (isIn ? 'Cash in' : 'Cash out')"),
+    'default label fallback gone');
+  assert.match(css, /body \.cash-entry\.cash-entry-no-note\{min-height:38px\}/,
+    'no-note row compact, blank gap nahi');
 });

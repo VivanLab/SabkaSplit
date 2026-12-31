@@ -238,7 +238,8 @@ test('settlement cap after entry edit: immediate settle, objection reopens, acce
 test('security batch UI markers: widget, CSP, invite expiry text, version', () => {
   const auth = readFileSync(new URL('../public/app-auth.js', import.meta.url), 'utf8');
   const detail = readFileSync(new URL('../public/app-detail.js', import.meta.url), 'utf8');
-  const cashbook = readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8');
+  const cashbook = readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8')
+    + readFileSync(new URL('../public/cashbook-2.js', import.meta.url), 'utf8');
   const workerSrc = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
   const core = readFileSync(new URL('../public/app-core.js', import.meta.url), 'utf8');
   assert.ok(auth.includes("appearance: 'interaction-only'"));
@@ -246,5 +247,5 @@ test('security batch UI markers: widget, CSP, invite expiry text, version', () =
   assert.ok(workerSrc.includes('frame-src https://challenges.cloudflare.com'));
   assert.ok(detail.includes('This link works for 72 hours'));
   assert.ok(cashbook.includes('cash-rotate-invite'));
-  assert.ok(core.includes("VERSION = 'ss-v1.12.68'"));
+  assert.ok(core.includes("VERSION = 'ss-v1.12.69'"));
 });
