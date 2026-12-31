@@ -3,6 +3,7 @@ import { CHAT_MAX_CHARS, CHAT_SELECT, attachReactions, buildChatCard, chatMessag
 import { INVITE_TTL_MS, bad, json, now, parsePhoto, photoInsert, randomToken, rateLimit, uid } from './core.js';
 import { CATEGORIES, computeBalances, computeSplits, minimizeSettlements, suggestCategory } from './money.js';
 import { pushListMessage, queuePush } from './push.js';
+import { handleSettlementRoutes, listSettlements } from './settlements.js';
 import { cleanUsername, listEntries, listMembers, logHistory, makeFriends, requireMember } from './users.js';
 
 export async function handleListRoutes({ request, env, url, ctx, path, method, body, me }) {
@@ -78,17 +79,27 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
     // Membership check data return hone se pehle hi hota hai.
     let list, membership, members, detailData = null;
     if (sub === '' && method === 'GET') {
-      const [listRow, memberRow, memberRows, entries, settlementsRes, historyRes, chat] = await Promise.all([
+      const [listRow, memberRow, memberRows, entries, settlements, historyRes, chat] = await Promise.all([
         env.DB.prepare('SELECT * FROM lists WHERE id = ?').bind(listId).first(),
         requireMember(env, listId, me.id),
         listMembers(env, listId),
         listEntries(env, listId),
-        env.DB.prepare('SELECT * FROM settlements WHERE list_id = ? ORDER BY created_at DESC').bind(listId).all(),
-        env.DB.prepare("SELECT h.*, u.name AS actor_name, u.username AS actor_username FROM history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.list_id = ? AND h.action <> 'chat_message' ORDER BY h.created_at DESC LIMIT 100").bind(listId).all(),
+        listSettlements(env, listId, me.id),
+        env.DB.prepare(`SELECT h.*, u.name AS actor_name, u.username AS actor_username,
+          st.status AS settlement_status, st.from_id AS settlement_from_id,
+          st.to_id AS settlement_to_id, st.amount_paise AS settlement_amount_paise,
+          st.marked_by_id AS settlement_marked_by_id,
+          (SELECT COUNT(*) FROM settlement_objections so
+           WHERE so.settlement_id = st.id AND so.status = 'active') AS active_objection_count
+        FROM history h
+        LEFT JOIN users u ON u.id = h.actor_id
+        LEFT JOIN settlements st ON st.id = h.settlement_id
+        WHERE h.list_id = ? AND h.action <> 'chat_message'
+        ORDER BY h.created_at DESC LIMIT 100`).bind(listId).all(),
         chatSummary(env, listId, me.id),
       ]);
       list = listRow; membership = memberRow; members = memberRows;
-      detailData = { entries, settlements: settlementsRes.results, history: historyRes.results,
+      detailData = { entries, settlements, history: historyRes.results,
         chat: (list?.kind || 'split') === 'cashbook' ? null : chat };
     } else {
       list = await env.DB.prepare('SELECT * FROM lists WHERE id = ?').bind(listId).first();
@@ -167,6 +178,7 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
         env.DB.prepare('DELETE FROM cash_entries WHERE list_id = ?').bind(listId),
         env.DB.prepare(`DELETE FROM entry_splits WHERE entry_id IN
                         (SELECT id FROM entries WHERE list_id = ?)`).bind(listId),
+        env.DB.prepare('DELETE FROM settlement_objections WHERE list_id = ?').bind(listId),
         env.DB.prepare('DELETE FROM settlements WHERE list_id = ?').bind(listId),
         env.DB.prepare('DELETE FROM history WHERE list_id = ?').bind(listId),
         env.DB.prepare('DELETE FROM entries WHERE list_id = ?').bind(listId),
@@ -184,12 +196,14 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
       if (list.owner_id === me.id || membership.role === 'owner') {
         return bad('The list creator cannot leave. Delete the list instead.', 403);
       }
-      const [entries, { results: settlements }] = await Promise.all([
+      const [entries, settlements] = await Promise.all([
         listEntries(env, listId),
-        env.DB.prepare('SELECT * FROM settlements WHERE list_id = ?').bind(listId).all(),
+        listSettlements(env, listId, me.id),
       ]);
-      const pending = settlements.some((x) => x.status === 'paid' && (x.from_id === me.id || x.to_id === me.id));
-      if (pending) return bad('A payment confirmation is pending for you. Finish that first, then leave.', 409);
+      const disputedMine = settlements.some((x) => x.status === 'disputed'
+        && [x.from_id, x.to_id, x.marked_by_id,
+          ...x.active_objections.map((o) => o.objector_id)].includes(me.id));
+      if (disputedMine) return bad('An objection is active on a payment involving you. Resolve it first, then leave.', 409);
       const myNet = computeBalances(members.map((m) => m.id), entries, settlements)
         .find((b) => b.member_id === me.id)?.net_paise || 0;
       if (myNet !== 0) {
@@ -234,7 +248,8 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
     }
 
     if (sub === '/export.csv' && method === 'GET') {
-      const entries = await listEntries(env, listId);
+      const [entries, settlements] = await Promise.all([
+        listEntries(env, listId), listSettlements(env, listId, me.id)]);
       const esc = (v) => `"${String(v).replaceAll('"', '""')}"`;
       const rows = [['Date', 'Type', 'Description', 'Category', 'Amount (Rs)', 'Paid by', 'Split type', 'Member shares'].join(',')];
       for (const e of entries) {
@@ -242,6 +257,17 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
           e.entry_date, e.type, esc(e.description), e.category,
           (e.amount_paise / 100).toFixed(2), esc(nameOf(e.payer_id)), e.split_type,
           esc(e.splits.map((s) => `${nameOf(s.member_id)}: ${(s.amount_paise / 100).toFixed(2)}`).join('; ')),
+        ].join(','));
+      }
+      for (const s of settlements) {
+        const objectionText = s.active_objections.length
+          ? ` · ${s.active_objections.length} active objection(s): ${s.active_objections.map((o) => o.reason_label).join('; ')}`
+          : '';
+        rows.push([
+          new Date(s.created_at).toISOString().slice(0, 10), 'settlement',
+          esc(`${nameOf(s.from_id)} → ${nameOf(s.to_id)} · ${s.status_label} · marked by ${s.marked_by_id ? nameOf(s.marked_by_id) : 'unknown'}${objectionText}`),
+          'settlement', (s.amount_paise / 100).toFixed(2), esc(nameOf(s.from_id)),
+          s.effective_status, esc(`Receiver: ${nameOf(s.to_id)}`),
         ].join(','));
       }
       return new Response(rows.join('\n'), {
@@ -558,71 +584,11 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
       }
     }
 
-    // ----- settlements (UPI paid -> receiver confirm) -----
-    // Cap: settlement kabhi asal bache hue hisaab se zyada nahi. Payer ka
-    // kul dena aur receiver ka kul lena — dono se zyada mark/confirm band,
-    // pending (paid, unconfirmed) rakam bhi reserved gin-ti hai taaki do
-    // pending milkar overpay na kar dein.
-    const settlementCap = async (fromId, toId, { reservePending = true } = {}) => {
-      const [entries, { results: settlements }] = await Promise.all([
-        listEntries(env, listId),
-        env.DB.prepare('SELECT * FROM settlements WHERE list_id = ?').bind(listId).all(),
-      ]);
-      const balances = computeBalances(members.map((m) => m.id), entries, settlements);
-      const fromNet = balances.find((b) => b.member_id === fromId)?.net_paise || 0;
-      const toNet = balances.find((b) => b.member_id === toId)?.net_paise || 0;
-      let payerLeft = Math.max(0, -fromNet);
-      let receiverLeft = Math.max(0, toNet);
-      if (reservePending) {
-        payerLeft -= settlements.filter((x) => x.status === 'paid' && x.from_id === fromId)
-          .reduce((sum, x) => sum + x.amount_paise, 0);
-        receiverLeft -= settlements.filter((x) => x.status === 'paid' && x.to_id === toId)
-          .reduce((sum, x) => sum + x.amount_paise, 0);
-      }
-      const cap = Math.min(payerLeft, receiverLeft);
-      return Math.max(0, cap);
-    };
-    if (sub === '/settlements' && method === 'POST') {
-      const { from_id, to_id, amount_paise } = body;
-      if (!memberIds.has(from_id) || !memberIds.has(to_id) || from_id === to_id) return bad('Invalid member');
-      if (!Number.isInteger(amount_paise) || amount_paise <= 0) return bad('Enter a valid amount');
-      if (from_id !== me.id) return bad('Only the person paying can mark it as paid', 403);
-      const cap = await settlementCap(from_id, to_id);
-      if (amount_paise > cap) {
-        return bad(cap > 0
-          ? `That is more than the balance left. You can mark at most ₹${(cap / 100).toFixed(2)} paid to ${nameOf(to_id)}.`
-          : `Nothing is left to pay ${nameOf(to_id)} in this list.`, 409);
-      }
-      const id = uid();
-      await env.DB.prepare(
-        'INSERT INTO settlements (id, list_id, from_id, to_id, amount_paise, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(id, listId, from_id, to_id, amount_paise, 'paid', now()).run();
-      await logHistory(env, listId, me.id, 'settlement_paid',
-        `${nameOf(from_id)} marked ₹${(amount_paise / 100).toFixed(2)} paid to ${nameOf(to_id)} (confirmation pending)`);
-      return json({ settlement_id: id }, 201);
-    }
-    const settleMatch = sub.match(/^\/settlements\/([A-Za-z0-9-]+)\/(confirm|reject)$/);
-    if (settleMatch && method === 'POST') {
-      const s = await env.DB.prepare('SELECT * FROM settlements WHERE id = ? AND list_id = ?')
-        .bind(settleMatch[1], listId).first();
-      if (!s) return bad('Settlement not found', 404);
-      if (s.to_id !== me.id) return bad('Only the person receiving can confirm', 403);
-      if (s.status !== 'paid') return bad('This settlement is already closed');
-      if (settleMatch[2] === 'confirm') {
-        // Entries pending ke baad badal gayi hon to confirm par bhi cap:
-        // bache hisaab se zyada confirm kabhi nahi, receiver reject kar sakta hai.
-        const cap = await settlementCap(s.from_id, s.to_id, { reservePending: false });
-        if (s.amount_paise > cap) {
-          return bad('This payment is now more than the balance left in this list, so it cannot be confirmed. Reject it and ask for the correct amount.', 409);
-        }
-      }
-      const status = settleMatch[2] === 'confirm' ? 'confirmed' : 'rejected';
-      await env.DB.prepare('UPDATE settlements SET status = ?, confirmed_at = ? WHERE id = ?')
-        .bind(status, now(), s.id).run();
-      await logHistory(env, listId, me.id, `settlement_${settleMatch[2]}`,
-        `${nameOf(s.to_id)} ${status === 'confirmed' ? 'confirmed receiving' : 'reported not receiving'} ₹${(s.amount_paise / 100).toFixed(2)} from ${nameOf(s.from_id)}`);
-      return json({ ok: true });
-    }
+    // ----- settlements: immediate settle + objection (ss-v1.12.67) -----
+    const settlementResponse = await handleSettlementRoutes({
+      env, ctx, sub, method, body, me, list, members, memberIds, nameOf,
+    });
+    if (settlementResponse) return settlementResponse;
   }
 
   return bad('Not found', 404);

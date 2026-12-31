@@ -214,11 +214,12 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
     const outLists = [];
     for (const l of lists) {
       const [members, entries, { results: photos },
-        { results: settlements }, { results: history }, { results: chatMessages },
+        { results: settlements }, { results: settlementObjections }, { results: history }, { results: chatMessages },
         { results: importBatches }] = await Promise.all([
         listMembers(env, l.id, { includeMobile: false }), listEntries(env, l.id),
         env.DB.prepare('SELECT entry_id, mime, byte_size, width, height, data FROM entry_photos WHERE list_id = ?').bind(l.id).all(),
         env.DB.prepare('SELECT * FROM settlements WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
+        env.DB.prepare('SELECT * FROM settlement_objections WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
         env.DB.prepare("SELECT h.*, u.name AS actor_name, u.username AS actor_username FROM history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.list_id = ? AND h.action <> 'chat_message' ORDER BY h.created_at").bind(l.id).all(),
         env.DB.prepare(`SELECT cm.*, u.name AS sender_name, u.username AS sender_username,
             rm.sender_id AS reply_sender_id, rm.body AS reply_body,
@@ -239,7 +240,7 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
         data_base64: b64(p.data instanceof Uint8Array ? p.data : new Uint8Array(p.data)),
       }]));
       for (const e of entries) if (photoByEntry.has(e.id)) e.photo = photoByEntry.get(e.id);
-      outLists.push({ ...l, members, entries, settlements, history, import_batches: importBatches, chat_messages: chatMessages.map(chatMessageShape) });
+      outLists.push({ ...l, members, entries, settlements, settlement_objections: settlementObjections, history, import_batches: importBatches, chat_messages: chatMessages.map(chatMessageShape) });
     }
     const { results: dmRows } = await env.DB.prepare(
       `SELECT dm.*, u.name AS sender_name, u.username AS sender_username,

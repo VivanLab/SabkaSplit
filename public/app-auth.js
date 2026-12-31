@@ -164,6 +164,10 @@ async function openPushTarget(urlText) {
   try {
     const url = new URL(urlText || '/', location.origin);
     const kind = url.searchParams.get('chat');
+    if (url.searchParams.get('settlement') === 'list' && url.searchParams.get('list')) {
+      await openList(url.searchParams.get('list'), { listTab: 'balance', fresh: true });
+      render(); return;
+    }
     if (kind === 'list' && url.searchParams.get('list')) {
       await openChat(url.searchParams.get('list')); return;
     }
@@ -327,7 +331,8 @@ async function boot() {
     state.googleLogin = !!snap.googleLogin; state.emailReset = !!snap.emailReset; state.turnstileSiteKey = snap.turnstileSiteKey || ''; state.androidDriveUrl = snap.androidDriveUrl || '';
     try {
       if (!sessionStorage.getItem('tk-session') && !state.joinToken && !state.resetToken && !state.verifyToken
-          && !new URLSearchParams(location.search).has('chat')) {
+          && !new URLSearchParams(location.search).has('chat')
+          && !new URLSearchParams(location.search).has('settlement')) {
         savedRoute = { tab: defaultHome(), listId: null, cashbookId: null, cashbookView: 'home', listTab: 'entries', scrollY: 0 };
         state.cashbook = null; state.list = null;
       }
@@ -390,7 +395,8 @@ async function boot() {
     restoreScrollIfPending();
     syncPending(); scheduleChatPolling();
     refreshPushState().then(async () => { scheduleChatPolling(); await maybeAutoAskPushPermission(); scheduleChatPolling(); }).catch(() => {});
-    if (new URLSearchParams(location.search).has('chat')) {
+    if (new URLSearchParams(location.search).has('chat')
+        || new URLSearchParams(location.search).has('settlement')) {
       openPushTarget(location.href).catch(() => {});
       history.replaceState({}, '', '/');
     }

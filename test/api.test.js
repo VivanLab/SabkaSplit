@@ -27,6 +27,7 @@ function makeEnv() {
   db.exec(readFileSync(new URL('../migrations/0019_email_verification.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0020_csv_import.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0021_push_preferences.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0022_settlement_objections.sql', import.meta.url), 'utf8'));
   const wrap = (sql, params = []) => ({
     bind: (...p) => wrap(sql, p),
     first: async () => db.prepare(sql).get(...params) ?? null,
@@ -56,7 +57,7 @@ async function call(path, { method = 'GET', body, cookie } = {}) {
   return { status: res.status, data, cookie: setCookie.split(';')[0] || cookie };
 }
 
-test('full path: signup -> list -> invite join -> expense -> balance -> UPI settle confirm', async () => {
+test('full path: signup -> list -> invite join -> expense -> balance -> immediate settle', async () => {
   // Signup A (with UPI) + recovery code ek baar
   const a = await call('/api/signup', { method: 'POST', body: { name: 'Ashish Test', email: 'a@test.in', password: 'password123', upi_id: 'ashish@okaxis' } });
   assert.equal(a.status, 201, JSON.stringify(a.data));
@@ -113,20 +114,20 @@ test('full path: signup -> list -> invite join -> expense -> balance -> UPI sett
   assert.deepEqual(detail.data.payments, [{ from_id: idB, to_id: idA, amount_paise: 400000 }]);
   assert.equal(detail.data.insights.by_category.stay, 800000);
 
-  // B "de diye" mark kare; A ke alawa koi confirm nahi kar sakta; A confirm -> barabar
+  // B marks settled; balances update immediately, no confirmation step.
   const settle = await call(`/api/lists/${listId}/settlements`, { method: 'POST', cookie: cookieB,
-    body: { from_id: idB, to_id: idA, amount_paise: 400000 } });
+    body: { from_id: idB, to_id: idA, amount_paise: 400000, client_uuid: 'api-settle-0001' } });
   assert.equal(settle.status, 201);
-  const selfConfirm = await call(`/api/lists/${listId}/settlements/${settle.data.settlement_id}/confirm`,
-    { method: 'POST', cookie: cookieB, body: {} });
-  assert.equal(selfConfirm.status, 403);
-  const confirm = await call(`/api/lists/${listId}/settlements/${settle.data.settlement_id}/confirm`,
+  assert.equal(settle.data.settlement.status, 'confirmed');
+  assert.equal(settle.data.settlement.marked_by_id, idB);
+  const legacyConfirm = await call(`/api/lists/${listId}/settlements/${settle.data.settlement_id}/confirm`,
     { method: 'POST', cookie: cookieA, body: {} });
-  assert.equal(confirm.status, 200);
+  assert.equal(legacyConfirm.status, 200);
+  assert.equal(legacyConfirm.data.already_settled, true);
   const after = await call(`/api/lists/${listId}`, { cookie: cookieA });
   assert.ok(after.data.balances.every((x) => x.net_paise === 0));
   assert.equal(after.data.payments.length, 0);
-  assert.ok(after.data.history.length >= 4, 'history: list, join, entry, paid, confirm');
+  assert.ok(after.data.history.length >= 4, 'history: list, join, entry, settled');
 
   // Edit + delete history ke saath
   const entryId = after.data.entries[0].id;

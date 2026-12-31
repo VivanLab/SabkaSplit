@@ -346,9 +346,13 @@ export function normalizeMobileNumber(value) {
 export const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 export const validUpi = (u) => !u || validUpiId(u);
 
-export async function logHistory(env, listId, actorId, action, summary) {
-  await env.DB.prepare('INSERT INTO history (id, list_id, actor_id, action, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(uid(), listId, actorId, action, summary, now()).run();
+export async function logHistory(env, listId, actorId, action, summary, meta = {}) {
+  await env.DB.prepare(
+    `INSERT INTO history
+       (id, list_id, actor_id, action, summary, created_at, settlement_id, objection_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(uid(), listId, actorId, action, summary, meta.created_at || now(),
+      meta.settlement_id || null, meta.objection_id || null).run();
 }
 
 export async function requireMember(env, listId, userId) {

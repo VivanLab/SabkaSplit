@@ -15,7 +15,7 @@ function makeEnv(vars = {}) {
   for (const f of ['0001_init.sql', '0002_google_login.sql', '0003_friends.sql',
     '0004_list_icon_color.sql', '0005_offline_client_uuid.sql',
     '0006_password_reset_tokens.sql', '0008_entry_photos.sql',
-    '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql']) {
+    '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -107,7 +107,7 @@ test('whatsapp UI: profile field + ask/remind buttons + copy fallback', () => {
   for (const x of ['name="mobile_number"', 'Mobile number for WhatsApp reminders (optional)',
     'Ask on WhatsApp', 'data-whatsapp-remind=', 'WhatsApp reminder',
     'please add your UPI ID in SabkaSplit', 'gentle reminder:',
-    'Please confirm in the app when you receive it',
+    'raise an objection there if it is wrong',
     "window.open(wa, '_blank', 'noopener')", 'Reminder copied']) {
     assert.ok(app.includes(x), x);
   }

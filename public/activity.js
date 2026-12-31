@@ -64,6 +64,13 @@
     settlement_paid: { icon: '💸', tone: 'pay' },
     settlement_confirm: { icon: '💸', tone: 'pay' },
     settlement_reject: { icon: '💸', tone: 'del' },
+    settlement_marked: { icon: '💸', tone: 'pay' },
+    settlement_auto_settled: { icon: '💸', tone: 'pay' },
+    settlement_objection: { icon: '!', tone: 'del' },
+    settlement_objection_edited: { icon: '!', tone: 'edit' },
+    settlement_objection_withdrawn: { icon: '↩', tone: 'pay' },
+    settlement_objection_accepted: { icon: '↩', tone: 'del' },
+    settlement_corrected: { icon: '✓', tone: 'pay' },
     member_join: { icon: '👥', tone: 'member' },
     member_leave: { icon: '👥', tone: 'member' },
     list_create: { icon: '📋', tone: 'list' },
@@ -101,6 +108,24 @@
     }
     if ((m = s.match(new RegExp(`^(.+?) ne (.+?) ke ${AMT} nahi mile bataya$`)))) {
       return { kind: 'settlement_reject', actor: m[1], to: m[1], from: m[2], amountPaise: toPaise(m[3]), status: 'not received' };
+    }
+    if ((m = s.match(new RegExp(`^(.+?) marked a corrected payment: (.+?) → (.+?) ${AMT} settled$`)))) {
+      return { kind: 'settlement_corrected', actor: m[1], from: m[2], to: m[3], amountPaise: toPaise(m[4]), status: 'settled' };
+    }
+    if ((m = s.match(new RegExp(`^(.+?) marked (.+?) → (.+?) ${AMT} as settled(?: automatically)?$`)))) {
+      return { kind: 'settlement_marked', actor: m[1], from: m[2], to: m[3], amountPaise: toPaise(m[4]), status: 'settled' };
+    }
+    if ((m = s.match(new RegExp(`^(.+?) raised an objection: (.+?) → (.+?) ${AMT} · (.+)$`)))) {
+      return { kind: 'settlement_objection', actor: m[1], from: m[2], to: m[3], amountPaise: toPaise(m[4]), status: 'objection', reason: m[5] };
+    }
+    if ((m = s.match(new RegExp(`^(.+?) updated their objection: (.+?) → (.+?) ${AMT} · (.+)$`)))) {
+      return { kind: 'settlement_objection_edited', actor: m[1], from: m[2], to: m[3], amountPaise: toPaise(m[4]), status: 'objection', reason: m[5] };
+    }
+    if ((m = s.match(new RegExp(`^(.+?) withdrew their objection: (.+?) → (.+?) ${AMT}$`)))) {
+      return { kind: 'settlement_objection_withdrawn', actor: m[1], from: m[2], to: m[3], amountPaise: toPaise(m[4]), status: 'withdrawn' };
+    }
+    if ((m = s.match(new RegExp(`^(.+?) accepted the objection and reopened (.+?) → (.+?) ${AMT}$`)))) {
+      return { kind: 'settlement_objection_accepted', actor: m[1], from: m[2], to: m[3], amountPaise: toPaise(m[4]), status: 'cancelled' };
     }
     if ((m = s.match(/^(.+?) (?:created the list|ne list banayi): (.+)$/))) {
       return { kind: 'list_create', actor: m[1], desc: m[2] };
@@ -165,9 +190,30 @@
       title = `${actorShort} deleted ${p.desc}`;
     } else if (kind.startsWith('settlement_')) {
       const from = first(R.display(p.from)), to = first(R.display(p.to));
-      title = to === 'You' ? `${from} paid you`
-        : from === 'You' ? `You paid ${to}`
-        : `${from} paid ${to}`;
+      if (kind === 'settlement_objection' || kind === 'settlement_objection_edited') {
+        title = `${actorShort} raised an objection`;
+        sub = `${from} → ${to}${p.reason ? ` · ${p.reason}` : ''}`;
+      } else if (kind === 'settlement_objection_withdrawn') {
+        title = `${actorShort} withdrew an objection`;
+        sub = `${from} → ${to}`;
+      } else if (kind === 'settlement_objection_accepted') {
+        title = `${actorShort} accepted the objection`;
+        sub = `${from} → ${to} · amount reopened`;
+      } else if (kind === 'settlement_corrected') {
+        title = `${actorShort} marked a corrected payment`;
+        sub = `${from} → ${to} · Settled`;
+      } else {
+        title = to === 'You' ? `${from} paid you`
+          : from === 'You' ? `You paid ${to}`
+          : `${from} paid ${to}`;
+        sub = actor ? `Marked by ${actor === 'You' ? 'you' : actorShort}` : '';
+      }
+      // Current settlement status wins over the historical row status, so
+      // an old Settled row shows Objection raised after someone objects.
+      if (h.settlement_status === 'disputed') status = 'objection';
+      else if (h.settlement_status === 'confirmed') status = 'settled';
+      else if (h.settlement_status === 'cancelled') status = 'cancelled';
+      if (h.settlement_amount_paise != null) amountPaise = h.settlement_amount_paise;
     } else if (kind === 'list_create') {
       title = `${actorShort} created ${p.desc}`;
       amountPaise = null;

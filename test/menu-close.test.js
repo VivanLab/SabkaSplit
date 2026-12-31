@@ -15,7 +15,7 @@ test('menu close: detail menu and Escape/pickers',()=>{
  assert.ok(app.includes("e.key !== 'Escape'"));
  assert.ok(app.includes("getElementById('category-filter-picker')"));
  assert.ok(app.includes("getElementById('category-picker')"));
- assert.ok(app.includes("VERSION = 'ss-v1.12.66'"));
+ assert.ok(app.includes("VERSION = 'ss-v1.12.67'"));
 });
 
 test('menu popup: friend/admin menu card clip se bahar, bottom par upar khule',()=>{

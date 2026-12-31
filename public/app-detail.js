@@ -328,6 +328,7 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
   const d = state.list;
   const to = d.members.find((m) => m.id === toId);
   let payPaise = remainingPaise;
+  let clientUuid = settlementClientUuid();
   const renderSheet = () => {
     const upiLink = upiPayLink(to?.upi_id, to?.name, payPaise, `SabkaSplit: ${d.list.name} settlement`);
     const partOpen = payPaise !== remainingPaise;
@@ -375,8 +376,8 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
       </div>
     </section>
     <div class="upi-mark-head"><span>Already paid?</span></div>
-    <button class="btn secondary upi-mark-paid" id="mark-paid">✓ I have paid ${rs(payPaise)} — mark as paid</button>
-    <p class="muted upi-after-note">${esc(to?.name || 'The receiver')} will be asked to confirm receipt.
+    <button class="btn secondary upi-mark-paid" id="mark-paid">✓ I have paid ${rs(payPaise)} — mark settled</button>
+    <p class="muted upi-after-note">Balances update immediately. Another member can raise an objection if this mark is wrong.
       Any remaining amount will stay here with a new QR code.</p>
     </div>`);
     document.getElementById('sheet-x').onclick = closeSheet;
@@ -394,7 +395,7 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
       const v = Math.round(Number(amt.value) * 100);
       if (!Number.isInteger(v) || v <= 0) { toast('Enter a valid amount'); return; }
       if (v > remainingPaise) { toast(`Remaining is only ${rs(remainingPaise)}`); return; }
-      payPaise = v; renderSheet();
+      payPaise = v; clientUuid = settlementClientUuid(); renderSheet();
     };
     const copyBtn = document.getElementById('copy-amount');
     if (copyBtn) copyBtn.onclick = async () => {
@@ -419,46 +420,18 @@ function openPaySheet(fromId, toId, remainingPaise, { returnTab = null } = {}) {
       catch { toast(text); }
     };
     document.getElementById('mark-paid').onclick = async (event) => {
-      if (!requireOnline('Marking a payment')) return;
-      const markBtn = event.currentTarget;
-      if (markBtn.disabled) return;
-      const receiverName = to?.name || 'the receiver';
-      const warning1 = await confirmDialog({
-        title: 'Mark this payment as paid?',
-        body: `You are marking ${rs(payPaise)} paid to ${receiverName} in ${d.list.name}. Only continue if you have actually paid this amount.`,
-        confirmLabel: 'Yes, I paid',
-        cancelLabel: 'Cancel',
+      await markSettlementWithWarnings({
+        d, fromId, toId, amountPaise: payPaise,
+        returnTab, button: event.currentTarget, clientUuid,
       });
-      if (!warning1) return;
-      const warning2 = await confirmDialog({
-        title: 'Final confirmation',
-        body: `Mark ${rs(payPaise)} to ${receiverName} (${d.list.name}) as paid? ${receiverName} will be asked to confirm receipt.`,
-        confirmLabel: 'Mark paid',
-        cancelLabel: 'Cancel',
-      });
-      if (!warning2) return;
-      markBtn.disabled = true;
-      try {
-        await api(`/api/lists/${d.list.id}/settlements`, {
-          method: 'POST', body: { from_id: fromId, to_id: toId, amount_paise: payPaise },
-        });
-        closeSheet();
-        if (returnTab === 'payments') {
-          await refreshAllLists();
-          state.tab = 'payments';
-          render();
-        } else {
-          await openList(d.list.id); state.listTab = 'balance'; render();
-        }
-        toast('Marked as paid. Waiting for their confirmation.');
-      } catch (e) { markBtn.disabled = false; toast(e.message); }
     };
   };
   renderSheet();
 }
 
 // Receiver side: apna QR dikhao, payer scan karke exact amount deta hai.
-// Mark-paid payer hi karega, phir receiver yahi Balances par confirm karega.
+// Receiver bhi payment milne par yahin se settled mark kar sakta hai;
+// galat mark par koi dusra member objection utha sakta hai.
 function openReceiveQrSheet(fromId, toId, amountPaise) {
   const d = state.list;
   const from = d.members.find((m) => m.id === fromId);
@@ -481,9 +454,10 @@ function openReceiveQrSheet(fromId, toId, amountPaise) {
         <button type="button" class="btn ghost upi-copy-id" id="copy-upi-id">Copy</button></div>
       <p class="upi-scan-instruction">Scan to Pay (100% Safe)</p>
         <p class="muted upi-after-note upi-safety-note">This amount goes directly from one UPI account to the other. SabkaSplit is not involved in the payment, which is why it is 100% safe.</p>
-      <p class="muted upi-after-note">After they pay and mark it as paid, please confirm receipt on the Settle up screen.</p>
+      <p class="muted upi-after-note">After the payment reaches you, mark it settled. Balances update immediately; another member can raise an objection if the mark is wrong.</p>
       <div class="btnrow upi-receive-actions">
-        <button class="btn secondary" id="copy-recv-amount">Copy amount</button>
+        <button class="btn secondary" id="recv-mark-settled">Mark settled</button>
+        <button class="btn ghost" id="copy-recv-amount">Copy amount</button>
       </div></section>`
       : `<section class="upi-missing-card" aria-label="UPI ID missing">
          <div class="upi-missing-icon" aria-hidden="true">!</div>
@@ -499,6 +473,8 @@ function openReceiveQrSheet(fromId, toId, amountPaise) {
   };
   document.getElementById('copy-upi-id')?.addEventListener('click', () =>
     copy(state.me.upi_id, 'UPI ID copied'));
+  document.getElementById('recv-mark-settled')?.addEventListener('click', () =>
+    openMarkSettledSheet(fromId, toId, amountPaise));
   document.getElementById('copy-recv-amount')?.addEventListener('click', () =>
     copy((amountPaise / 100).toFixed(2), 'Amount copied: ' + rs(amountPaise)));
   document.getElementById('recv-add-upi')?.addEventListener('click', () => {

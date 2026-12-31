@@ -12,7 +12,7 @@ test('p2 activity: new header, today changes line, clear settlement pill', () =>
     'refreshButtonHtml()', 'activity-today-line', 'todayCount',
     'no changes yet', 'recent changes, newest first']) assert.ok(v.includes(x), x);
   const row = slice('function activityRowHtml', 'function activityTimeline');
-  for (const x of ['act-pill-settle', '✓ Confirmed', '⏳ To confirm', '✕ Not received',
+  for (const x of ['act-pill-settle', '✓ Settled', '! Objection raised', 'Cancelled / reopened',
     'data-activity-list', 'data-activity-entry']) assert.ok(row.includes(x), x);
   for (const x of ['.activity-today-line{', '.act-pill-settle{', '.act-card{border-radius:18px}'])
     assert.ok(css.includes(x), x);
@@ -112,12 +112,12 @@ test('p2 UPI sheet: big amount+receiver, QR card, PIN line, part payment, Pay vs
     'id="pay-amount-toggle"', 'Change amount for part payment', 'Pay less than the full remaining amount',
     'id="pay-amount-wrap"', 'id="pay-amount"', 'type="number" inputmode="decimal"',
     'upi-mark-head', 'Already paid?', 'class="btn secondary upi-mark-paid" id="mark-paid"',
-    '✓ I have paid ${rs(payPaise)} — mark as paid', 'id="copy-amount"',
+    '✓ I have paid ${rs(payPaise)} — mark settled', 'id="copy-amount"',
     // payment logic/handlers/amounts untouched
     'let payPaise = remainingPaise;',
     'upiPayLink(to?.upi_id, to?.name, payPaise',
-    'payPaise = v; renderSheet();',
-    'amount_paise: payPaise',
+    'payPaise = v; clientUuid = settlementClientUuid(); renderSheet();',
+    'amountPaise: payPaise',
     "document.getElementById('mark-paid').onclick",
     'partWrap.hidden = !open']) assert.ok(v.includes(x), x);
   // part amount default band, badla hua amount khula dikhe
@@ -127,8 +127,8 @@ test('p2 UPI sheet: big amount+receiver, QR card, PIN line, part payment, Pay vs
     assert.ok(css.includes(x), x);
 });
 
-test('p2 version ss-v1.12.66, no-cut widths, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.66'"));
+test('p2 version ss-v1.12.67, no-cut widths, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.67'"));
   assert.ok(css.includes('ss-v1.12.27 P2 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

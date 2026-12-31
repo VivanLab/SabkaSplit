@@ -391,8 +391,8 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 .cash-empty b{font-size:18px;font-weight:600}
 .cash-empty p{color:var(--muted);margin:7px 0 16px}
 .cash-empty-search{min-height:30dvh}
-.cash-inout-bar .cash-out-btn{background:#E11D2E}
-.cash-inout-bar .cash-in-btn{background:#07883D}
+.cash-inout-bar .cash-out-btn{background:color-mix(in srgb,var(--red) 10%,var(--card));color:var(--red);border:1px solid color-mix(in srgb,var(--red) 38%,transparent)}
+.cash-inout-bar .cash-in-btn{background:color-mix(in srgb,var(--green) 10%,var(--card));color:var(--green);border:1px solid color-mix(in srgb,var(--green) 38%,transparent)}
 @media (max-width:420px){
   .cash-summary-strip{padding-inline:12px 8px}
   .cash-summary-main{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 34px;gap:7px}
@@ -532,10 +532,10 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 }
 @media (prefers-reduced-motion:reduce){.cash-entry-sheet .cash-save-btn{transition:none}}
 
-/* ss-v1.12.59 local: bottom bar Reports left third + OUT/IN, compact cashbook page text. */
+/* cashbook bottom bar */
 .cash-inout-bar{grid-template-columns:1fr 1fr 1fr;gap:8px}
 .cash-inout-bar button{min-height:50px;padding:10px 4px;font-size:15.5px;border-radius:14px;white-space:nowrap}
-.cash-inout-bar .cash-reports-btn{background:var(--card);color:var(--brand-dark);border:2px solid var(--brand);box-shadow:0 6px 16px rgba(11,47,87,.12)}
+.cash-inout-bar .cash-reports-btn{background:var(--brand-soft);color:var(--brand-dark);border:1px solid var(--brand);box-shadow:0 6px 16px rgba(11,47,87,.12)}
 .cash-inout-spacer{height:68px}
 .stickyhead.cash-sticky{padding-bottom:7px}
 .stickyhead.cash-sticky .cash-blue-head{padding:calc(10px + env(safe-area-inset-top)) 14px 11px}
@@ -572,23 +572,23 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 .cash-report-date b{font-size:14px;font-weight:500}
 .cash-report-filter{width:52px;border-radius:8px;box-shadow:none}
 .cash-report-filter svg{width:24px;height:24px;stroke-width:1.7}
-.cash-report-totals{padding:15px 12px 16px;background:#EEF6FF;gap:7px}
+.cash-report-totals{padding:9px 12px 10px;background:#EEF6FF;gap:7px}
 .cash-report-total{gap:3px}
 .cash-report-total small{color:#666;font-size:12px;font-weight:400}
-.cash-report-total b{font-size:17px;font-weight:500;letter-spacing:-.2px}
+.cash-report-total b{font-size:16px;font-weight:500;line-height:1.15;letter-spacing:-.2px}
 .cash-report-op{color:#333;font-size:17px;font-weight:400}
 .cash-report-details-toggle{width:30px;height:30px;background:transparent;color:#075DB8;font-size:19px;font-weight:400}
-.cash-report-details{background:#EEF6FF;padding:11px 18px 15px}
+.cash-report-details{background:#EEF6FF;padding:7px 14px 9px}
 .cash-report-details small{color:#777;font-weight:400}
 .cash-report-details b{font-size:14.5px;font-weight:500}
-.cash-report-cols{padding:9px 16px;background:#F2F2F2;color:#8A8A8A;font-size:12px;font-weight:400}
-.cash-report-days{gap:8px;padding-top:10px}
-.cash-report-day{min-height:58px;padding:13px 12px;border:1px solid rgba(11,47,87,.035);
+.cash-report-cols{padding:6px 12px;background:#F2F2F2;color:#8A8A8A;font-size:12px;font-weight:400}
+.cash-report-days{gap:4px;padding-top:6px}
+.cash-report-day{min-height:44px;padding:7px 10px;border:1px solid rgba(11,47,87,.035);
   border-radius:7px;box-shadow:none;font-weight:400}
-.cash-report-day b{font-size:14.5px;font-weight:500;letter-spacing:-.1px}
-.cash-report-day-date{color:#444;font-size:14px;font-weight:400}
+.cash-report-day b{font-size:14px;font-weight:500;line-height:1.15;letter-spacing:-.1px}
+.cash-report-day-date{color:#444;font-size:13.5px;line-height:1.15;font-weight:400}
 .cash-report-day.is-empty{opacity:1}
-.cash-report-chev{color:#1B78D6;font-size:23px;font-weight:300}
+.cash-report-chev{color:#1B78D6;font-size:20px;font-weight:300}
 .cash-report-download{min-height:56px;border:1.5px solid #1B78D6;border-radius:8px;
   color:#1473CF;font-size:15.5px;font-weight:500;box-shadow:none}
 @media (prefers-color-scheme:dark){
@@ -608,30 +608,30 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
 .stickyhead.cash-sticky .cash-search-main{background:#F2F2F2;border-radius:9px;min-height:48px}
 .stickyhead.cash-sticky .cash-search-main input{font-size:16px;font-weight:400;color:#444}
 .stickyhead.cash-sticky .cash-search-main input::placeholder{color:#999}
-.cash-summary-strip{background:#EEF6FF;border-radius:10px;padding:15px 10px 15px 16px;box-shadow:none}
+.cash-summary-strip{background:#EEF6FF;border-radius:10px;padding:8px 8px 8px 11px;margin:1px 0 6px;box-shadow:none}
 .cash-summary-item b{font-size:15.5px;font-weight:600;letter-spacing:-.2px}
 .cash-summary-item small{color:#075DB8;font-size:13px;font-weight:400}
-.cash-summary-ic{width:44px;height:44px;box-shadow:none;font-weight:500}
+.cash-summary-ic{width:34px;height:34px;box-shadow:none;font-weight:500}
 .cash-summary-toggle{background:transparent;font-weight:300}
 .cash-summary-details small{font-weight:400}.cash-summary-details b{font-weight:500}
 .cash-dayhead{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.85fr) minmax(0,.95fr);
-  gap:8px;align-items:end;margin:16px 2px 10px;padding:0 2px}
-.cash-dayhead small{display:block;color:#888;font-size:12px;font-weight:400;line-height:1.35}
-.cash-day-label b{display:block;color:#333;font-size:15px;font-weight:500;line-height:1.35}
+  gap:8px;align-items:end;margin:10px 2px 6px;padding:0 2px}
+.cash-dayhead small{display:block;color:#888;font-size:11.5px;font-weight:400;line-height:1.2}
+.cash-day-label b{display:block;color:#333;font-size:14.5px;font-weight:500;line-height:1.2}
 .cash-day-total{text-align:right;min-width:0}
-.cash-day-total b{display:block;font-size:15px;font-weight:500;letter-spacing:-.1px;overflow-wrap:anywhere}
+.cash-day-total b{display:block;font-size:14.5px;line-height:1.2;font-weight:500;letter-spacing:-.1px;overflow-wrap:anywhere}
 .cash-day-total.out b{color:#C62828}.cash-day-total.in b{color:#07883D}
-.cash-entries{display:flex;flex-direction:column;gap:8px;padding:0;background:transparent;border:0;box-shadow:none}
+.cash-entries{display:flex;flex-direction:column;gap:5px;padding:0;background:transparent;border:0;box-shadow:none}
 .cash-entry{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.85fr) minmax(0,.95fr);
-  gap:0;align-items:stretch;width:100%;min-height:68px;padding:0;text-align:left;background:var(--card);
+  gap:0;align-items:stretch;width:100%;min-height:54px;padding:0;text-align:left;background:var(--card);
   border:1px solid rgba(11,47,87,.035);border-radius:7px;box-shadow:none;overflow:hidden;cursor:pointer;font:inherit;color:var(--ink)}
-.cash-entry-main{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0;padding:10px 12px}
-.cash-entry-time{color:#999;font-size:12px;font-weight:400}
-.cash-entry-note{color:#075DB8;font-size:14px;font-weight:400;overflow-wrap:anywhere}
-.cash-entry-meta{color:#AAA;font-size:11.5px;font-weight:400;overflow-wrap:anywhere}
-.cash-entry-out{display:flex;align-items:center;justify-content:flex-end;padding:10px 12px;
+.cash-entry-main{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:0;padding:6px 10px;line-height:1.18}
+.cash-entry-time{color:#999;font-size:11.5px;font-weight:400}
+.cash-entry-note{color:#075DB8;font-size:13.5px;font-weight:400;overflow-wrap:anywhere}
+.cash-entry-meta{color:#AAA;font-size:11px;font-weight:400;overflow-wrap:anywhere}
+.cash-entry-out{display:flex;align-items:center;justify-content:flex-end;padding:6px 10px;line-height:1.15;
   background:#FFF5F5;color:#C62828;font-size:14.5px;font-weight:500;overflow-wrap:anywhere;text-align:right}
-.cash-entry-in{display:flex;align-items:center;justify-content:flex-end;padding:10px 12px;
+.cash-entry-in{display:flex;align-items:center;justify-content:flex-end;padding:6px 10px;line-height:1.15;
   color:#07883D;font-size:14.5px;font-weight:500;overflow-wrap:anywhere;text-align:right}
 .cash-inout-bar button{font-weight:500;box-shadow:none}
 @media (prefers-color-scheme:dark){
@@ -726,45 +726,45 @@ body:not(.auth-mode) #app>.wrap:has(>.stickyhead.cash-sticky){overscroll-behavio
   .cash-entry-sheet .cash-calc{height:min(36dvh,300px);gap:5px}
 }
 
-/* ss-v1.12.59 local: report bottom Entries half + Download report half. */
+/* report bottom bar */
 .cash-report-download-bar{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .cash-report-entries,.cash-report-download{width:100%;min-width:0;min-height:52px;border-radius:12px;
-  font:inherit;font-size:15.5px;font-weight:500;cursor:pointer;white-space:nowrap}
-.cash-report-entries{border:1px solid var(--brand);background:var(--brand);color:#fff;box-shadow:none}
+  font:inherit;font-size:15.5px;font-weight:400;cursor:pointer;white-space:nowrap}
+.cash-report-entries{border:1px solid var(--brand);background:var(--brand-soft);color:var(--brand-dark);box-shadow:none}
 .cash-report-download{border-width:1px;box-shadow:none}
 .cash-report-entries:active,.cash-report-download:active{transform:scale(.985)}
-@media (max-width:360px){.cash-report-download-bar{gap:8px}.cash-report-entries,.cash-report-download{font-size:14px;padding-inline:4px}}
+@media (max-width:360px){.cash-report-download-bar{gap:6px}.cash-report-entries,.cash-report-download{font-size:14px;padding-inline:4px}}
 
-/* cashbook header/search compact; sticky head bleeds, children must not */
-.stickyhead.cash-sticky{margin-inline:-12px}
-.stickyhead.cash-sticky .cash-blue-head{margin:0;padding:calc(8px + env(safe-area-inset-top)) 12px 9px}
-.stickyhead.cash-sticky .cash-topline{gap:8px}
-.stickyhead.cash-sticky .cash-book-switch{gap:7px;padding:0}
-.stickyhead.cash-sticky .cash-head-ic{width:24px;height:24px;border-radius:7px;font-size:14px}
-.stickyhead.cash-sticky .cash-title{font-size:17px;font-weight:500}
-.stickyhead.cash-sticky .cash-switch-chev{font-size:18px}
-.stickyhead.cash-sticky .cash-menu-btn{width:34px;height:34px}
-.stickyhead.cash-sticky .cash-search-main{margin:8px 12px 0;min-height:42px;padding:0 10px;border-radius:10px}
-.stickyhead.cash-sticky .cash-search-main>span{font-size:18px}
-.stickyhead.cash-sticky .cash-search-main input{padding:9px 0}
-.stickyhead.cash-sticky .cash-search-main input::placeholder{font-size:13.5px}
-.cash-report-range{margin:0;padding:0 12px 10px;gap:7px;max-width:100%}
-.cash-report-dates-bar{border-radius:9px}
-.cash-report-date{padding:9px 2px;gap:4px}
-.cash-report-date>span{font-size:14px}
-.cash-report-date b{font-size:13px}
-.cash-report-filter{width:42px;border-radius:9px}
-.cash-report-filter svg{width:21px;height:21px}
-.cash-report-totals{margin:0;padding:11px 12px}
+/* cashbook compact header/bottom */
+.stickyhead.cash-sticky{margin-inline:-12px;padding-bottom:6px}
+.stickyhead.cash-sticky .cash-blue-head{margin:0;padding:calc(6px + env(safe-area-inset-top)) 12px 7px}
+.stickyhead.cash-sticky .cash-topline{gap:6px}
+.stickyhead.cash-sticky .cash-book-switch{gap:6px;padding:0;min-height:36px}
+.stickyhead.cash-sticky .cash-head-ic{width:22px;height:22px;border-radius:6px;font-size:13px}
+.stickyhead.cash-sticky .cash-title{font-size:16px;font-weight:500;line-height:1.15}
+.stickyhead.cash-sticky .cash-switch-chev{font-size:16px}
+.stickyhead.cash-sticky .cash-menu-btn{width:32px;height:32px}
+.stickyhead.cash-sticky .cash-search-main{margin:6px 12px 0;min-height:38px;padding:0 9px;border-radius:9px}
+.stickyhead.cash-sticky .cash-search-main>span{font-size:17px}
+.stickyhead.cash-sticky .cash-search-main input{font-size:16px;padding:7px 0}
+.stickyhead.cash-sticky .cash-search-main input::placeholder{font-size:13px}
+.cash-report-range{margin:0;padding:0 12px 8px;gap:6px;max-width:100%}
+.cash-report-dates-bar{border-radius:8px}
+.cash-report-date{padding:7px 2px;gap:3px}
+.cash-report-date>span{font-size:13px}
+.cash-report-date b{font-size:12.5px}
+.cash-report-filter{width:38px;border-radius:8px}
+.cash-report-filter svg{width:19px;height:19px}
+.cash-report-totals{margin:0;padding:8px 12px}
 .cash-report-details{margin:0}
-.cash-report-cols{margin:0;padding:8px 12px}
-.cash-inout-bar{gap:7px}
-.cash-inout-bar button{min-height:44px;padding:8px 4px;font-size:14px;border-radius:12px}
-.cash-inout-spacer{height:58px}
+.cash-report-cols{margin:0;padding:6px 12px}
+.cash-inout-bar{gap:6px}
+.cash-inout-bar button{min-height:40px;padding:6px 4px;font-size:13.5px;border-radius:10px}
+.cash-inout-spacer{height:52px}
 .cash-report-download-bar{gap:8px}
-.cash-report-entries,.cash-report-download{min-height:44px;font-size:14px;border-radius:11px}
-.cash-report-download-spacer{height:78px}
+.cash-report-entries,.cash-report-download{min-height:40px;padding:6px 4px;font-size:13.5px;border-radius:10px}
+.cash-report-download-spacer{height:70px}
 @media (max-width:360px){
-  .cash-report-filter{width:40px}
-  .cash-inout-bar button,.cash-report-entries,.cash-report-download{font-size:13.5px}
+  .cash-report-filter{width:36px}
+  .cash-inout-bar button,.cash-report-entries,.cash-report-download{font-size:13px}
 }

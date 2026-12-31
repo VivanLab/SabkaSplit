@@ -1,6 +1,6 @@
 export const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 export const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-export const APP_VERSION = 'ss-v1.12.66';
+export const APP_VERSION = 'ss-v1.12.67';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 export const GOOGLE_ONLY = '!google-only!';
@@ -198,6 +198,7 @@ export async function eraseAccount(env, userId) {
     env.DB.prepare('DELETE FROM dm_pins WHERE user_a = ? OR user_b = ? OR pinned_by = ?').bind(userId, userId, userId),
     env.DB.prepare('DELETE FROM dm_clears WHERE user_id = ? OR friend_id = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').bind(userId),
+    env.DB.prepare("UPDATE settlement_objections SET note = '' WHERE objector_id = ?").bind(userId),
     env.DB.prepare('DELETE FROM import_batches WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM dm_messages WHERE user_a = ? OR user_b = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM dm_reads WHERE user_id = ? OR friend_id = ?').bind(userId, userId),

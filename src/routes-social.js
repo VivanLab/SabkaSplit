@@ -83,11 +83,23 @@ export async function handleSocialRoutes({ request, env, url, ctx, path, method,
     const [{ results: rows }, { results: members }, { results: entries }] = await Promise.all([
       env.DB.prepare(
         `SELECT h.*, u.name AS actor_name, u.username AS actor_username,
-                l.name AS list_name, l.icon AS list_icon, l.color AS list_color
+                l.name AS list_name, l.icon AS list_icon, l.color AS list_color,
+                st.status AS settlement_status, st.from_id AS settlement_from_id,
+                st.to_id AS settlement_to_id,
+                st.amount_paise AS settlement_amount_paise,
+                st.marked_by_id AS settlement_marked_by_id,
+                st.created_at AS settlement_created_at,
+                (SELECT COUNT(*) FROM settlement_objections so
+                 WHERE so.settlement_id = st.id AND so.status = 'active')
+                  AS active_objection_count,
+                (SELECT so.reason FROM settlement_objections so
+                 WHERE so.settlement_id = st.id AND so.status = 'active'
+                 ORDER BY so.created_at DESC LIMIT 1) AS active_objection_reason
          FROM history h
          JOIN list_members mine ON mine.list_id = h.list_id AND mine.user_id = ?
          JOIN lists l ON l.id = h.list_id AND COALESCE(l.kind, 'split') = 'split'
          LEFT JOIN users u ON u.id = h.actor_id
+         LEFT JOIN settlements st ON st.id = h.settlement_id
          WHERE h.action <> 'chat_message'
          ORDER BY h.created_at DESC LIMIT 80`).bind(me.id).all(),
       env.DB.prepare(

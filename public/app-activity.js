@@ -9,10 +9,10 @@ function activityRowHtml(h, d, showList) {
   const chips = [
     showList ? `<span class="act-chip list">${listIcon(d.list)} ${esc(d.list.name)}</span>` : '',
     r.category ? `<span class="act-chip">${CAT_ICON[r.category] || '🧾'} ${esc(CAT_LABEL[r.category] || '')}</span>` : '',
-    r.status ? `<span class="act-pill act-pill-settle ${r.status === 'confirmed' ? 'ok' : r.status === 'pending' ? 'wait' : 'bad'}">${r.status === 'confirmed' ? '✓ Confirmed' : r.status === 'pending' ? '⏳ To confirm' : '✕ Not received'}</span>` : '',
+    r.status ? `<span class="act-pill act-pill-settle ${['confirmed', 'settled'].includes(r.status) ? 'ok' : r.status === 'pending' ? 'wait' : 'bad'}">${['confirmed', 'settled'].includes(r.status) ? '✓ Settled' : r.status === 'objection' ? '! Objection raised' : r.status === 'cancelled' ? 'Cancelled / reopened' : r.status === 'withdrawn' ? 'Objection withdrawn' : r.status === 'pending' ? 'Payment marked' : '✕ Not received'}</span>` : '',
   ].join('');
   const sub = [chips, r.sub ? `<span class="act-subtext">${esc(r.sub)}</span>` : ''].filter(Boolean).join('');
-  return `<button type="button" class="actrow" data-activity-list="${d.list.id}" data-activity-entry="${r.entryId || ''}">
+  return `<button type="button" class="actrow" data-activity-list="${d.list.id}" data-activity-entry="${r.entryId || ''}" ${h.settlement_id ? `data-activity-settlement="${d.list.id}|${h.settlement_id}"` : ''}>
     <span class="act-ic ${r.tone}">${r.icon}<span class="act-avatar">${esc(r.avatarInitials)}</span></span>
     <span class="act-main">
       <span class="act-title">${esc(r.title)}</span>
@@ -209,39 +209,50 @@ function openListMembersSheet() {
   };
 }
 
-function otherSettlementInfoHtml(d, p, pendingPaise = 0, pendingOnly = false) {
+function otherSettlementInfoHtml(d, p, settled = null) {
   const from = d.members.find((m) => m.id === p.from_id);
   const to = d.members.find((m) => m.id === p.to_id);
-  const status = pendingOnly
-    ? 'Marked paid · waiting for confirmation'
-    : pendingPaise ? `${rs(pendingPaise)} marked paid · waiting for confirmation` : 'To settle';
+  if (settled) {
+    const active = settled.active_objections || [];
+    const canObject = settled.status === 'confirmed'
+      && settled.marked_by_id !== state.me.id && !settled.my_objection;
+    const status = settled.status === 'disputed'
+      ? `Objection raised${active[0] ? ` · ${objectionReasonLabel(active[0].reason)}` : ''} · amount reopened`
+      : settled.status === 'cancelled' ? 'Cancelled / reopened' : 'Settled';
+    return `<div class="other-settlement-row">
+      <span class="other-settlement-main"><b>${esc(from?.name || 'Member')}</b> → <b>${esc(to?.name || 'Member')}</b></span>
+      <strong>${rs(settled.amount_paise)}</strong>
+      <span class="other-settlement-meta">${esc(d.list.name)} · ${esc(status)} · ${esc(settlementMarkedByText(d.members, settled))}</span>
+      <span class="other-settlement-action">
+        <button type="button" class="btn ghost bal-btn" data-settlement-detail="${d.list.id}|${settled.id}">${settled.status === 'disputed' || settled.my_objection ? 'View objection' : canObject ? 'Raise objection' : 'View'}</button>
+      </span>
+    </div>`;
+  }
   return `<div class="other-settlement-row">
     <span class="other-settlement-main"><b>${esc(from?.name || 'Member')}</b> → <b>${esc(to?.name || 'Member')}</b></span>
     <strong>${rs(p.amount_paise)}</strong>
-    <span class="other-settlement-meta">${esc(d.list.name)} · ${esc(status)}</span>
+    <span class="other-settlement-meta">${esc(d.list.name)} · To settle</span>
   </div>`;
 }
 
 function viewPayments() {
   const details = state.allDetails || [];
-  const confirmRows = [], toPayRows = [], toReceiveRows = [], pendingRows = [], otherRows = [];
+  const objectionRows = [], toPayRows = [], toReceiveRows = [];
+  const settledRows = [], otherRows = [];
   for (const d of details) {
-    const pending = d.settlements.filter((x) => x.status === 'paid');
-    const pendingFor = (p) => pending
-      .filter((x) => x.from_id === p.from_id && x.to_id === p.to_id)
-      .reduce((sum, x) => sum + x.amount_paise, 0);
-    for (const s of pending) {
-      if (s.to_id === state.me.id) confirmRows.push({ d, s });
-      else if (s.from_id === state.me.id) {
-        if (!d.payments.some((p) => p.from_id === s.from_id && p.to_id === s.to_id)) {
-          pendingRows.push({ d, s });
-        }
-      } else if (!d.payments.some((p) => p.from_id === s.from_id && p.to_id === s.to_id)) {
-        otherRows.push({ d, p: s, pendingOnly: true });
+    for (const s of d.settlements || []) {
+      const involvesMe = s.from_id === state.me.id || s.to_id === state.me.id
+        || s.marked_by_id === state.me.id || Boolean(s.my_objection);
+      if (s.status === 'disputed') {
+        if (involvesMe) objectionRows.push({ d, s });
+        else otherRows.push({ d, p: s, settled: s });
+      } else if (['confirmed', 'cancelled'].includes(s.status)) {
+        if (s.from_id === state.me.id || s.to_id === state.me.id) settledRows.push({ d, s });
+        else otherRows.push({ d, p: s, settled: s });
       }
     }
     for (const p of d.payments) {
-      const row = { d, p, pendingPaise: pendingFor(p) };
+      const row = { d, p };
       if (p.from_id === state.me.id) toPayRows.push(row);
       else if (p.to_id === state.me.id) toReceiveRows.push(row);
       else otherRows.push(row);
@@ -249,12 +260,16 @@ function viewPayments() {
   }
   const byAmount = (a, b) => (b.p?.amount_paise || b.s?.amount_paise || 0)
     - (a.p?.amount_paise || a.s?.amount_paise || 0);
-  confirmRows.sort(byAmount); toPayRows.sort(byAmount);
-  toReceiveRows.sort(byAmount); pendingRows.sort(byAmount); otherRows.sort(byAmount);
+  objectionRows.sort(byAmount); toPayRows.sort(byAmount);
+  toReceiveRows.sort(byAmount); otherRows.sort(byAmount);
+  settledRows.sort((a, b) => (b.s.created_at || 0) - (a.s.created_at || 0));
+  const visibleSettledRows = settledRows.slice(0, 20);
   const totalToPay = toPayRows.reduce((sum, r) => sum + r.p.amount_paise, 0);
   const totalToReceive = toReceiveRows.reduce((sum, r) => sum + r.p.amount_paise, 0);
-  const nothing = !confirmRows.length && !toPayRows.length
-    && !toReceiveRows.length && !pendingRows.length && !otherRows.length;
+  const objectionCount = objectionRows.reduce(
+    (sum, r) => sum + (r.s.active_objections || []).length, 0);
+  const nothing = !objectionRows.length && !toPayRows.length
+    && !toReceiveRows.length && !visibleSettledRows.length && !otherRows.length;
   return `
     <div class="stickyhead payments-sticky"><div class="topline payments-topline">
       <span class="hello grow">Payments</span>
@@ -263,21 +278,21 @@ function viewPayments() {
     <section class="payments-summary" aria-label="Payments summary">
       <span class="payments-summary-label">Total to pay</span>
       <strong>${rs(totalToPay)}</strong>
-      <span>${toPayRows.length} to pay · ${toReceiveRows.length} to receive${totalToReceive ? ` (${rs(totalToReceive)})` : ''} · ${confirmRows.length} to confirm</span>
+      <span>${toPayRows.length} to pay · ${toReceiveRows.length} to receive${totalToReceive ? ` (${rs(totalToReceive)})` : ''} · ${objectionCount} objection${objectionCount === 1 ? '' : 's'} raised</span>
     </section>
-    ${nothing ? emptyState('✅', 'Nothing to pay', 'Nothing to pay, nothing to confirm ✓') : ''}
-    ${confirmRows.length ? `<div class="datehead confirm-head">⏳ To confirm (${confirmRows.length})</div>
-      ${confirmRows.map((r) => pendingSettlementCard(r.d, r.s, { showList: true })).join('')}` : ''}
+    ${nothing ? emptyState('✅', 'Nothing to pay', 'Nothing to pay and no objections raised ✓') : ''}
+    ${objectionRows.length ? `<div class="datehead objection-head">! Objection raised (${objectionRows.length})</div>
+      ${objectionRows.map((r) => settledSettlementCard(r.d, r.s, { showList: true })).join('')}` : ''}
     ${toPayRows.length ? `<div class="datehead">To pay (${toPayRows.length})</div>
-      ${toPayRows.map((r) => settlementPaymentCard(r.d, r.p, r.pendingPaise, { showList: true })).join('')}` : ''}
+      ${toPayRows.map((r) => settlementPaymentCard(r.d, r.p, 0, { showList: true })).join('')}` : ''}
     ${toReceiveRows.length ? `<div class="datehead">To receive (${toReceiveRows.length})</div>
-      ${toReceiveRows.map((r) => settlementPaymentCard(r.d, r.p, r.pendingPaise, { showList: true })).join('')}` : ''}
-    ${pendingRows.length ? `<div class="datehead">Pending confirmation (${pendingRows.length})</div>
-      ${pendingRows.map((r) => pendingSettlementCard(r.d, r.s, { showList: true })).join('')}` : ''}
+      ${toReceiveRows.map((r) => settlementPaymentCard(r.d, r.p, 0, { showList: true })).join('')}` : ''}
+    ${visibleSettledRows.length ? `<div class="datehead">Settled payments</div>
+      ${visibleSettledRows.map((r) => settledSettlementCard(r.d, r.s, { showList: true })).join('')}` : ''}
     ${otherRows.length ? `<div class="datehead">Other members' settlements (${otherRows.length})</div>
-      <section class="card other-settlements" aria-label="Other members' settlements, information only">
-        <p class="other-settlements-note">Information only — these payments are between other members.</p>
-        ${otherRows.map((r) => otherSettlementInfoHtml(r.d, r.p, r.pendingPaise || 0, !!r.pendingOnly)).join('')}
+      <section class="card other-settlements" aria-label="Other members' settlements">
+        <p class="other-settlements-note">Payments between other members. Settled payments can be viewed, and you can raise an objection if one is wrong.</p>
+        ${otherRows.map((r) => otherSettlementInfoHtml(r.d, r.p, r.settled || null)).join('')}
       </section>` : ''}
     ${nothing ? '' : '<p class="muted bal-foot">Full payment options are shown here — no need to open the list. Money moves bank-to-bank by UPI; the app only keeps the accounts.</p>'}`;
 }
@@ -406,7 +421,7 @@ function viewAccount() {
     </button>
     <div class="card account-menu">
       ${row('profile', ICONS.profile, 'Your profile', 'Name, username, mobile and UPI ID')}
-      <button type="button" class="account-row" id="goto-payments"><span class="account-row-icon" aria-hidden="true">${ICONS.payments}</span><span class="account-row-main"><b>Payments</b><small>Amounts to pay, receive and confirm</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
+      <button type="button" class="account-row" id="goto-payments"><span class="account-row-icon" aria-hidden="true">${ICONS.payments}</span><span class="account-row-main"><b>Payments</b><small>Amounts to pay, receive and objections</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
       <button type="button" class="account-row" id="goto-activity"><span class="account-row-icon" aria-hidden="true">🕘</span><span class="account-row-main"><b>Activity</b><small>Recent changes across your split lists</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
       ${row('login', ICONS.login, 'Login details', 'Email, password and close account')}
       ${row('chatlock', ICONS.chatlock, 'Safe Chat lock', state.me.safe_chat_lock ? 'On · 4-digit PIN' : 'Off · set a 4-digit PIN')}

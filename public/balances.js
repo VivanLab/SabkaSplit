@@ -34,27 +34,23 @@
   }
 
   // Settlement card par kaunsa button? Galat vaada kabhi nahi:
-  // - viewer pays + receiver UPI hai  -> Pay by UPI (QR/deep-link sheet)
+  // - viewer pays + receiver UPI hai  -> Pay by UPI (QR sheet)
   // - viewer pays + UPI nahi hai      -> Remind / Ask UPI + copy amount
-  //   (Pay by UPI button bilkul nahi dikhega)
-  // - viewer receives + apna UPI hai  -> Show QR
-  // - viewer receives + UPI nahi hai  -> Add your UPI ID (Account edit)
-  // - teesra banda                    -> koi button nahi, muted row
-  // Pending confirmation ho to dobara pay wala button band — pehle
-  // confirmation ka intezaar, duplicate payment ka risk nahi.
-  function settlementAction({ payment, meId, receiverUpiId, viewerUpiId, pendingPaise = 0 } = {}) {
+  // - viewer receives + apna UPI hai  -> Show QR + Mark settled
+  // - viewer receives + UPI nahi hai  -> Add your UPI ID + Mark settled
+  // - teesra member                   -> Mark settled (any member can mark;
+  //   another member can object if the mark is wrong)
+  // Payments ke Other members block me mark button nahi jata; wahan sirf
+  // settled payment ka View/Raise objection action hai (UI context decide
+  // karta hai, helper sirf card action batata hai).
+  function settlementAction({ payment, meId, receiverUpiId, viewerUpiId } = {}) {
     const p = payment || {};
     const viewerPays = p.from_id === meId;
     const viewerReceives = p.to_id === meId;
     if (!viewerPays && !viewerReceives) {
-      return { kind: 'none', label: '', message: '', thirdParty: true };
-    }
-    if (pendingPaise > 0) {
       return {
-        kind: 'waiting', label: 'Waiting for confirmation', disabled: true,
-        message: viewerReceives
-          ? 'They marked it paid — confirm below when it reaches you.'
-          : 'You marked it paid — waiting for them to confirm.',
+        kind: 'mark-settled', label: 'Mark settled', thirdParty: true,
+        message: 'Any list member can mark this settled after the payment happens.',
       };
     }
     if (viewerPays) {
@@ -66,9 +62,9 @@
           };
     }
     return validUpiId(viewerUpiId)
-      ? { kind: 'show-qr', label: 'Show QR', message: 'You receive' }
+      ? { kind: 'show-qr', label: 'Show QR', message: 'You receive', markSettled: true }
       : {
-          kind: 'add-upi', label: 'Add your UPI ID',
+          kind: 'add-upi', label: 'Add your UPI ID', markSettled: true,
           message: 'Add your UPI ID so they can pay you by QR.',
         };
   }

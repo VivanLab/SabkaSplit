@@ -11,7 +11,7 @@ const MIGRATIONS = ['0001_init', '0002_google_login', '0003_friends', '0004_list
   '0005_offline_client_uuid', '0006_password_reset_tokens', '0008_entry_photos',
   '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm',
   '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push', '0016_safe_chat_pin',
-  '0017_cashbook', '0018_invite_expiry', '0019_email_verification'];
+  '0017_cashbook', '0018_invite_expiry', '0019_email_verification', '0020_csv_import', '0021_push_preferences', '0022_settlement_objections'];
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
@@ -153,7 +153,7 @@ test('invite: 72 ghante expiry, expired join band, member idempotent, rotate se 
   assert.equal((await call(`/api/join/${book.data.cashbook.invite_token}`, { method: 'POST', cookie: d.cookie, body: {} })).status, 410);
 });
 
-test('settlement cap: balance se zyada mark band, pending reserved, part payment theek', async () => {
+test('settlement cap: balance se zyada mark band, settled part counts, part payment theek', async () => {
   const a = await signup('cap-a@test.in', 'Cap A');
   const b = await signup('cap-b@test.in', 'Cap B');
   const c = await signup('cap-c@test.in', 'Cap C');
@@ -181,10 +181,10 @@ test('settlement cap: balance se zyada mark band, pending reserved, part payment
 
   const part = await mark(b.cookie, idB, idA, 6000);
   assert.equal(part.status, 201, 'part payment ₹60 theek');
-  assert.equal((await mark(b.cookie, idB, idA, 5000)).status, 409, 'pending ₹60 reserved, aur ₹50 band');
+  assert.equal((await mark(b.cookie, idB, idA, 5000)).status, 409, 'settled ₹60 counts, aur ₹50 band');
   const rest = await mark(b.cookie, idB, idA, 4000);
   assert.equal(rest.status, 201, 'bache ₹40 theek');
-  assert.equal((await mark(b.cookie, idB, idA, 100)).status, 409, 'poora reserved, ₹1 bhi band');
+  assert.equal((await mark(b.cookie, idB, idA, 100)).status, 409, 'poora settled, ₹1 bhi band');
 
   assert.equal((await call(`/api/lists/${listId}/settlements/${part.data.settlement_id}/confirm`,
     { method: 'POST', cookie: a.cookie, body: {} })).status, 200);
@@ -194,7 +194,7 @@ test('settlement cap: balance se zyada mark band, pending reserved, part payment
   assert.equal(after.data.balances.find((x) => x.member_id === idB).net_paise, 0, 'B barabar');
 });
 
-test('settlement cap confirm par bhi: pending ke baad entry badli to zyada confirm band', async () => {
+test('settlement cap after entry edit: immediate settle, objection reopens, accept then correct amount', async () => {
   const a = await signup('cfm-a@test.in', 'Confirm A');
   const b = await signup('cfm-b@test.in', 'Confirm B');
   const list = await call('/api/lists', { method: 'POST', cookie: a.cookie, body: { name: 'Confirm Trip' } });
@@ -212,23 +212,27 @@ test('settlement cap confirm par bhi: pending ke baad entry badli to zyada confi
   const paid = await call(`/api/lists/${listId}/settlements`, { method: 'POST', cookie: b.cookie,
     body: { from_id: idB, to_id: idA, amount_paise: 5000 } });
   assert.equal(paid.status, 201);
+  assert.equal(paid.data.settlement.status, 'confirmed', 'immediate settle');
   // Entry permission unchanged: B (dusra member) entry ₹100 -> ₹40 kar sakta hai.
   const edit = await call(`/api/lists/${listId}/entries/${entryId}`, { method: 'PATCH', cookie: b.cookie, body: {
     type: 'expense', description: 'Khana', amount_paise: 4000, payer_id: idA,
     entry_date: '2026-12-30', split_type: 'equal', parts: [{ member_id: idA }, { member_id: idB }],
   }});
   assert.equal(edit.status, 200, 'entry permission unchanged');
-  // Ab B ko sirf ₹20 dene; purana ₹50 confirm band, reject theek, ₹20 chalega.
-  const confirm = await call(`/api/lists/${listId}/settlements/${paid.data.settlement_id}/confirm`,
-    { method: 'POST', cookie: a.cookie, body: {} });
-  assert.equal(confirm.status, 409);
-  assert.equal((await call(`/api/lists/${listId}/settlements/${paid.data.settlement_id}/reject`,
-    { method: 'POST', cookie: a.cookie, body: {} })).status, 200);
+  // Settled ₹50 ab zyada hai; receiver objection kare to amount reopen,
+  // marker accept kare to purana cancelled, phir sahi ₹20 mark hoga.
+  const objection = await call(
+    `/api/lists/${listId}/settlements/${paid.data.settlement_id}/objections`,
+    { method: 'POST', cookie: a.cookie, body: { reason: 'wrong_amount' } });
+  assert.equal(objection.status, 201, JSON.stringify(objection.data));
+  const accepted = await call(
+    `/api/lists/${listId}/settlements/${paid.data.settlement_id}/accept-objection`,
+    { method: 'POST', cookie: b.cookie, body: {} });
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.data));
   const paid2 = await call(`/api/lists/${listId}/settlements`, { method: 'POST', cookie: b.cookie,
     body: { from_id: idB, to_id: idA, amount_paise: 2000 } });
   assert.equal(paid2.status, 201);
-  assert.equal((await call(`/api/lists/${listId}/settlements/${paid2.data.settlement_id}/confirm`,
-    { method: 'POST', cookie: a.cookie, body: {} })).status, 200);
+  assert.equal(paid2.data.settlement.status, 'confirmed');
 });
 
 test('security batch UI markers: widget, CSP, invite expiry text, version', () => {
@@ -242,5 +246,5 @@ test('security batch UI markers: widget, CSP, invite expiry text, version', () =
   assert.ok(workerSrc.includes('frame-src https://challenges.cloudflare.com'));
   assert.ok(detail.includes('This link works for 72 hours'));
   assert.ok(cashbook.includes('cash-rotate-invite'));
-  assert.ok(core.includes("VERSION = 'ss-v1.12.66'"));
+  assert.ok(core.includes("VERSION = 'ss-v1.12.67'"));
 });

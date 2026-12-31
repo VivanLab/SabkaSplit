@@ -9,7 +9,7 @@ import { computeBalances } from './money.js';
 // my_net maths mirrors computeBalances exactly for the viewer:
 //   expense/transfer: payer +amount, split member -share
 //   income:           payer -amount, split member +share
-//   confirmed settlement: from +amount, to -amount (pending/rejected: 0)
+//   confirmed settlement: from +amount, to -amount (disputed/cancelled/rejected: 0)
 // Soft-deleted entries never count. Equivalence is locked by
 // test/bootstrap-aggregate.test.js against computeBalances fixtures.
 export async function listsWithBalances(env, userId) {
@@ -52,6 +52,10 @@ export async function listsWithBalances(env, userId) {
             (SELECT GROUP_CONCAT(name, char(31)) FROM (
                SELECT u.name AS name FROM list_members mm JOIN users u ON u.id = mm.user_id
                WHERE mm.list_id = l.id ORDER BY mm.joined_at)) AS member_names_csv,
+            (SELECT COUNT(*) FROM settlement_objections so
+             WHERE so.list_id = l.id AND so.status = 'active') AS objection_count,
+            (SELECT COALESCE(SUM(st.amount_paise), 0) FROM settlements st
+             WHERE st.list_id = l.id AND st.status = 'disputed') AS objection_amount_paise,
             COALESCE(ea.entry_count, 0) AS entry_count,
             COALESCE(ea.total_spent_paise, 0) AS total_spent_paise,
             COALESCE(ea.spent_by_me_paise, 0) AS spent_by_me_paise,
@@ -96,6 +100,8 @@ export async function listsWithBalances(env, userId) {
   for (const list of lists) {
     list.member_names = list.member_names_csv ? list.member_names_csv.split('\x1f') : [];
     delete list.member_names_csv;
+    list.objection_count = Number(list.objection_count || 0);
+    list.objection_amount_paise = Number(list.objection_amount_paise || 0);
     list.chat_unread_count = Number(list.chat_unread_count || 0);
     list.chat_last_read_created_at = Number(list.chat_last_read_created_at || 0);
     list.chat_muted = Boolean(list.chat_muted);

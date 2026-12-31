@@ -7,7 +7,7 @@ import { readAppSource, readWorkerSource } from './source-bundle.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push','0016_safe_chat_pin','0017_cashbook','0018_invite_expiry', '0019_email_verification']) {
+  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push','0016_safe_chat_pin','0017_cashbook','0018_invite_expiry', '0019_email_verification', '0020_csv_import', '0021_push_preferences', '0022_settlement_objections']) {
     db.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'));
   }
   let queries = 0;
@@ -80,8 +80,8 @@ test('perf markers: cache, instant open, lazy precache band, version', () => {
   const app = readAppSource();
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   const workerSrc = readWorkerSource();
-  assert.ok(app.includes("VERSION = 'ss-v1.12.66'"));
-  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.66'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.67'"));
+  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.67'"));
   assert.ok(app.includes('GET_CACHE_TTL_MS = 15000'));
   assert.ok(app.includes('invalidateGetCache'));
   assert.ok(app.includes("api('/api/activity')"));

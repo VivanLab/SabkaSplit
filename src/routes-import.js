@@ -74,7 +74,7 @@ async function buildPreview(env, me, body) {
     const [entries, { results: settlements }, batch] = await Promise.all([
       listEntries(env, target.list.id),
       env.DB.prepare(
-        "SELECT * FROM settlements WHERE list_id = ? AND status = 'confirmed'")
+        "SELECT * FROM settlements WHERE list_id = ? AND status IN ('confirmed', 'disputed', 'cancelled')")
         .bind(target.list.id).all(),
       env.DB.prepare(
         `SELECT * FROM import_batches WHERE list_id = ? AND file_hash = ?
@@ -182,10 +182,11 @@ export async function handleImportRoutes({ env, path, method, body, me }) {
         statements.push(env.DB.prepare(
           `INSERT INTO settlements
              (id, list_id, from_id, to_id, amount_paise, status, created_at,
-              confirmed_at, import_batch_id, import_row_hash)
-           VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?)`)
+              confirmed_at, import_batch_id, import_row_hash, marked_by_id,
+              settled_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?)`)
           .bind(uid(), listId, row.from_id, row.to_id, row.amount_paise,
-            createdAt, createdAt, batchId, rowHash));
+            createdAt, createdAt, batchId, rowHash, me.id, createdAt, createdAt));
       } else {
         const entryId = uid();
         const createdAt = t + i;
@@ -271,12 +272,18 @@ export async function handleImportRoutes({ env, path, method, body, me }) {
           AND (deleted_at IS NOT NULL OR updated_at <> created_at) LIMIT 1`)
         .bind(batch.id).first(),
       env.DB.prepare(
-        `SELECT id FROM settlements WHERE import_batch_id = ?
-          AND (status <> 'confirmed' OR confirmed_at IS NULL OR confirmed_at <> created_at) LIMIT 1`)
+        `SELECT s.id FROM settlements s WHERE s.import_batch_id = ?
+          AND (s.status <> 'confirmed' OR s.confirmed_at IS NULL
+            OR s.confirmed_at <> s.created_at OR s.replaces_settlement_id IS NOT NULL
+            OR EXISTS (SELECT 1 FROM settlement_objections o
+                       WHERE o.settlement_id = s.id)
+            OR EXISTS (SELECT 1 FROM settlements corrected
+                       WHERE corrected.replaces_settlement_id = s.id))
+          LIMIT 1`)
         .bind(batch.id).first(),
     ]);
     if (changedEntry || changedSettlement) {
-      return bad('This import cannot be undone because an imported entry was edited or deleted after import. Edit the list manually instead.', 409);
+      return bad('This import cannot be undone because an imported entry or settlement was edited, deleted or objected to after import. Edit the list manually instead.', 409);
     }
     const t = now();
     await env.DB.batch([

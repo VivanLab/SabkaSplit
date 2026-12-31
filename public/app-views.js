@@ -141,11 +141,11 @@ function bindView() {
     let target = null, text = '';
     if (from === state.me.id) {
       target = toMember;
-      text = `Hi ${displayFirstName(toMember?.name || 'there')}, I have marked ${rs(amt)} as paid for our SabkaSplit list "${state.list.list.name}". Please confirm in the app when you receive it. Thank you!`;
+      text = `Hi ${displayFirstName(toMember?.name || 'there')}, I have marked ${rs(amt)} as settled for our SabkaSplit list "${state.list.list.name}". Please check it in the app, and raise an objection there if it is wrong. Thank you!`;
     } else if (to === state.me.id) {
       target = fromMember;
       const upiLine = state.me.upi_id ? ` You can pay to my UPI ID: ${state.me.upi_id}.` : ' Please let me know if you need my UPI ID.';
-      text = `Hi ${displayFirstName(fromMember?.name || 'there')}, gentle reminder: ${rs(amt)} is pending for our SabkaSplit list "${state.list.list.name}".${upiLine} Thank you!`;
+      text = `Hi ${displayFirstName(fromMember?.name || 'there')}, gentle reminder: ${rs(amt)} is due for our SabkaSplit list "${state.list.list.name}".${upiLine} Thank you!`;
     }
     const wa = window.TKBalances.whatsappLink(target?.mobile_number, text);
     if (!wa) return toast('No mobile number saved for this member');
@@ -163,20 +163,7 @@ function bindView() {
     input?.focus(); input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     toast('Add your UPI ID, then Save profile');
   });
-  const parseSettlementKey = (value) => {
-    const parts = String(value || '').split('|');
-    return parts.length === 2
-      ? { listId: parts[0], id: parts[1] }
-      : { listId: state.list?.list.id, id: parts[0] };
-  };
-  $app.querySelectorAll('[data-confirm]').forEach((b) => b.onclick = () => {
-    const { listId, id } = parseSettlementKey(b.dataset.confirm);
-    settleAction(id, 'confirm', listId);
-  });
-  $app.querySelectorAll('[data-reject]').forEach((b) => b.onclick = () => {
-    const { listId, id } = parseSettlementKey(b.dataset.reject);
-    settleAction(id, 'reject', listId);
-  });
+  if (typeof bindSettlementActions === 'function') bindSettlementActions($app);
   on('install-app', doInstall);
   on('copy-username', async () => {
     try { await navigator.clipboard.writeText('@' + (state.me.username || '')); toast('Username copied: @' + state.me.username); }
@@ -271,6 +258,14 @@ function bindView() {
   });
   $app.querySelectorAll('[data-activity-list]').forEach((el) => el.onclick = async () => {
     const listId = el.dataset.activityList, entryId = el.dataset.activityEntry;
+    if (el.dataset.activitySettlement) {
+      const [settlementListId, settlementId] = el.dataset.activitySettlement.split('|');
+      try { await openList(settlementListId); } catch { /* detail API will show the error */ }
+      openSettlementDetail(settlementListId, settlementId, {
+        returnTab: state.tab === 'activity' ? 'activity' : null,
+      });
+      return;
+    }
     try { await openList(listId); } catch { toast('Offline — this list was not loaded on this phone yet'); return; }
     state.tab = 'list'; state.listTab = 'entries'; render();
     if (entryId) {
@@ -429,24 +424,6 @@ function bindView() {
       } catch (err) { toast(err.message); }
     };
   });
-}
-
-async function settleAction(id, action, listId = state.list?.list.id) {
-  if (!requireOnline('Settling up')) return;
-  const returnToPayments = state.tab === 'payments';
-  try {
-    await api(`/api/lists/${listId}/settlements/${id}/${action}`, { method: 'POST', body: {} });
-    if (returnToPayments) {
-      await refreshAllLists();
-      state.tab = 'payments';
-      render();
-    } else {
-      await openList(listId);
-      state.listTab = 'balance';
-      render();
-    }
-    toast(action === 'confirm' ? 'Confirmed ✓' : 'Marked as not received');
-  } catch (e) { toast(e.message); }
 }
 
 function sheet(html) {

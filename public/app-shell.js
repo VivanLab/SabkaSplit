@@ -253,6 +253,7 @@ function viewLists() {
           <span class="home-chat-time">${esc(window.TKActivity ? window.TKActivity.relativeTime(l.chat_last_message.created_at) : '')}</span>
           ${chatBadgeHtml(l.chat_unread_count)}
         </button>` : ''}
+        ${l.objection_count ? `<div class="home-objection-line">! ${l.objection_count} objection${l.objection_count === 1 ? '' : 's'} raised · ${rs(l.objection_amount_paise || 0)} reopened</div>` : ''}
         <div class="home-list-stats">
           <span>Total <b>${rs(l.total_spent_paise)}</b></span>
           <span>Spent by you <b>${rs(l.spent_by_me_paise || 0)}</b></span>
@@ -285,10 +286,9 @@ function viewList() {
   const d = mergedListDetail(state.list);
   const myNet = d.balances.find((b) => b.member_id === state.me.id)?.net_paise || 0;
   const total = d.entries.filter((e) => e.type === 'expense').reduce((s, e) => s + e.amount_paise, 0);
-  const pendingMine = d.settlements.filter((s) => s.status === 'paid' && s.to_id === state.me.id);
   const sub = { balance: 'Settle up', insights: 'Insights', history: 'History', search: 'Search', chat: 'Chat' }[state.listTab];
   let inner = '';
-  if (state.listTab === 'entries') inner = viewEntries(d, false);
+  if (state.listTab === 'entries') inner = objectionBannerHtml(d) + viewEntries(d, false);
   else if (state.listTab === 'search') inner = viewEntries(d, true);
   else if (state.listTab === 'balance') inner = viewBalance(d);
   else if (state.listTab === 'insights') inner = viewInsights(d);
@@ -340,7 +340,6 @@ function viewList() {
       <span class="balanceline-text"><span class="${balClass(myNet)}">${myNet === 0 ? 'Settled up ✓' : (myNet > 0 ? 'You are owed ' + rs(myNet) : 'You owe ' + rs(myNet))}</span><span class="muted"> · total spent ${rs(total)}</span></span>
       ${refreshButtonHtml()}
     </div>
-    ${pendingMine.length ? `<div class="note compact-note">💸 ${pendingMine.length} payment(s) waiting for your confirmation — tap <b>Settle up</b>.</div>` : ''}
     <div class="mainbtns mainbtns-4">
       <button class="btn secondary" id="search-btn">🔍 Search</button>
       <button class="btn" id="settle-btn">Settle up</button>
@@ -521,13 +520,16 @@ function paymentUpiStatus(d, p) {
     ? `UPI ID added · ${upiId}`
     : `${receiverName} UPI ID not added yet`;
 }
-function settlementPaymentCard(d, p, pendingPaise = 0, { showList = false } = {}) {
+function settlementPaymentCard(d, p, _legacyPendingPaise = 0, { showList = false } = {}) {
   const B = window.TKBalances;
   const toM = d.members.find((m) => m.id === p.to_id);
   const action = B.settlementAction({
     payment: p, meId: state.me.id,
-    receiverUpiId: toM?.upi_id, viewerUpiId: state.me.upi_id, pendingPaise,
+    receiverUpiId: toM?.upi_id, viewerUpiId: state.me.upi_id,
   });
+  const disputedSamePair = (d.settlements || []).find((s) => s.status === 'disputed'
+    && ((s.from_id === p.from_id && s.to_id === p.to_id)
+      || (s.from_id === p.to_id && s.to_id === p.from_id)));
   const mineCls = p.from_id === state.me.id ? 'neg' : p.to_id === state.me.id ? 'pos' : 'zero';
   const word = p.from_id === state.me.id ? 'you pay' : p.to_id === state.me.id ? 'you receive' : 'between them';
   const firstName = esc(displayFirstName(toM?.name || 'They'));
@@ -536,7 +538,11 @@ function settlementPaymentCard(d, p, pendingPaise = 0, { showList = false } = {}
   const payerMobile = window.TKBalances.normalizeMobileNumber(fromM?.mobile_number);
   const key = `${d.list.id}|${p.from_id}|${p.to_id}|${p.amount_paise}`;
   let actionHtml = '';
-  if (action.kind === 'pay-upi') {
+  if (disputedSamePair) {
+    actionHtml = `<span class="bal-note settlement-disputed-note">An objection is active for a payment between these members. Resolve it first so the same money is not counted twice.</span>
+      <span class="bal-btns"><button class="btn secondary bal-btn" data-settlement-detail="${d.list.id}|${disputedSamePair.id}">View objection</button>
+      <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
+  } else if (action.kind === 'pay-upi') {
     actionHtml = `<span class="bal-note muted">Scan QR or open your UPI app — amount stays exact.</span>
       <span class="bal-btns"><button class="btn bal-btn pay-cta" data-pay="${key}">Pay by UPI</button>
       <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button>
@@ -552,16 +558,17 @@ function settlementPaymentCard(d, p, pendingPaise = 0, { showList = false } = {}
     actionHtml = `<span class="bal-note muted">Show your QR — they scan and pay the exact amount.</span>
       <span class="bal-btns"><button class="btn bal-btn pay-cta" data-show-qr="${key}">Show QR</button>
       ${payerMobile ? `<button class="btn secondary bal-btn" data-whatsapp-remind="${key}">WhatsApp reminder</button>` : ''}
+      <button class="btn secondary bal-btn" data-mark-settled="${key}">Mark settled</button>
       <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
   } else if (action.kind === 'add-upi') {
     actionHtml = `<span class="bal-note muted">${action.message}</span>
       <span class="bal-btns"><button class="btn bal-btn pay-cta" data-add-upi="1">Add your UPI ID</button>
       ${payerMobile ? `<button class="btn secondary bal-btn" data-whatsapp-remind="${key}">WhatsApp reminder</button>` : ''}
+      <button class="btn secondary bal-btn" data-mark-settled="${key}">Mark settled</button>
       <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
-  } else if (action.kind === 'waiting') {
+  } else if (action.kind === 'mark-settled') {
     actionHtml = `<span class="bal-note muted">${action.message}</span>
-      <span class="bal-btns"><button class="btn secondary bal-btn" disabled>${action.label}</button>
-      ${p.from_id === state.me.id && receiverMobile ? `<button class="btn secondary bal-btn" data-whatsapp-remind="${key}">WhatsApp reminder</button>` : ''}
+      <span class="bal-btns"><button class="btn secondary bal-btn" data-mark-settled="${key}">Mark settled</button>
       <button class="btn ghost bal-btn" data-copy-amount="${p.amount_paise}">Copy amount</button></span>`;
   }
   const meta = showList
@@ -571,33 +578,7 @@ function settlementPaymentCard(d, p, pendingPaise = 0, { showList = false } = {}
     <div class="bal-flow bal-flow-compact"><div class="bal-people">${balPerson(d, p.from_id)}<span class="bal-arrow">→</span>${balPerson(d, p.to_id)}</div>
       <div class="bal-amt-wrap">${balAmount(p.amount_paise, mineCls)}<span class="bal-word">${word}</span></div></div>
     ${meta}
-    ${pendingPaise ? `<div class="bal-status"><span class="bal-pill wait">⏳ ${rs(pendingPaise)} pending confirmation</span></div>` : ''}
     ${actionHtml ? `<div class="bal-actions">${actionHtml}</div>` : ''}
-  </div>`;
-}
-function pendingSettlementCard(d, s, { showList = false } = {}) {
-  const mine = s.to_id === state.me.id ? 'pos' : s.from_id === state.me.id ? 'neg' : '';
-  const word = s.to_id === state.me.id ? 'you receive' : s.from_id === state.me.id ? 'you paid' : 'between them';
-  const receiver = d.members.find((m) => m.id === s.to_id);
-  const marked = s.created_at ? `Marked paid ${fmtDateTime(s.created_at)}` : 'Marked paid';
-  const meta = showList
-    ? `<div class="pay-meta"><span>List: <b>${esc(d.list.name)}</b></span><span aria-hidden="true">·</span><span>${esc(marked)}</span><span aria-hidden="true">·</span><span>${esc(paymentUpiStatus(d, s))}</span></div>`
-    : '';
-  return `<div class="card bal-card pending payment-full-card${s.to_id === state.me.id ? ' confirm-card' : ''}">
-    <div class="bal-flow bal-flow-compact"><div class="bal-people">${balPerson(d, s.from_id)}<span class="bal-arrow">→</span>${balPerson(d, s.to_id)}</div>
-      <div class="bal-amt-wrap">${balAmount(s.amount_paise, mine)}<span class="bal-word">${word}</span></div></div>
-    ${meta}
-    <div class="bal-actions">
-      <span class="bal-pill wait">⏳ Pending confirmation</span>
-      ${s.to_id === state.me.id ? `<span class="bal-btns">
-        <button class="btn bal-btn" data-confirm="${d.list.id}|${s.id}">Received ✓</button>
-        <button class="btn danger bal-btn" data-reject="${d.list.id}|${s.id}">Not received</button>
-        <button class="btn ghost bal-btn" data-copy-amount="${s.amount_paise}">Copy amount</button></span>`
-        : `<span class="muted bal-note">${s.from_id === state.me.id
-          ? `Waiting for ${esc(displayFirstName(receiver?.name || 'the receiver'))} to confirm receipt.`
-          : 'Waiting for the receiver to confirm.'}</span>
-          <span class="bal-btns">${s.from_id === state.me.id && window.TKBalances.normalizeMobileNumber(receiver?.mobile_number) ? `<button class="btn secondary bal-btn" data-whatsapp-remind="${d.list.id}|${s.from_id}|${s.to_id}|${s.amount_paise}">WhatsApp reminder</button>` : ''}<button class="btn ghost bal-btn" data-copy-amount="${s.amount_paise}">Copy amount</button></span>`}
-    </div>
   </div>`;
 }
 function viewBalance(d) {
@@ -606,17 +587,18 @@ function viewBalance(d) {
   const hero = B.heroState(myNet);
   const totalSpent = d.summary?.total_spent_paise
     ?? d.entries.filter((e) => e.type === 'expense').reduce((sum, e) => sum + e.amount_paise, 0);
-  const pending = d.settlements.filter((s) => s.status === 'paid')
-    .sort((a, b) => (b.to_id === state.me.id) - (a.to_id === state.me.id)
-      || (b.from_id === state.me.id) - (a.from_id === state.me.id)
-      || (b.created_at || 0) - (a.created_at || 0));
-  const pendingFor = (p) => pending
-    .filter((s) => s.from_id === p.from_id && s.to_id === p.to_id)
-    .reduce((sum, s) => sum + s.amount_paise, 0);
+  const disputed = activeSettlementObjections(d);
+  const objectionCount = disputed.reduce(
+    (sum, s) => sum + (s.active_objections || []).length, 0);
+  const settledPayments = [...(d.settlements || [])]
+    .filter((s) => ['disputed', 'confirmed', 'cancelled'].includes(s.status))
+    .sort((a, b) => (b.status === 'disputed') - (a.status === 'disputed')
+      || (b.created_at || 0) - (a.created_at || 0))
+    .slice(0, 20);
   const payments = B.sortPayments(d.payments, state.me.id);
   const memberRows = B.sortMemberBalances(d.balances);
   const maxAbs = Math.max(0, ...d.balances.map((b) => Math.abs(b.net_paise)));
-  const allSettled = !payments.length && !pending.length;
+  const allSettled = !payments.length && !disputed.length;
 
   const spentByMe = d.summary?.spent_by_me_paise
     ?? d.entries.filter((e) => e.type === 'expense' && e.payer_id === state.me.id)
@@ -627,16 +609,18 @@ function viewBalance(d) {
   const heroHtml = `<section class="settle-summary ${hero.tone}" aria-label="Settle up summary">
       <span class="settle-summary-label">${hero.kind === 'settled' ? '🎉 ' : ''}${hero.label}</span>
       ${hero.amountPaise ? `<strong class="settle-summary-amt ${B.amountSizeClass(hero.amountPaise)}">${rs(hero.amountPaise)}</strong>` : ''}
-      ${pending.length ? `<span class="settle-summary-pending">⏳ ${pending.length} payment${pending.length === 1 ? '' : 's'} pending confirmation</span>` : ''}
+      ${objectionCount ? `<span class="settle-summary-pending objection">! ${objectionCount} objection${objectionCount === 1 ? '' : 's'} raised · disputed amount reopened</span>` : ''}
       <span class="settle-summary-meta"><span>Total spent <b>${rs(totalSpent)}</b></span><span aria-hidden="true">·</span><span>Spent by you <b>${rs(spentByMe)}</b></span><span aria-hidden="true">·</span><span><b>${entryCount}</b> Entries</span><span aria-hidden="true">·</span><span><b>${d.members.length}</b> People</span></span>
     </section>`;
 
-  const pendingHtml = pending.length ? `
-    <div class="datehead">⏳ Waiting for confirmation</div>
-    ${pending.map((s) => pendingSettlementCard(d, s)).join('')}` : '';
-  const paymentHtml = payments.length ? payments.map((p) => settlementPaymentCard(d, p, pendingFor(p))).join('')
-    : `<div class="card bal-settled"><div class="bal-settled-ic">🎉</div>
+  const paymentHtml = payments.length ? payments.map((p) => settlementPaymentCard(d, p)).join('')
+    : disputed.length
+      ? `<div class="card bal-settled"><b>No suggested payment right now</b><p class="muted">Resolve the active objection below. Balances already include the reopened disputed amount.</p></div>`
+      : `<div class="card bal-settled"><div class="bal-settled-ic">🎉</div>
         <b>All settled ✓</b><p class="muted">Nobody owes anything in this list.</p></div>`;
+  const settledHtml = settledPayments.length ? `
+    <div class="datehead">Settled payments</div>
+    ${settledPayments.map((s) => settledSettlementCard(d, s)).join('')}` : '';
   const memberItems = memberRows.map((b, i) => {
     const m = d.members.find((x) => x.id === b.member_id);
     const name = b.member_id === state.me.id ? 'You' : (m?.name || '?');
@@ -672,10 +656,10 @@ function viewBalance(d) {
     emptyText: 'No expenses yet — category balance will appear here.',
   });
 
-  return `${heroHtml}
-    ${pendingHtml}
+  return `${objectionBannerHtml(d)}${heroHtml}
     <div class="datehead">Who pays whom${payments.length ? ` · ${payments.length} ${payments.length === 1 ? 'payment' : 'payments'}` : ''}</div>
     ${paymentHtml}
+    ${settledHtml}
     <div class="datehead">Member balances</div>
     ${memberDonut}
     <div class="datehead">Category balance</div>

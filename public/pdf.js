@@ -62,6 +62,7 @@
 
   // data: {list:{name}, me:{id,name}, members:[{id,name}],
   //        balances:[{member_id,net_paise}], payments:[{from_id,to_id,amount_paise}],
+  //        settlements:[{from_id,to_id,amount_paise,status,marked_by_id,active_objections}],
   //        entries:[{entry_date,description,category,type,payer_id,amount_paise,splits:[{member_id,amount_paise}]}],
   //        summary:{total_spent_paise,spent_by_me_paise,my_net_paise,entry_count},
   //        categoryLabels:{key:label}, generatedAt: Date}
@@ -83,6 +84,9 @@
     var balances = data.balances || [];
     var myNet = (balances.find(function (b) { return b.member_id === me.id; }) || {}).net_paise || 0;
     var payments = data.payments || [];
+    var settlements = (data.settlements || []).filter(function (s) {
+      return ['confirmed', 'disputed', 'cancelled'].includes(s.status);
+    });
     var gen = data.generatedAt instanceof Date ? data.generatedAt : new Date();
     var genText = gen.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
       + ', ' + gen.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
@@ -273,6 +277,30 @@
         text(PAGE_W - M, y, payAmount, paySize,
           { bold: true, color: mine, align: 'right', noFit: true });
         y += payLines * 13 - 5; line(M, y, PAGE_W - M); y += 13;
+      });
+    }
+
+    if (settlements.length) {
+      heading('Settled payments and objections');
+      settlements.slice(0, 30).forEach(function (s) {
+        var status = s.status === 'confirmed' ? 'Settled'
+          : s.status === 'disputed' ? 'Objection raised - amount reopened'
+            : 'Cancelled / reopened';
+        var objections = (s.active_objections || []).map(function (o) {
+          return o.reason_label || o.reason;
+        }).join('; ');
+        var label = nameOf(s.from_id) + ' -> ' + nameOf(s.to_id) + ' - ' + status
+          + (s.marked_by_id ? ' - marked by ' + nameOf(s.marked_by_id) : '')
+          + (objections ? ' - ' + objections : '');
+        var amt = money(s.amount_paise);
+        var amtSize = fittedSize(amt, 10.5, 150, true, 7);
+        var labelW = PAGE_W - 2 * M - textWidth(amt, amtSize, true) - 18;
+        var lines = wrapLines(label, 10.5, labelW).length;
+        ensure(lines * 13 + 12);
+        drawWrapped(M + 2, y, label, 10.5, labelW, { lineHeight: 13 });
+        text(PAGE_W - M, y, amt, amtSize,
+          { bold: true, color: s.status === 'disputed' ? RED : INK, align: 'right', noFit: true });
+        y += lines * 13 - 5; line(M, y, PAGE_W - M); y += 13;
       });
     }
 

@@ -82,7 +82,8 @@ function assertAmount(amountPaise) {
 //   expense:  payer paid for the group   -> payer +amount, each split member -share
 //   income:   payer received for group   -> payer -amount, each split member +share
 //   transfer: payer gave to receiver(s)  -> payer +amount, each split member -share
-// settlement: {from_id, to_id, amount_paise, status} only 'confirmed' counts:
+// settlement: {from_id, to_id, amount_paise, status} only 'confirmed' (Settled) counts;
+// disputed/cancelled/rejected/legacy pending settlements reopen or never count:
 //   from paid to -> from +amount, to -amount
 export function computeBalances(memberIds, entries, settlements) {
   const net = new Map(memberIds.map((id) => [id, 0]));

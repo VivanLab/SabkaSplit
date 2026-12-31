@@ -41,17 +41,15 @@ test('settlement button: UPI na ho to Pay by UPI kabhi nahi (screenshot bug)', (
   assert.equal(ok.kind, 'pay-upi'); assert.equal(ok.label, 'Pay by UPI');
 });
 
-test('settlement button: receiver side Show QR / Add UPI, teesra banda muted', () => {
+test('settlement button: receiver Show QR/Add UPI + Mark settled, third member Mark settled', () => {
   const recv = { from_id: 'rajat', to_id: 'me', amount_paise: 50000 };
   assert.equal(B.settlementAction({ payment: recv, meId: 'me', viewerUpiId: 'me@okaxis' }).kind, 'show-qr');
   const add = B.settlementAction({ payment: recv, meId: 'me', viewerUpiId: '' });
   assert.equal(add.kind, 'add-upi'); assert.equal(add.label, 'Add your UPI ID');
   const third = B.settlementAction({ payment: { from_id: 'a', to_id: 'b', amount_paise: 100 }, meId: 'me' });
-  assert.equal(third.kind, 'none'); assert.equal(third.thirdParty, true);
-  // Pending confirmation par dobara pay band.
-  const wait = B.settlementAction({ payment: { from_id: 'me', to_id: 'rajat', amount_paise: 100 },
-    meId: 'me', receiverUpiId: 'rajat@okhdfc', pendingPaise: 100 });
-  assert.equal(wait.kind, 'waiting'); assert.equal(wait.disabled, true);
+  assert.equal(third.kind, 'mark-settled'); assert.equal(third.thirdParty, true);
+  assert.equal(B.settlementAction({ payment: recv, meId: 'me', viewerUpiId: 'me@okaxis' }).markSettled, true);
+  assert.equal(add.markSettled, true);
 });
 
 test('balances sorting: payments viewer pehle, members gets -> owes -> settled', () => {
@@ -88,7 +86,7 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   for (const marker of ['settle-summary', 'bal-card', 'bal-flow', 'bal-person', 'bal-arrow',
-    'donutChart', 'donutSegments', 'Category balance', 'data-category-donut', 'bal-pill wait', 'Waiting for confirmation', 'data-remind-upi',
+    'donutChart', 'donutSegments', 'Category balance', 'data-category-donut', 'Settled payments', 'Objection raised', 'data-settlement-detail', 'data-mark-settled', 'data-remind-upi',
     'data-copy-amount', 'data-show-qr', 'data-add-upi', 'openReceiveQrSheet',
     'TKBalances', 'All settled ✓', 'Mark paid another way', 'settle-summary-meta',
     'Spent by you', 'Total spent']) {
@@ -108,8 +106,9 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
     assert.ok(balancePage.includes(info), `Balances page par ${info}`);
   }
   assert.ok(app.includes('data-pay='), 'Pay by UPI sheet flow waisa hi');
-  assert.ok(app.includes('data-confirm=') && app.includes('data-reject='),
-    'confirm/reject waisa hi');
+  assert.ok(!app.includes('data-confirm=') && !app.includes('data-reject='),
+    'pending confirm/reject UI gaya');
+  assert.ok(app.includes('Raise objection') && app.includes('objection-banner'));
   assert.match(css, /\.bal-amt\{[^}]*white-space:nowrap/);
   assert.match(css, /\.bal-amt\{[^}]*font-variant-numeric:tabular-nums/);
   assert.match(css, /\.bal-amt\.amt-lg\{/);
@@ -129,9 +128,9 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   assert.match(css, /\.settle-summary\{[^}]*linear-gradient/);
   assert.ok(app.includes("state.listTab === 'entries'"), 'scan FAB sirf entries par');
   assert.match(css, /\.bal-btns\{[^}]*grid-template-columns:repeat\(2/);
-  assert.ok(index.includes('/balances.js?v=ss-v1.12.66'));
-  assert.ok(sw.includes("'/balances.js?v=ss-v1.12.66'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.66'"));
+  assert.ok(index.includes('/balances.js?v=ss-v1.12.67'));
+  assert.ok(sw.includes("'/balances.js?v=ss-v1.12.67'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.67'"));
 });
 
 

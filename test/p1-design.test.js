@@ -34,9 +34,9 @@ test('p1 friends: Safe Chat header, no username/Payments, round search, compact 
 test('p1 payments: blue summary, full inline payment info, sticky+refresh', () => {
   const v = slice('function viewPayments()', 'async function loadActivity');
   for (const x of ['payments-sticky', 'refreshButtonHtml()', 'payments-summary', 'Total to pay',
-    'to confirm', 'To confirm', 'To pay', 'To receive', 'Pending confirmation',
-    'settlementPaymentCard(r.d, r.p, r.pendingPaise, { showList: true })',
-    'pendingSettlementCard(r.d, r.s, { showList: true })', 'Full payment options are shown here']) assert.ok(v.includes(x), x);
+    'objections raised', 'Objection raised', 'To pay', 'To receive', 'Settled payments',
+    'settlementPaymentCard(r.d, r.p, 0, { showList: true })',
+    'settledSettlementCard(r.d, r.s, { showList: true })', 'Full payment options are shown here']) assert.ok(v.includes(x), x);
   assert.ok(app.includes("openList(id, { listTab: 'balance' })"));
   assert.ok(app.includes("state.listTab = 'balance'"));
   for (const x of ['.payments-summary{', '.confirm-card{', '.payment-full-card{', '.pay-meta{'])
@@ -69,8 +69,8 @@ test('p1 empty states unified: icon circle + line + orange CTA where action exis
     assert.ok(css.includes(x), x);
 });
 
-test('p1 version ss-v1.12.66, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.66'"));
+test('p1 version ss-v1.12.67, entry sheet markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.67'"));
   assert.ok(css.includes('ss-v1.12.26 P1 design batch'));
   assert.ok(app.includes('openEntrySheet'));
 });

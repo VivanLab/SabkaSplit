@@ -8,7 +8,7 @@ import { readAppSource } from './source-bundle.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql']) {
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -275,15 +275,15 @@ test('cashbook bottom Reports left third + OUT/IN, compact page', () => {
   assert.match(app, /on\('cash-open-reports'/);
   assert.match(css, /\.cash-inout-bar\{grid-template-columns:1fr 1fr 1fr/);
   assert.match(css, /\.cash-summary-item b\{font-size:15\.5px;font-weight:600/);
-  assert.match(css, /\.cash-entry-note\{color:#075DB8;font-size:14px;font-weight:400/);
+  assert.match(css, /\.cash-entry-note\{color:#075DB8;font-size:13\.5px;font-weight:400/);
 });
 
 test('cashbook report reference neat-clean typography', () => {
   const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
-  assert.match(css, /\.cash-report-total b\{font-size:17px;font-weight:500/);
+  assert.match(css, /\.cash-report-total b\{font-size:16px;font-weight:500/);
   assert.match(css, /\.cash-report-total small\{color:#666;font-size:12px;font-weight:400\}/);
-  assert.match(css, /\.cash-report-day\{min-height:58px;[^}]*border-radius:7px;box-shadow:none/);
-  assert.match(css, /\.cash-report-day b\{font-size:14\.5px;font-weight:500/);
+  assert.match(css, /\.cash-report-day\{min-height:44px;padding:7px 10px;[^}]*border-radius:7px;box-shadow:none/, 'report day rows compact, still tappable');
+  assert.match(css, /\.cash-report-day b\{font-size:14px;font-weight:500/);
   assert.match(css, /\.cash-report-download\{min-height:56px;border:1\.5px solid #1B78D6;[^}]*font-weight:500;box-shadow:none\}/);
 });
 
@@ -307,12 +307,51 @@ test('cashbook main+entry reference neat: totals, OUT pink/IN columns, full-page
 test('cashbook header/search smaller, filter inside viewport, compact footer actions', () => {
   const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
   assert.match(css, /\.stickyhead\.cash-sticky \.cash-blue-head\{margin:0;/);
-  assert.match(css, /\.stickyhead\.cash-sticky \.cash-title\{font-size:17px/);
-  assert.match(css, /\.cash-search-main\{margin:8px 12px 0;min-height:42px/);
-  assert.match(css, /\.cash-report-range\{margin:0;padding:0 12px 10px/);
-  assert.match(css, /\.cash-report-filter\{width:42px/);
-  assert.match(css, /\.cash-inout-bar button\{min-height:44px/);
-  assert.match(css, /\.cash-report-entries,\.cash-report-download\{min-height:44px/);
+  assert.match(css, /\.stickyhead\.cash-sticky \.cash-title\{font-size:16px;font-weight:500;line-height:1\.15\}/);
+  assert.match(css, /\.cash-search-main\{margin:6px 12px 0;min-height:38px/);
+  assert.match(css, /\.cash-report-range\{margin:0;padding:0 12px 8px;gap:6px/);
+  assert.match(css, /\.cash-report-filter\{width:38px/);
+  assert.match(css, /\.cash-inout-bar button\{min-height:40px;padding:6px 4px;font-size:13\.5px;border-radius:10px\}/);
+  assert.match(css, /\.cash-report-entries,\.cash-report-download\{min-height:40px;padding:6px 4px;font-size:13\.5px;border-radius:10px\}/);
+});
+
+test('cashbook lines compact: report days + main entries thin, amounts wrap not cut', () => {
+  const css = readFileSync(new URL('../public/style-6.css', import.meta.url), 'utf8');
+  // Report: thin day rows, small gaps, empty days still rendered (is-empty).
+  assert.match(css, /\.cash-report-days\{gap:4px;padding-top:6px\}/);
+  assert.match(css, /\.cash-report-day\{min-height:44px;padding:7px 10px/);
+  assert.match(css, /\.cash-report-cols\{margin:0;padding:6px 12px\}/);
+  assert.match(css, /\.cash-report-day\.is-empty/);
+  // Main: summary/dayhead/entry rows compact; long note + amounts wrap.
+  assert.match(css, /\.cash-summary-strip\{background:#EEF6FF;border-radius:10px;padding:8px 8px 8px 11px;margin:1px 0 6px/);
+  assert.match(css, /\.cash-dayhead\{[^}]*margin:10px 2px 6px/);
+  assert.match(css, /\.cash-entries\{display:flex;flex-direction:column;gap:5px/);
+  assert.match(css, /\.cash-entry\{[^}]*min-height:54px/);
+  assert.match(css, /\.cash-entry-main\{[^}]*padding:6px 10px;line-height:1\.18\}/);
+  assert.match(css, /\.cash-entry-note\{[^}]*overflow-wrap:anywhere\}/);
+  assert.match(css, /\.cash-entry-out\{[^}]*padding:6px 10px;[^}]*background:#FFF5F5[^}]*overflow-wrap:anywhere/);
+  assert.match(css, /\.cash-entry-in\{[^}]*padding:6px 10px;[^}]*overflow-wrap:anywhere/);
+  // Headers compact too: blue bar, search (16px input), date bar/filter.
+  assert.match(css, /\.stickyhead\.cash-sticky\{margin-inline:-12px;padding-bottom:6px\}/);
+  assert.match(css, /\.cash-blue-head\{margin:0;padding:calc\(6px \+ env\(safe-area-inset-top\)\) 12px 7px\}/);
+  assert.match(css, /\.cash-book-switch\{gap:6px;padding:0;min-height:36px\}/);
+  assert.match(css, /\.cash-head-ic\{width:22px;height:22px/);
+  assert.match(css, /\.cash-switch-chev\{font-size:16px\}/);
+  assert.match(css, /\.cash-menu-btn\{width:32px;height:32px\}/);
+  assert.match(css, /\.cash-search-main input\{font-size:16px;padding:7px 0\}/, 'search input stays 16px, no iPhone zoom');
+  assert.match(css, /\.cash-report-date\{padding:7px 2px;gap:3px\}/);
+  assert.match(css, /\.cash-report-date b\{font-size:12\.5px\}/);
+  assert.match(css, /\.cash-report-filter svg\{width:19px;height:19px\}/);
+  // Bottom buttons lighter + compact: soft tints, thin borders, 40px.
+  assert.match(css, /\.cash-out-btn\{background:color-mix\(in srgb,var\(--red\) 10%,var\(--card\)\);color:var\(--red\);border:1px solid/);
+  assert.match(css, /\.cash-in-btn\{background:color-mix\(in srgb,var\(--green\) 10%,var\(--card\)\);color:var\(--green\);border:1px solid/);
+  assert.match(css, /\.cash-reports-btn\{background:var\(--brand-soft\);color:var\(--brand-dark\);border:1px solid var\(--brand\)/);
+  assert.match(css, /\.cash-report-entries\{border:1px solid var\(--brand\);background:var\(--brand-soft\);color:var\(--brand-dark\)/);
+  assert.match(css, /\.cash-inout-spacer\{height:52px\}/);
+  assert.match(css, /\.cash-report-download-spacer\{height:70px\}/);
+  // Bottom bars unchanged in function by compaction.
+  assert.match(css, /\.cash-inout-bar button\{min-height:40px;padding:6px 4px;font-size:13\.5px;border-radius:10px\}/);
+  assert.match(css, /\.cash-report-entries,\.cash-report-download\{min-height:40px;padding:6px 4px;font-size:13\.5px;border-radius:10px\}/);
 });
 
 test('cashbook speed: page-wise entries, server search/date, report aggregates', async () => {

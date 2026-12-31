@@ -169,6 +169,40 @@ export async function pushDmMessage(env, friendId, sender, row) {
     url: `/?chat=dm&friend=${encodeURIComponent(sender.id)}`,
   });
 }
+// Settlement events are not chat messages: no Safe Chat card is created.
+// Recipients are chosen by the settlement route (payer/receiver/marker/
+// objectors as appropriate, never the actor). This helper only enforces the
+// account master switch and the per-list switch/mute before delivery. It
+// deliberately does not respect chat clear/hidden state, because clearing a
+// chat must not hide a money objection.
+export async function settlementPushRecipientIds(env, listId, recipientIds) {
+  const wanted = [...new Set((recipientIds || []).filter(Boolean))];
+  if (!listId || !wanted.length) return [];
+  const marks = wanted.map(() => '?').join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT lm.user_id, l.name AS list_name FROM list_members lm
+     JOIN lists l ON l.id = lm.list_id
+     JOIN users recipient ON recipient.id = lm.user_id
+     WHERE lm.list_id = ? AND lm.user_id IN (${marks})
+       AND COALESCE(recipient.push_notifications_enabled, 1) = 1
+       AND NOT EXISTS (SELECT 1 FROM chat_mutes mu WHERE mu.list_id = lm.list_id
+         AND mu.user_id = lm.user_id AND mu.muted = 1)`)
+    .bind(listId, ...wanted).all();
+  return results;
+}
+export async function pushSettlementEvent(env, {
+  listId, listName, recipientIds, title, body, tag,
+} = {}) {
+  const results = await settlementPushRecipientIds(env, listId, recipientIds);
+  if (!results.length) return 0;
+  return deliverPush(env, results.map((r) => r.user_id), {
+    title: pushText(title || listName || results[0].list_name || 'SabkaSplit', 80),
+    body: pushText(body || 'Settlement updated', 140),
+    tag: tag || ('settlement-' + listId),
+    renotify: true,
+    url: `/?settlement=list&list=${encodeURIComponent(listId)}`,
+  });
+}
 export const queuePush = (ctx, promise) => {
   const safe = Promise.resolve(promise).catch(() => {});
   if (ctx?.waitUntil) ctx.waitUntil(safe);

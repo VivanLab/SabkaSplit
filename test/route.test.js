@@ -61,11 +61,11 @@ test('route: refresh wahi screen rakhta hai — snapshot list screen nahi banati
   assert.ok(app.includes('clearSnapshot(); clearRoute();'));
 });
 
-test('route: version markers ss-v1.12.66', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.66'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.66'"));
-  assert.ok(index.includes('/route.js?v=ss-v1.12.66'));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.66'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.66'"));
-  assert.ok(sw.includes("'/route.js?v=ss-v1.12.66'"));
+test('route: version markers ss-v1.12.67', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.67'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.67'"));
+  assert.ok(index.includes('/route.js?v=ss-v1.12.67'));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.67'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.67'"));
+  assert.ok(sw.includes("'/route.js?v=ss-v1.12.67'"));
 });
