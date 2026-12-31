@@ -296,12 +296,18 @@ export async function handleSocialRoutes({ request, env, url, ctx, path, method,
         body.message_id ? String(body.message_id) : null) });
     }
     if (dmMatch[2] === 'mute' && method === 'POST') {
-      const muted = body.muted === false ? 0 : 1;
-      await env.DB.prepare(
-        `INSERT INTO dm_mutes (user_id, friend_id, muted, updated_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(user_id, friend_id) DO UPDATE SET muted = excluded.muted,
-           updated_at = excluded.updated_at`)
-        .bind(me.id, friendId, muted, now()).run();
+      // Same store as Settings push toggle: ON is default, so unmute deletes
+      // the row; only an explicit OFF/mute is stored.
+      if (body.muted === false) {
+        await env.DB.prepare('DELETE FROM dm_mutes WHERE user_id = ? AND friend_id = ?')
+          .bind(me.id, friendId).run();
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO dm_mutes (user_id, friend_id, muted, updated_at) VALUES (?, ?, 1, ?)
+           ON CONFLICT(user_id, friend_id) DO UPDATE SET muted = 1,
+             updated_at = excluded.updated_at`)
+          .bind(me.id, friendId, now()).run();
+      }
       return json({ ok: true, dm: await dmSummary(env, me.id, friendId) });
     }
     if (dmMatch[2] === 'pin' && method === 'POST') {

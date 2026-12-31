@@ -22,7 +22,7 @@ test('p3 new list: preview card/meta, selected friend tick, same create handler'
 });
 
 test('p3 auth: compact warning, collapsed compact install guide, blue recovery card+Copy, login logic intact', () => {
-  const auth = slice('function renderAuth(', 'function renderRecovery(code)');
+  const auth = slice('function renderAuth(', 'function renderRecovery(code, verifyMessage');
   for (const x of ['auth-warning auth-warning-compact',
     'Accounts inactive for 2 years are deleted with their data',
     'installGuideHtml()', 'id="authform"', 'id="auth-submit"',
@@ -32,7 +32,7 @@ test('p3 auth: compact warning, collapsed compact install guide, blue recovery c
   assert.ok(guide.includes('<details class="install-guide install-guide-compact">'));
   assert.ok(!guide.includes('<details class="install-guide install-guide-compact" open'));
   assert.ok(guide.includes('install-guide-chevron'));
-  const rec = slice('function renderRecovery(code)', '// ---------- main shell ----------');
+  const rec = slice('function renderRecovery(code, verifyMessage', '// ---------- main shell ----------');
   for (const x of ['recovery-card', 'recovery-card-label', 'recovery recovery-code-big',
     'id="copy-code">Copy code</button>', 'id="code-done"',
     'navigator.clipboard.writeText(code)']) assert.ok(rec.includes(x), x);
@@ -180,8 +180,8 @@ test('p3 insights/history: summary, category/member bars, History label kept acc
     '.history-timeline .act-card{border-radius:18px}']) assert.ok(css.includes(x), x);
 });
 
-test('p3 version ss-v1.12.64, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.64'"));
+test('p3 version ss-v1.12.66, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.66'"));
   assert.ok(css.includes('ss-v1.12.33 P3 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

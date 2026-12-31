@@ -12,9 +12,12 @@
 //   VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY (JWK JSON) + VAPID_SUBJECT —
 //     Web Push ke liye. Teeno set hon tabhi phone notification active;
 //     private key kabhi code/chat me nahi (scripts/generate-vapid.mjs).
-//   RESEND_API_KEY + RESEND_FROM — email password-reset link ke liye.
-//     Dono set hon tabhi email reset active; warna UI saaf bolta hai
-//     ki email reset abhi active nahi, recovery code use karo.
+//   BREVO_API_KEY + EMAIL_FROM — zero-cost email verification + password
+//     reset (Brevo free 300/day, single verified sender, domain nahi
+//     chahiye; free-mail sender ka visible From @brevosend.com ho jata
+//     hai). RESEND_API_KEY + RESEND_FROM bhi chalta hai (domain ke baad).
+//     Dono me se koi ek jodi set ho tabhi email verification/reset
+//     active; warna UI saaf bolta hai ki active nahi, recovery code hai.
 import { bad, cleanupInactiveAccounts, currentUser, json } from './core.js';
 import { appConfig } from './config.js';
 import { ensureUsername } from './users.js';
@@ -23,6 +26,7 @@ import { handleAccountRoutes } from './routes-account.js';
 import { handleSocialRoutes } from './routes-social.js';
 import { handleCashbookRoutes } from './routes-cashbook.js';
 import { handleListRoutes } from './routes-lists.js';
+import { handleImportRoutes } from './routes-import.js';
 
 export default {
   async fetch(request, env, ctx) {
@@ -99,7 +103,7 @@ async function handleApi(request, env, url, ctx) {
   me = await ensureUsername(env, me);
   routeCtx.me = me;
 
-  for (const handler of [handleAccountRoutes, handleSocialRoutes, handleCashbookRoutes, handleListRoutes]) {
+  for (const handler of [handleAccountRoutes, handleImportRoutes, handleSocialRoutes, handleCashbookRoutes, handleListRoutes]) {
     const response = await handler(routeCtx);
     if (response) return response;
   }

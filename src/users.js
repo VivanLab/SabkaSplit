@@ -105,22 +105,76 @@ export async function friendBalances(env, meId, friendIds) {
 // nahi hoti. Agar email wala account pehle se kisi AUR Google sub se juda
 // hai, to link rok dete hain (confusion/hijack se bachav).
 export const googleConfigured = (env) => Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
-export const emailResetConfigured = (env) => Boolean(env.RESEND_API_KEY && (env.RESEND_FROM || env.EMAIL_FROM));
+// Zero-cost mail route (owner decision 2026-12-30: verification only if
+// cost is truly zero, no domain purchase): Brevo free plan sends
+// 300 emails/day, no card, and a single verified sender address is enough
+// -- no owned domain/DNS. Caveat, plainly: with a free-mail sender (Gmail)
+// Brevo rewrites the visible From to its own @brevosend.com address
+// (replies still go to the sender), and the account needs approval +
+// phone verification before first send. Resend stays supported for the
+// day a domain exists (its test sender only mails the account owner).
+// Active only when BOTH key + sender are set; otherwise email features
+// stay honestly inactive and signup keeps working as before.
+export const emailFrom = (env) => String(env.EMAIL_FROM || env.BREVO_FROM || env.RESEND_FROM || '').trim();
+export const parseEmailFrom = (env) => {
+  const raw = emailFrom(env);
+  const m = raw.match(/^(.*?)\s*<([^<>\s]+@[^<>\s]+)>$/);
+  if (m) return { name: m[1].trim() || 'SabkaSplit', email: m[2].trim().toLowerCase() };
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)
+    ? { name: 'SabkaSplit', email: raw.toLowerCase() } : null;
+};
+export const brevoConfigured = (env) => Boolean(env.BREVO_API_KEY && parseEmailFrom(env));
+export const resendConfigured = (env) => Boolean(env.RESEND_API_KEY && parseEmailFrom(env));
+export const emailSendingConfigured = (env) => brevoConfigured(env) || resendConfigured(env);
+export const emailResetConfigured = emailSendingConfigured;
 export const RESET_TOKEN_MS = 60 * 60 * 1000; // reset link 1 ghante me expire
+export const VERIFY_TOKEN_MS = 24 * 60 * 60 * 1000; // verify link 24 ghante
+
+export async function sendEmail(env, { to, subject, text, html }) {
+  const from = parseEmailFrom(env);
+  if (!from) return false;
+  if (brevoConfigured(env)) {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        sender: from,
+        replyTo: from,
+        to: [{ email: to }],
+        subject,
+        textContent: text,
+        htmlContent: html,
+      }),
+    });
+    return res.ok;
+  }
+  if (resendConfigured(env)) {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ from: emailFrom(env), to: [to], subject, text, html }),
+    });
+    return res.ok;
+  }
+  return false;
+}
 
 export async function sendResetEmail(env, to, link) {
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      from: env.RESEND_FROM || env.EMAIL_FROM,
-      to: [to],
-      subject: 'Reset your SabkaSplit password',
-      text: `Someone asked to reset the password for your SabkaSplit account.\n\nOpen this link within 1 hour to set a new password:\n${link}\n\nThe link works only once. If you did not ask for this, ignore this email — your password stays the same.`,
-      html: `<p>Someone asked to reset the password for your SabkaSplit account.</p><p><a href="${link}">Set a new password</a> — this link works once and expires in 1 hour.</p><p>If you did not ask for this, ignore this email. Your password stays the same.</p>`,
-    }),
+  return sendEmail(env, {
+    to,
+    subject: 'Reset your SabkaSplit password',
+    text: `Someone asked to reset the password for your SabkaSplit account.\n\nOpen this link within 1 hour to set a new password:\n${link}\n\nThe link works only once. If you did not ask for this, ignore this email — your password stays the same.`,
+    html: `<p>Someone asked to reset the password for your SabkaSplit account.</p><p><a href="${link}">Set a new password</a> — this link works once and expires in 1 hour.</p><p>If you did not ask for this, ignore this email. Your password stays the same.</p>`,
   });
-  return res.ok;
+}
+
+export async function sendVerificationEmail(env, to, link) {
+  return sendEmail(env, {
+    to,
+    subject: 'Verify your email for SabkaSplit',
+    text: `Welcome to SabkaSplit.\n\nOpen this link within 24 hours and tap "Verify my email" to activate your account:\n${link}\n\nThe link works only once. If you did not create this account, ignore this email.`,
+    html: `<p>Welcome to SabkaSplit.</p><p><a href="${link}">Verify your email</a> — open the link within 24 hours and tap &quot;Verify my email&quot; to activate your account. The link works only once.</p><p>If you did not create this account, ignore this email.</p>`,
+  });
 }
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -256,15 +310,15 @@ export async function googleCallback(request, env, url) {
     }
     if (byEmail) {
       // Verified email purane account se mili — Google wahi jud gaya.
-      await env.DB.prepare('UPDATE users SET google_sub = ? WHERE id = ?').bind(claims.sub, byEmail.id).run();
+      await env.DB.prepare('UPDATE users SET google_sub = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').bind(claims.sub, now(), byEmail.id).run();
       user = { ...byEmail, google_sub: claims.sub };
     } else {
       const userId = uid();
       const name = String(claims.name || '').trim() || email.split('@')[0];
       const username = await generateUsername(env, name, email);
       await env.DB.prepare(
-        'INSERT INTO users (id, name, email, password_hash, recovery_hash, upi_id, google_sub, username, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)')
-        .bind(userId, name, email, GOOGLE_ONLY, GOOGLE_ONLY, claims.sub, username, now(), now()).run();
+        'INSERT INTO users (id, name, email, password_hash, recovery_hash, upi_id, google_sub, username, created_at, last_active_at, email_verified_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)')
+        .bind(userId, name, email, GOOGLE_ONLY, GOOGLE_ONLY, claims.sub, username, now(), now(), now()).run();
       user = { id: userId, name, email, google_sub: claims.sub, username };
     }
   }

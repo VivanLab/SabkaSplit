@@ -82,7 +82,7 @@ test('calculator UI: toolbar, Done, hint, save-par-hisaab markers', async () => 
   assert.ok(app.includes('data-field="exact" data-calc'));
   // calc.js app.js se pehle load, SW shell me bhi, version v1.9.1
   assert.ok(index.indexOf('/calc.js') < index.indexOf('/app.js'));
-  assert.ok(sw.includes('/calc.js?v=ss-v1.12.64'));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.64'"));
+  assert.ok(sw.includes('/calc.js?v=ss-v1.12.66'));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.66'"));
   assert.ok(css.includes('.calcbar') && css.includes('.calc-op'));
 });

@@ -1,0 +1,6 @@
+Date,Type,Description,Category,Amount,Currency,Paid by,Participants,Split type,Split values,From,To
+2026-01-05,Expense,Dinner at hotel,Food & Drink,1200.00,INR,Ashish,Ashish; Manoj,Equal,,,
+2026-01-06,Expense,Taxi to station,Travel,450.00,INR,Manoj,Ashish; Manoj,Shares,Ashish:1; Manoj:2,,
+2026-01-07,Expense,Hotel booking,Stay,3000.00,INR,Ashish,Ashish; Manoj,Percent,Ashish:60; Manoj:40,,
+2026-01-08,Expense,Groceries for trip,Groceries,800.00,INR,Manoj,Ashish; Manoj,Exact,Ashish:500; Manoj:300,,
+2026-01-09,Settlement,Settlement payment,Other,500.00,INR,,,,,Manoj,Ashish

@@ -105,7 +105,7 @@ async function sendTestPush(btn) {
   try {
     await refreshPushState();
     const r = await api('/api/push/test', { method: 'POST', body: {} });
-    toast(r.sent ? 'Test notification sent — check your phone' : 'No phone registered yet — tap Enable first');
+    toast(r.sent ? 'Test notification sent — check your phone' : (r.message || 'No phone registered yet — tap Enable first'));
   } catch (e) { toast(e.message || 'Could not send test notification'); }
   finally { restore(); }
 }
@@ -126,7 +126,7 @@ async function disablePushNotifications(btn) {
   } catch { toast('Could not turn off notifications'); }
   finally { restore(); }
 }
-function pushSettingsHtml() {
+function pushSettingsHtml(heading = 'Notifications') {
   const supported = pushSupported();
   const permission = supported ? Notification.permission : 'unsupported';
   const on = state.pushSubscribed && permission === 'granted';
@@ -144,7 +144,7 @@ function pushSettingsHtml() {
     note = 'Notifications are blocked for SabkaSplit. Allow them in your phone/browser settings, then come back here.';
     action = '<span class="account-pill">Blocked</span>';
   } else if (on) {
-    note = 'On for this phone. Muted and deleted chats stay silent.';
+    note = 'On for this phone. Master, list and chat switches below still apply; muted and deleted chats stay silent.';
     action = '<span class="push-actions"><button type="button" class="chipbtn" id="push-test">Send test</button><button type="button" class="chipbtn" id="push-disable">Turn off</button></span>';
   } else {
     if (isIos() && !isStandaloneApp()) {
@@ -152,10 +152,10 @@ function pushSettingsHtml() {
     }
     action = '<button type="button" class="chipbtn primary" id="push-enable">Enable</button>';
   }
-  return `<div class="datehead">Notifications</div>
+  return `<div class="datehead">${heading}</div>
     <div class="card account-sub-card">
       <div class="account-info-row account-info-row-last">
-        <span class="account-row-main"><b>Phone notifications</b><small>${note}</small></span>
+        <span class="account-row-main"><b>${heading === 'This phone' ? 'This phone' : 'Phone notifications'}</b><small>${note} Phone permission off means no push on this device, even if account switches are on.</small></span>
         ${action}
       </div>
     </div>`;
@@ -285,6 +285,8 @@ async function boot() {
   const authError = new URLSearchParams(location.search).get('auth_error');
   const resetTok = new URLSearchParams(location.search).get('reset');
   if (resetTok) state.resetToken = resetTok;
+  const verifyTok = new URLSearchParams(location.search).get('verify');
+  if (verifyTok) state.verifyToken = verifyTok;
   if (authError) history.replaceState({}, '', location.pathname);
   // SW register/update pehle paint ke baad: boot ko slow nahi karega.
   setTimeout(() => registerServiceWorker(), 1200);
@@ -324,7 +326,7 @@ async function boot() {
     state.allDetails = Object.values(state.listCache);
     state.googleLogin = !!snap.googleLogin; state.emailReset = !!snap.emailReset; state.turnstileSiteKey = snap.turnstileSiteKey || ''; state.androidDriveUrl = snap.androidDriveUrl || '';
     try {
-      if (!sessionStorage.getItem('tk-session') && !state.joinToken && !state.resetToken
+      if (!sessionStorage.getItem('tk-session') && !state.joinToken && !state.resetToken && !state.verifyToken
           && !new URLSearchParams(location.search).has('chat')) {
         savedRoute = { tab: defaultHome(), listId: null, cashbookId: null, cashbookView: 'home', listTab: 'entries', scrollY: 0 };
         state.cashbook = null; state.list = null;
@@ -341,12 +343,13 @@ async function boot() {
   let optimisticAuth = false;
   if (!state.me) {
     optimisticAuth = true;
-    if (state.resetToken) renderAuth('reset');
+    if (state.verifyToken) renderAuth('verify');
+    else if (state.resetToken) renderAuth('reset');
     else renderAuth('login', AUTH_ERRORS[authError] || '');
   }
   try {
     const [data] = await Promise.all([api('/api/bootstrap'), pendingReady]); // config + user + lists, queue ke saath parallel
-    state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true; state.androidDriveUrl = data.android_drive_url || ''; state.webPush = data.web_push === true; state.vapidPublicKey = data.vapid_public_key || ''; state.turnstileSiteKey = data.turnstile_site_key || '';
+    state.googleLogin = data.google_login === true; state.emailReset = data.email_reset === true; state.emailVerification = data.email_verification === true; state.androidDriveUrl = data.android_drive_url || ''; state.webPush = data.web_push === true; state.vapidPublicKey = data.vapid_public_key || ''; state.turnstileSiteKey = data.turnstile_site_key || '';
     state.me = data.user;
     state.lists = data.lists; initChatBannerCursor();
     seedGetCache('/api/lists', { lists: data.lists });
@@ -413,13 +416,14 @@ async function boot() {
       state.emailReset = e.data.email_reset === true;
       state.androidDriveUrl = e.data.android_drive_url || ''; state.webPush = e.data.web_push === true; state.vapidPublicKey = e.data.vapid_public_key || ''; state.turnstileSiteKey = e.data.turnstile_site_key || '';
     } else {
-      try { const cfg = await api('/api/config'); state.emailReset = cfg.email_reset === true; state.googleLogin = cfg.google_login === true; state.androidDriveUrl = cfg.android_drive_url || ''; state.webPush = cfg.web_push === true; state.vapidPublicKey = cfg.vapid_public_key || ''; state.turnstileSiteKey = cfg.turnstile_site_key || ''; } catch {}
+      try { const cfg = await api('/api/config'); state.emailReset = cfg.email_reset === true; state.emailVerification = cfg.email_verification === true; state.googleLogin = cfg.google_login === true; state.androidDriveUrl = cfg.android_drive_url || ''; state.webPush = cfg.web_push === true; state.vapidPublicKey = cfg.vapid_public_key || ''; state.turnstileSiteKey = cfg.turnstile_site_key || ''; } catch {}
     }
     const formTouched = optimisticAuth && [...document.querySelectorAll('#authform input')]
       .some((el) => el.value);
     if (formTouched) mountTurnstile();
     if (!optimisticAuth || !formTouched) {
-      if (state.resetToken) renderAuth('reset');
+      if (state.verifyToken) renderAuth('verify');
+      else if (state.resetToken) renderAuth('reset');
       else renderAuth('login', AUTH_ERRORS[authError] || '');
     }
   }
@@ -580,8 +584,10 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
   const isRecover = mode === 'recover';
   const isForgot = mode === 'forgot';
   const isReset = mode === 'reset';
+  const isVerify = mode === 'verify';
   const modeTitle = isSignup ? 'Create your account' : isForgot ? 'Reset your password'
-    : isRecover ? 'Use your recovery code' : isReset ? 'Set a new password' : 'Welcome back';
+    : isRecover ? 'Use your recovery code' : isReset ? 'Set a new password'
+    : isVerify ? 'Verify your email' : 'Welcome back';
   $app.innerHTML = `<div class="wrap auth-wrap auth-${mode}">
     <header class="auth-hero">
       <img src="/icon-192.png" alt="" class="auth-logo">
@@ -594,13 +600,19 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
       <h2 class="auth-title">${modeTitle}</h2>
       <div id="auth-err" class="err auth-err" role="alert" ${errMsg ? '' : 'hidden'}>${esc(errMsg)}</div>
       ${okMsg ? `<div class="note auth-ok">${esc(okMsg)}</div>` : ''}
-      ${(isRecover || isForgot || isReset) ? '' : googleButton(isSignup)}
+      ${(isRecover || isForgot || isReset || isVerify) ? '' : googleButton(isSignup)}
       <form id="authform" class="auth-form" novalidate>
 
       ${isSignup ? `<label>Name</label><input name="name" autocomplete="name" required placeholder="Your name" value="${esc(values.name || '')}">` : ''}
       ${isReset ? '<p class="muted">Set a new password for your account. This link works once.</p>'
-        : `<label>Email</label><input name="email" type="email" autocomplete="email" required placeholder="you@email.com" value="${esc(values.email || '')}">`}
-      ${isForgot
+        : isVerify
+          ? (state.verifyToken
+            ? '<p class="muted">Tap the button below to verify your email and activate your account.</p>'
+            : `<p class="muted">Your email is not verified yet. Enter it and we will send a new verification link.</p><label>Email</label><input name="email" type="email" autocomplete="email" required placeholder="you@email.com" value="${esc(values.email || '')}">`)
+          : `<label>Email</label><input name="email" type="email" autocomplete="email" required placeholder="you@email.com" value="${esc(values.email || '')}">`}
+      ${isSignup && state.emailVerification ? '<p class="muted">We will email you a verification link to activate your account.</p>' : ''}
+      ${isVerify ? ''
+        : isForgot
         ? (state.emailReset
           ? '<p class="muted">We will email you a password reset link. It works once and expires in 1 hour.</p>'
           : '<p class="muted"><b>Email reset is not active yet.</b> Use your recovery code below to change your password.</p>')
@@ -610,14 +622,14 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
             ? pwField('new_password', 'New password', 'new-password', 'At least 8 characters')
             : pwField('password', 'Password', isSignup ? 'new-password' : 'current-password', 'At least 8 characters')}
       
-      ${isReset ? '' : `<div id="turnstile-box" class="turnstile-box" data-action="${mode}" tabindex="-1" aria-label="Security check"></div><input type="hidden" name="turnstile_token" id="turnstile-token" value="">`}
-      <button type="submit" id="auth-submit" class="btn auth-submit" style="width:100%">${isSignup ? 'Create account' : isForgot ? 'Email me a reset link' : (isRecover || isReset) ? 'Change password' : 'Log in'}</button>
+      ${(isReset || (isVerify && state.verifyToken)) ? '' : `<div id="turnstile-box" class="turnstile-box" data-action="${isVerify ? 'resend' : mode}" tabindex="-1" aria-label="Security check"></div><input type="hidden" name="turnstile_token" id="turnstile-token" value="">`}
+      <button type="submit" id="auth-submit" class="btn auth-submit" style="width:100%">${isSignup ? 'Create account' : isForgot ? 'Email me a reset link' : isVerify ? (state.verifyToken ? 'Verify my email' : 'Resend verification email') : (isRecover || isReset) ? 'Change password' : 'Log in'}</button>
           </form>
     </main>
     <nav class="auth-links">
       ${isSignup
         ? '<div>Already have an account? <a href="#" id="to-login">Log in</a></div>'
-        : (isRecover || isForgot || isReset)
+        : (isRecover || isForgot || isReset || isVerify)
           ? '<div><a href="#" id="to-login">Back to log in</a></div>' + (isForgot ? '<div><a href="#" id="to-recover">Use recovery code instead</a></div>' : '')
           : '<div>New here? <a href="#" id="to-signup">Create account</a></div><div>Forgot password? <a href="#" id="to-forgot">Email reset link</a> <span class="auth-dot">·</span> <a href="#" id="to-recover">Recovery code</a></div>'}
     </nav>
@@ -662,20 +674,20 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
     };
     // Native bubble iPhone par kabhi dikhta hi nahi tha — galti yahin saaf dikhao,
     // typed email/name bhi nahi udta.
-    if (!isReset && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(fd.email || '').trim())) {
+    if (!isReset && !(isVerify && state.verifyToken) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(fd.email || '').trim())) {
       showError('Enter a valid email'); form.elements.email?.focus(); return;
     }
     if (isSignup && String(fd.name || '').trim().length < 2) {
       showError('Enter your name'); form.elements.name?.focus(); return;
     }
-    if (!isForgot && String(fd.password || fd.new_password || '').length < 8) {
+    if (!isForgot && !isVerify && String(fd.password || fd.new_password || '').length < 8) {
       showError('Password must be at least 8 characters');
       (form.elements.password || form.elements.new_password)?.focus(); return;
     }
     if (isRecover && !String(fd.recovery_code || '').trim()) {
       showError('Enter your recovery code'); form.elements.recovery_code?.focus(); return;
     }
-    if (!isReset && state.turnstileSiteKey && !String(fd.turnstile_token || '')) {
+    if (!isReset && !(isVerify && state.verifyToken) && state.turnstileSiteKey && !String(fd.turnstile_token || '')) {
       showError('Please complete the security check, then try again.');
       document.getElementById('turnstile-box')?.focus();
       return;
@@ -687,10 +699,22 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
     const btn = document.getElementById('auth-submit');
     const btnLabel = btn.textContent;
     btn.disabled = true; btn.setAttribute('aria-busy', 'true');
-    btn.innerHTML = `<span class="spinner" aria-hidden="true"></span>${isSignup ? 'Creating account…' : isForgot ? 'Sending…' : (isRecover || isReset) ? 'Changing password…' : 'Logging in…'}`;
+    btn.innerHTML = `<span class="spinner" aria-hidden="true"></span>${isSignup ? 'Creating account…' : (isForgot || isVerify) ? 'Sending…' : (isRecover || isReset) ? 'Changing password…' : 'Logging in…'}`;
     form.setAttribute('aria-busy', 'true');
     form.querySelectorAll('input, .eyebtn').forEach((el) => { el.disabled = true; });
     try {
+      if (isVerify && state.verifyToken) {
+        const data = await api('/api/verify-email', { method: 'POST', body: { token: state.verifyToken } });
+        state.verifyToken = null;
+        history.replaceState({}, '', '/');
+        renderAuth('login', '', data.message);
+        return;
+      }
+      if (isVerify) {
+        const data = await api('/api/resend-verification', { method: 'POST', body: fd });
+        renderAuth('verify', '', data.message, fd);
+        return;
+      }
       if (isForgot) {
         const data = await api('/api/forgot-password', { method: 'POST', body: fd });
         renderAuth('forgot', '', data.message, fd);
@@ -705,11 +729,17 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
       }
       const path = isSignup ? '/api/signup' : isRecover ? '/api/recover' : '/api/login';
       const data = await api(path, { method: 'POST', body: fd });
+      if (data.verification_required) {
+        if (data.email_verification !== undefined) state.emailVerification = data.email_verification === true;
+        renderRecovery(data.recovery_code, data.message);
+        return;
+      }
       state.me = data.user;
       state.tab = 'lists'; state.listTab = 'entries'; state.list = null; state.menuOpen = false; state.profileEdit = false;
       lastRenderedHtml = '';
       if (data.google_login !== undefined) state.googleLogin = data.google_login === true;
       if (data.email_reset !== undefined) state.emailReset = data.email_reset === true;
+      if (data.email_verification !== undefined) state.emailVerification = data.email_verification === true;
       if (data.android_drive_url !== undefined) state.androidDriveUrl = data.android_drive_url || ''; state.webPush = data.web_push === true; state.vapidPublicKey = data.vapid_public_key || ''; state.turnstileSiteKey = data.turnstile_site_key || '';
       if (Array.isArray(data.lists)) { state.lists = data.lists; seedGetCache('/api/lists', { lists: data.lists }); }
       if (data.recovery_code) { renderRecovery(data.recovery_code); return; }
@@ -717,18 +747,20 @@ function renderAuth(mode, errMsg = '', okMsg = '', values = {}, lockSeconds = 0)
       else if (!Array.isArray(data.lists)) await loadLists();
       render(); saveSnapshot();
     } catch (err) {
+      if (err.data?.email_unverified) { renderAuth('verify', '', err.message, { email: err.data.email || fd.email }); return; }
       renderAuth(mode, err.message, '', fd, err.data?.retry_after_seconds || 0);
     }
   };
 }
 
-function renderRecovery(code) {
+function renderRecovery(code, verifyMessage = '') {
   lastRenderedHtml = '';
   setAuthMode(true);
   $app.innerHTML = `<div class="wrap auth-wrap auth-recovery-code">
     <h1>Save your recovery code 🔑</h1>
-    <p class="sub">If you forget your password, this code is the only way back in. No email/SMS is sent (that keeps the app free).
+    <p class="sub">If you forget your password, this code is the only way back in.
     It is shown <b>only now</b> — take a screenshot or write it down.</p>
+    ${verifyMessage ? `<div class="note auth-ok">${esc(verifyMessage)}</div>` : ''}
     <div class="recovery-card">
       <span class="recovery-card-label">Recovery code</span>
       <div class="recovery recovery-code-big">${esc(code)}</div>
@@ -740,6 +772,7 @@ function renderRecovery(code) {
     try { await navigator.clipboard.writeText(code); toast('Code copied'); } catch { toast('Copy failed — please write it down'); }
   };
   document.getElementById('code-done').onclick = async () => {
+    if (verifyMessage) { renderAuth('login', '', verifyMessage); return; }
     state.tab = 'lists'; state.listTab = 'entries'; state.list = null; lastRenderedHtml = '';
     if (state.joinToken) { await doJoin(); await loadLists(); }
     render(); saveSnapshot();

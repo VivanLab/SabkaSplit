@@ -98,7 +98,7 @@ body.auth-keyboard .auth-warning,body.auth-keyboard .auth-wrap>.install-guide{di
 .account-free-note{text-align:center;margin:12px 8px 0}
 .account-back{flex:none}
 
-/* System typography (ss-v1.12.64 local, no deploy).
+/* System typography (ss-v1.12.66 local, no deploy).
    Phone ka apna font (iPhone SF / Android Roboto) — reference apps jaisa patla neat.
    Hindi glyphs ke liye self-hosted Noto Sans Devanagari fallback. */
 @font-face{font-family:"Noto Sans Devanagari";src:url("/fonts/noto-devanagari.woff2") format("woff2");

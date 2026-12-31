@@ -28,6 +28,9 @@ if (fresh) {
   db.exec(readFileSync(new URL('../migrations/0016_safe_chat_pin.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0017_cashbook.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0018_invite_expiry.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0019_email_verification.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0020_csv_import.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0021_push_preferences.sql', import.meta.url), 'utf8'));
 }
 // Purani local DB par naye column (live D1 migration jaisa hi).
 {
@@ -35,6 +38,21 @@ if (fresh) {
   const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!userCols.includes('mobile_number')) db.exec('ALTER TABLE users ADD COLUMN mobile_number TEXT');
   if (!userCols.includes('safe_chat_pin_hash')) db.exec('ALTER TABLE users ADD COLUMN safe_chat_pin_hash TEXT');
+  if (!userCols.includes('email_verified_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN email_verified_at INTEGER');
+    db.exec('UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL');
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS email_verification_tokens (
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER)`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_email_verification_user ON email_verification_tokens(user_id)');
+  if (!userCols.includes('push_notifications_enabled')) {
+    db.exec('ALTER TABLE users ADD COLUMN push_notifications_enabled INTEGER NOT NULL DEFAULT 1');
+  }
+  const entryCols = db.prepare('PRAGMA table_info(entries)').all().map((c) => c.name);
+  if (!entryCols.includes('import_batch_id')) {
+    db.exec(readFileSync(new URL('../migrations/0020_csv_import.sql', import.meta.url), 'utf8'));
+  }
   if (!cols.includes('icon')) db.exec('ALTER TABLE lists ADD COLUMN icon TEXT');
   if (!cols.includes('color')) db.exec('ALTER TABLE lists ADD COLUMN color TEXT');
   db.exec(readFileSync(new URL('../migrations/0008_entry_photos.sql', import.meta.url), 'utf8'));
@@ -62,6 +80,8 @@ const env = {
   VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY,
   VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY,
   VAPID_SUBJECT: process.env.VAPID_SUBJECT,
+  BREVO_API_KEY: process.env.BREVO_API_KEY,
+  EMAIL_FROM: process.env.EMAIL_FROM,
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
   DB: { prepare: (sql) => wrap(sql), batch: async (s) => { for (const x of s) x._exec(); return []; } },

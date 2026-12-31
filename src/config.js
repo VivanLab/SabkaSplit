@@ -1,5 +1,5 @@
 import { APP_VERSION, turnstileConfigured } from './core.js';
-import { emailResetConfigured, googleConfigured } from './users.js';
+import { emailResetConfigured, emailSendingConfigured, googleConfigured } from './users.js';
 import { vapidConfigured } from './webpush.js';
 
 // Real Android APK download (Google Drive). Owner uploads SabkaSplit.apk to
@@ -13,6 +13,7 @@ export const appConfig = (env) => ({
   version: APP_VERSION,
   google_login: googleConfigured(env),
   email_reset: emailResetConfigured(env),
+  email_verification: emailSendingConfigured(env),
   android_drive_url: androidDriveUrl(env),
   turnstile: turnstileConfigured(env),
   turnstile_site_key: turnstileConfigured(env) ? String(env.TURNSTILE_SITE_KEY).trim() : '',

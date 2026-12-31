@@ -7,7 +7,7 @@ import { readAppSource, readStyleSource } from './source-bundle.js';
 
 function makeEnv(extra = {}) {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql'])
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql', '0008_entry_photos.sql', '0009_last_active.sql', '0010_mobile_number.sql', '0011_list_chat.sql', '0012_friend_dm.sql', '0013_safe_chat_phase1.sql', '0014_safe_chat_phase2.sql', '0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql'])
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   const wrap = (sql, params = []) => ({
     bind: (...p) => wrap(sql, p),
@@ -42,13 +42,18 @@ test('reset: link lifecycle — hashed token, 1h expiry, single-use, sessions in
   globalThis.fetch = async (url, opts) => { sent.push({ url, body: JSON.parse(opts.body) }); return { ok: true }; };
   try {
     const { db, env } = makeEnv({ RESEND_API_KEY: 'test-key', RESEND_FROM: 'SabkaSplit <reset@test.in>' });
-    const su = await call(env, '/api/signup', { name: 'Test User', email: 'r@test.in', password: 'password123' });
-    const oldCookie = su.cookie;
+    // Sender configured hai, isliye signup par pehle verification email
+    // jata hai; verify karke login, phir reset email dusra hoga.
+    await call(env, '/api/signup', { name: 'Test User', email: 'r@test.in', password: 'password123' });
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].body.text, /verify=/);
+    await call(env, '/api/verify-email', { token: sent[0].body.text.match(/verify=([A-Za-z0-9_-]+)/)[1] });
+    const oldCookie = (await call(env, '/api/login', { email: 'r@test.in', password: 'password123' })).cookie;
     const r = await call(env, '/api/forgot-password', { email: 'r@test.in' });
     assert.equal(r.data.email_reset, true);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].url, 'https://api.resend.com/emails');
-    const token = sent[0].body.text.match(/reset=([A-Za-z0-9_-]+)/)[1];
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1].url, 'https://api.resend.com/emails');
+    const token = sent[1].body.text.match(/reset=([A-Za-z0-9_-]+)/)[1];
     const row = db.prepare('SELECT * FROM password_reset_tokens').get();
     assert.notEqual(row.token_hash, token); // raw token DB me nahi
     assert.ok(row.expires_at - row.created_at <= 60 * 60 * 1000 + 1000);
@@ -65,7 +70,7 @@ test('reset: link lifecycle — hashed token, 1h expiry, single-use, sessions in
     assert.equal((await call(env, '/api/login', { email: 'r@test.in', password: 'password123' })).status, 401);
     // expired token reject
     await call(env, '/api/forgot-password', { email: 'r@test.in' });
-    const token2 = sent[1].body.text.match(/reset=([A-Za-z0-9_-]+)/)[1];
+    const token2 = sent[2].body.text.match(/reset=([A-Za-z0-9_-]+)/)[1];
     db.prepare('UPDATE password_reset_tokens SET expires_at = ? WHERE used_at IS NULL').run(Date.now() - 1000);
     assert.equal((await call(env, '/api/reset-password', { token: token2, new_password: 'expiredpass1' })).status, 401);
     // anti-enumeration: na-maujood email par bhi wahi jawab, email nahi gaya

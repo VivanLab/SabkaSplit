@@ -182,6 +182,8 @@ function bindView() {
     try { await navigator.clipboard.writeText('@' + (state.me.username || '')); toast('Username copied: @' + state.me.username); }
     catch { toast('Your username: @' + state.me.username); }
   });
+  if (typeof bindCsvImport === 'function') bindCsvImport();
+  if (typeof bindPushSettings === 'function') bindPushSettings();
   on('push-enable', (e) => enablePushNotifications(e.currentTarget));
   on('push-test', (e) => sendTestPush(e.currentTarget));
   on('push-disable', (e) => disablePushNotifications(e.currentTarget));
@@ -282,7 +284,7 @@ function bindView() {
   });
   on('profile-cancel', () => { state.profileEdit = false; render(); });
   $app.querySelectorAll('[data-account-view]').forEach((b) => b.onclick = () => { state.accountView = b.dataset.accountView; render(); scrollAppTo(0); });
-  on('account-back', () => { state.accountView = ''; state.profileEdit = false; render(); scrollAppTo(0); });
+  on('account-back', () => { state.accountView = state.accountView === 'push' ? 'prefs' : ''; state.profileEdit = false; render(); scrollAppTo(0); });
   on('tell-friend', async () => {
     const url = 'https://travel-khata.wingames.workers.dev';
     const text = 'SabkaSplit — split bills, not friendships. Track group expenses, scan bills and settle by UPI. Completely free: ' + url;

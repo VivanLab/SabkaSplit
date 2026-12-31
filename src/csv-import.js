@@ -1,0 +1,812 @@
+// SabkaSplit CSV import: safe parsing, column/member mapping and
+// normalisation. The server is authoritative — the browser only reads the
+// chosen .csv as text and shows this preview; save re-runs the same checks.
+// Money stays integer paise and split maths reuses src/money.js untouched.
+import { CATEGORIES, computeBalances, computeSplits, suggestCategory } from './money.js';
+
+export const CSV_IMPORT_MAX_BYTES = 1_000_000;
+export const CSV_IMPORT_MAX_ROWS = 500;
+export const CSV_IMPORT_MAX_COLUMNS = 64;
+export const CSV_SKIP_MEMBER = '__skip__';
+
+const FIELD_ALIASES = {
+  date: ['date', 'entry date', 'transaction date', 'txn date', 'day', 'dated'],
+  description: ['description', 'desc', 'title', 'expense', 'item', 'particulars',
+    'details', 'detail', 'note', 'notes', 'name', 'expense name', 'transaction'],
+  category: ['category', 'cat', 'expense category', 'group'],
+  amount: ['amount', 'cost', 'total', 'total amount', 'amount inr', 'amount rs',
+    'amount (rs)', 'amount (inr)', 'price', 'value', 'expense amount', 'sum'],
+  currency: ['currency', 'curr', 'currency code'],
+  paid_by: ['paid by', 'payer', 'paidby', 'who paid', 'spender', 'paid',
+    'received by', 'paid by name'],
+  participants: ['participants', 'participant', 'split with', 'split between',
+    'members', 'people', 'shared with', 'split among', 'for whom',
+    'beneficiaries', 'split members'],
+  split_type: ['split type', 'split method', 'division type', 'split'],
+  split_values: ['split values', 'split value', 'shares', 'share', 'split shares',
+    'member shares', 'exact amounts', 'exact amount', 'exact split', 'percent',
+    'percentage', 'percentages', 'split percent', 'split percentage'],
+  type: ['type', 'transaction type', 'entry type', 'kind', 'mode'],
+  from: ['from', 'paid from', 'sender', 'settlement from', 'from member'],
+  to: ['to', 'paid to', 'receiver', 'recipient', 'settlement to', 'to member'],
+};
+const ALIAS_TO_FIELD = new Map();
+for (const [field, aliases] of Object.entries(FIELD_ALIASES)) {
+  for (const alias of aliases) if (!ALIAS_TO_FIELD.has(alias)) ALIAS_TO_FIELD.set(alias, field);
+}
+export const CSV_IMPORT_FIELDS = [
+  'ignore', 'date', 'description', 'category', 'amount', 'currency', 'paid_by',
+  'participants', 'split_type', 'split_values', 'type', 'from', 'to',
+  'member_balance',
+];
+
+const CATEGORY_ALIASES = new Map(Object.entries({
+  food: 'khana', dining: 'khana', restaurant: 'khana', 'food & drink': 'khana',
+  'food and drink': 'khana', meals: 'khana', groceries: 'groceries',
+  grocery: 'groceries', transport: 'travel', transportation: 'travel',
+  travel: 'travel', taxi: 'travel', fuel: 'fuel', petrol: 'fuel',
+  accommodation: 'stay', lodging: 'stay', hotel: 'stay', stay: 'stay',
+  shopping: 'shopping', home: 'ghar', household: 'ghar', rent: 'rent',
+  utilities: 'bills', utility: 'bills', bills: 'bills', 'bills & utilities': 'bills',
+  medical: 'health', health: 'health', education: 'education',
+  entertainment: 'fun', fun: 'fun', gifts: 'gifts', gift: 'gifts',
+  work: 'work', business: 'work', fees: 'fees', fee: 'fees', other: 'other',
+  payment: 'other', settlement: 'other', general: 'other', misc: 'other',
+  miscellaneous: 'other',
+}));
+for (const c of CATEGORIES) {
+  CATEGORY_ALIASES.set(c.key.toLowerCase(), c.key);
+  CATEGORY_ALIASES.set(c.label.toLowerCase(), c.key);
+}
+
+export const normalizeCsvName = (value) => String(value || '')
+  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/^@/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+export function cleanCsvText(value, max = 200) {
+  let text = String(value ?? '').replace(/\0/g, '')
+    .replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, max).trim();
+  // Spreadsheet formula text is data only. A leading apostrophe also stops
+  // it becoming a formula if the text is exported to CSV again later.
+  if (/^[=+\-@]/.test(text)) text = `'${text}`;
+  return text;
+}
+
+const headerKey = (value) => normalizeCsvName(
+  String(value || '').replace(/\((?:inr|rs\.?|₹)\)/gi, ' '));
+
+export function parseDelimitedCsv(text, delimiter) {
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') { cell += '"'; i++; }
+        else quoted = false;
+      } else cell += ch;
+      continue;
+    }
+    if (ch === '"' && cell.trim() === '') { quoted = true; cell = ''; continue; }
+    if (ch === delimiter) { row.push(cell); cell = ''; continue; }
+    if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && src[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+      continue;
+    }
+    cell += ch;
+  }
+  if (quoted) return { error: 'The CSV has an unfinished quoted field. Please check the file and try again.' };
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return { rows };
+}
+
+function headerScore(row) {
+  let score = 0;
+  const seen = new Set();
+  for (const cell of row) {
+    const field = ALIAS_TO_FIELD.get(headerKey(cell));
+    if (field && !seen.has(field)) { score += field === 'amount' || field === 'date' ? 4 : 3; seen.add(field); }
+  }
+  return score;
+}
+
+export function detectCsv(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  if (!src.trim()) return { error: 'Choose a CSV file with at least one row.' };
+  if (src.includes('\0')) return { error: 'That does not look like a CSV text file.' };
+  let best = null;
+  for (const delimiter of [',', ';', '\t']) {
+    const parsed = parseDelimitedCsv(src, delimiter);
+    if (parsed.error) continue;
+    const rows = parsed.rows.filter((r) => r.some((c) => String(c).trim() !== ''));
+    if (!rows.length) continue;
+    const widths = rows.slice(0, 30).map((r) => r.length);
+    const commonWidth = widths.sort((a, b) =>
+      widths.filter((x) => x === b).length - widths.filter((x) => x === a).length)[0] || 1;
+    const consistent = widths.filter((w) => w === commonWidth).length;
+    const bestHeader = Math.max(...rows.slice(0, 20).map(headerScore), 0);
+    const score = bestHeader * 20 + consistent * 2 + Math.min(commonWidth, 12)
+      + (commonWidth > 1 ? 10 : 0);
+    if (!best || score > best.score) best = { delimiter, rows: parsed.rows, score };
+  }
+  if (!best) return { error: 'Could not read this CSV file. Please check the file and try again.' };
+
+  const nonBlank = best.rows
+    .map((cells, index) => ({ cells, sourceRow: index + 1 }))
+    .filter((r) => r.cells.some((c) => String(c).trim() !== ''));
+  let headerAt = -1, bestScore = 0;
+  for (let i = 0; i < Math.min(nonBlank.length, 20); i++) {
+    const score = headerScore(nonBlank[i].cells);
+    if (score > bestScore) { bestScore = score; headerAt = i; }
+  }
+  const hasHeader = headerAt >= 0 && bestScore >= 6;
+  let headers, dataRows, titleRows = [];
+  if (hasHeader) {
+    headers = nonBlank[headerAt].cells.map((h, i) =>
+      cleanCsvText(h, 80) || `Column ${i + 1}`);
+    titleRows = nonBlank.slice(0, headerAt);
+    dataRows = nonBlank.slice(headerAt + 1);
+  } else {
+    const width = Math.max(...nonBlank.map((r) => r.cells.length), 1);
+    headers = Array.from({ length: width }, (_, i) => `Column ${i + 1}`);
+    dataRows = nonBlank;
+  }
+  if (headers.length > CSV_IMPORT_MAX_COLUMNS) {
+    return { error: `This CSV has too many columns (maximum ${CSV_IMPORT_MAX_COLUMNS}).` };
+  }
+  if (dataRows.length > CSV_IMPORT_MAX_ROWS) {
+    return { error: `This CSV has ${dataRows.length} rows. Import up to ${CSV_IMPORT_MAX_ROWS} rows at a time.` };
+  }
+  return { delimiter: best.delimiter, headers, dataRows, titleRows, hasHeader };
+}
+
+export function parseCsvAmount(value) {
+  let text = String(value ?? '').trim();
+  if (!text) return { error: 'Amount is missing' };
+  let negative = false;
+  if (/^\(.*\)$/.test(text)) { negative = true; text = text.slice(1, -1).trim(); }
+  if (/^-/.test(text)) { negative = true; text = text.slice(1).trim(); }
+  if (/^\+/.test(text)) text = text.slice(1).trim();
+  if (/\bcr$/i.test(text)) text = text.replace(/\bcr$/i, '').trim();
+  if (/\bdr$/i.test(text)) text = text.replace(/\bdr$/i, '').trim();
+  text = text.replace(/₹/g, '').replace(/\b(?:inr|rs\.?)\b/gi, '')
+    .replace(/[\s,]/g, '').trim();
+  if (!/^\d+(?:\.\d+)?$/.test(text)) return { error: `Amount “${cleanCsvText(value, 40)}” is not a valid number` };
+  const [whole, fraction = ''] = text.split('.');
+  if (fraction.length > 2 && !/^0*$/.test(fraction.slice(2))) {
+    return { error: `Amount “${cleanCsvText(value, 40)}” has more than 2 decimal places` };
+  }
+  const paise = Number(whole) * 100 + Number((fraction + '00').slice(0, 2));
+  if (!Number.isSafeInteger(paise)) return { error: 'Amount is too large' };
+  return { paise: negative ? -paise : paise };
+}
+
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7,
+  aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+const validDate = (y, m, d) => {
+  if (y < 1970 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return dt.toISOString().slice(0, 10);
+};
+export function parseCsvDate(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return { error: 'Date is missing' };
+  let m = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ].*)?$/);
+  if (m) {
+    const date = validDate(+m[1], +m[2], +m[3]);
+    return date ? { date } : { error: `Date “${cleanCsvText(text, 40)}” is not valid` };
+  }
+  m = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+  if (m) {
+    let year = +m[3]; if (year < 100) year += year >= 70 ? 1900 : 2000;
+    // India-first: DD/MM/YYYY. Only swap when the first part cannot be a day.
+    const date = +m[1] > 12 && +m[2] <= 12
+      ? validDate(year, +m[1], +m[2]) : validDate(year, +m[2], +m[1]);
+    return date ? { date } : { error: `Date “${cleanCsvText(text, 40)}” is not valid` };
+  }
+  m = text.match(/^(\d{1,2})[ -]([A-Za-z]{3,9})[ -](\d{2,4})$/);
+  if (m && MONTHS[m[2].slice(0, 4).toLowerCase()] || m && MONTHS[m[2].slice(0, 3).toLowerCase()]) {
+    let year = +m[3]; if (year < 100) year += year >= 70 ? 1900 : 2000;
+    const month = MONTHS[m[2].slice(0, 4).toLowerCase()] || MONTHS[m[2].slice(0, 3).toLowerCase()];
+    const date = validDate(year, month, +m[1]);
+    return date ? { date } : { error: `Date “${cleanCsvText(text, 40)}” is not valid` };
+  }
+  m = text.match(/^([A-Za-z]{3,9})[ -](\d{1,2}),?[ -](\d{4})$/);
+  if (m) {
+    const month = MONTHS[m[1].slice(0, 4).toLowerCase()] || MONTHS[m[1].slice(0, 3).toLowerCase()];
+    const date = month ? validDate(+m[3], month, +m[2]) : null;
+    return date ? { date } : { error: `Date “${cleanCsvText(text, 40)}” is not valid` };
+  }
+  if (/^\d{5}(?:\.\d+)?$/.test(text)) {
+    const dt = new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(text)) * 86400000);
+    const date = validDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+    if (date) return { date };
+  }
+  return { error: `Date “${cleanCsvText(text, 40)}” is not in a supported format` };
+}
+
+const splitNames = (value) => String(value ?? '')
+  .split(/[;|\n,]+/).map((x) => cleanCsvText(x, 80)).filter(Boolean);
+
+function parseValueSpec(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return { entries: [], aligned: [] };
+  const chunks = text.split(/[;|\n]+/).map((x) => x.trim()).filter(Boolean);
+  const entries = [];
+  let named = 0;
+  for (const chunk of chunks) {
+    const m = chunk.match(/^(.+?)\s*(?::|=|x|×)\s*(-?[\d,]+(?:\.\d+)?\s*%?)$/i)
+      || chunk.match(/^(.+?)\s+(-?[\d,]+(?:\.\d+)?\s*%)$/);
+    if (m && !/^-?[\d,]+(?:\.\d+)?%?$/.test(m[1].trim())) {
+      entries.push({ name: cleanCsvText(m[1], 80), value: m[2].trim() });
+      named++;
+    }
+  }
+  if (named && named === chunks.length) return { entries, aligned: [] };
+  const aligned = text.split(/[;|,\n]+/).map((x) => x.trim()).filter(Boolean);
+  return { entries: [], aligned };
+}
+
+function autoColumnMapping(headers, hasHeader) {
+  const mapping = {};
+  const used = new Set();
+  headers.forEach((header, i) => {
+    const field = hasHeader ? ALIAS_TO_FIELD.get(headerKey(header)) : null;
+    if (field && !used.has(field)) { mapping[i] = field; used.add(field); }
+    else mapping[i] = 'ignore';
+  });
+  if (!hasHeader) {
+    // Common headerless shape: Date, Description, Amount, Paid by, Participants.
+    ['date', 'description', 'amount', 'paid_by', 'participants'].forEach((field, i) => {
+      if (i < headers.length) mapping[i] = field;
+    });
+    return mapping;
+  }
+  const fields = new Set(Object.values(mapping));
+  const unmapped = headers.map((h, i) => i).filter((i) => mapping[i] === 'ignore');
+  // Splitwise-style: core columns first, then one net-balance column per
+  // member. Only auto-choose this when at least two member columns remain.
+  if (fields.has('date') && fields.has('description') && fields.has('amount')
+      && unmapped.length >= 2) {
+    for (const i of unmapped) mapping[i] = 'member_balance';
+  }
+  return mapping;
+}
+
+function categoryFor(rawCategory, description) {
+  const raw = cleanCsvText(rawCategory, 80);
+  if (raw) {
+    const alias = CATEGORY_ALIASES.get(raw.toLowerCase())
+      || CATEGORY_ALIASES.get(normalizeCsvName(raw));
+    if (alias) return { category: alias, corrected: alias !== raw };
+    const suggested = suggestCategory(`${raw} ${description}`);
+    return { category: suggested, corrected: true, unknown: raw };
+  }
+  return { category: suggestCategory(description), corrected: false };
+}
+
+function typeFor(rawType, rawCategory, description) {
+  const text = normalizeCsvName(`${rawType || ''}`);
+  if (['settlement', 'payment', 'settle', 'settled', 'paid back', 'reimbursement'].includes(text)) return 'settlement';
+  if (['income', 'received', 'credit', 'refund'].includes(text)) return 'income';
+  if (['transfer', 'sent', 'gave'].includes(text)) return 'transfer';
+  if (['expense', 'spent', 'debit', 'purchase'].includes(text)) return 'expense';
+  if (normalizeCsvName(rawCategory) === 'payment') return 'settlement';
+  if (!text && /\bsettlement\b/i.test(description || '')) return 'settlement';
+  return text ? null : 'expense';
+}
+
+export const entryImportSignature = (e) => JSON.stringify([
+  'entry', e.type, e.entry_date, normalizeCsvName(e.description),
+  e.amount_paise, e.category, e.payer_id,
+  [...(e.splits || [])].map((s) => [s.member_id, s.amount_paise])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+]);
+export const settlementImportSignature = (s) => JSON.stringify([
+  'settlement', s.entry_date || String(new Date(s.created_at).toISOString()).slice(0, 10),
+  s.from_id, s.to_id, s.amount_paise,
+]);
+
+function reconstructNetRow({ nets, amountPaise, type }) {
+  // nets: Map member_id -> net paise (positive = should receive / paid more).
+  const positives = [...nets.entries()].filter(([, v]) => v > 0)
+    .map(([id, v]) => ({ id, left: v }));
+  const negatives = [...nets.entries()].filter(([, v]) => v < 0)
+    .map(([id, v]) => ({ id, left: -v }));
+  if (type === 'settlement') {
+    const settlements = [];
+    let i = 0, j = 0;
+    while (i < positives.length && j < negatives.length) {
+      const pay = Math.min(positives[i].left, negatives[j].left);
+      if (pay > 0) settlements.push({ from_id: positives[i].id, to_id: negatives[j].id, amount_paise: pay });
+      positives[i].left -= pay; negatives[j].left -= pay;
+      if (!positives[i].left) i++;
+      if (!negatives[j].left) j++;
+    }
+    return { settlements };
+  }
+  const totalPositive = positives.reduce((s, x) => s + x.left, 0);
+  if (!positives.length) return { error: 'Member balance columns do not show who paid' };
+  if (amountPaise < totalPositive) {
+    return { error: 'Member balances are larger than the expense amount, so this row cannot be rebuilt safely' };
+  }
+  // Preserve the original cost and exact balances. Each positive member is
+  // a payer; their own share is part of (cost - total positive balance),
+  // allocated by net balance. Negative members' shares are allocated across
+  // payer entries so every entry sums exactly.
+  const ownShareTotal = amountPaise - totalPositive;
+  const ownShares = totalPositive
+    ? computeSplits(Math.max(ownShareTotal, 1), 'shares',
+      positives.map((p) => ({ member_id: p.id, shares: p.left })))
+    : [];
+  const ownById = new Map(ownShares.map((s) => [s.member_id, ownShareTotal ? s.amount_paise : 0]));
+  const debtQueue = negatives.map((x) => ({ ...x }));
+  const entries = [];
+  for (const payer of positives) {
+    let debtLeft = payer.left;
+    const splits = [];
+    const own = ownById.get(payer.id) || 0;
+    if (own > 0) splits.push({ member_id: payer.id, amount_paise: own });
+    while (debtLeft > 0 && debtQueue.length) {
+      const take = Math.min(debtLeft, debtQueue[0].left);
+      if (take > 0) splits.push({ member_id: debtQueue[0].id, amount_paise: take });
+      debtLeft -= take; debtQueue[0].left -= take;
+      if (!debtQueue[0].left) debtQueue.shift();
+    }
+    const paid = payer.left + own;
+    if (paid > 0 && splits.length) {
+      entries.push({ payer_id: payer.id, amount_paise: paid, splits });
+    }
+  }
+  return { entries };
+}
+
+export function normalizeCsvImport({
+  csvText, columnMapping = null, memberMapping = {}, members = [],
+  existingSignatures = new Set(), existingBalances = new Map(),
+  alreadyImported = false,
+} = {}) {
+  const detected = detectCsv(csvText);
+  if (detected.error) return { error: detected.error };
+  const { headers, dataRows, titleRows, hasHeader, delimiter } = detected;
+  const autoMapping = autoColumnMapping(headers, hasHeader);
+  const mapping = {};
+  const usedFields = new Set();
+  const warnings = [];
+  headers.forEach((_, i) => {
+    let field = columnMapping?.[i] ?? columnMapping?.[String(i)] ?? autoMapping[i];
+    if (!CSV_IMPORT_FIELDS.includes(field)) field = 'ignore';
+    if (field !== 'ignore' && field !== 'member_balance' && usedFields.has(field)) {
+      warnings.push(`Column “${headers[i]}” was ignored because another column already provides ${field.replaceAll('_', ' ')}.`);
+      field = 'ignore';
+    }
+    if (field !== 'ignore' && field !== 'member_balance') usedFields.add(field);
+    mapping[i] = field;
+  });
+  const fieldIndex = {};
+  headers.forEach((_, i) => { if (mapping[i] !== 'ignore' && mapping[i] !== 'member_balance') fieldIndex[mapping[i]] = i; });
+  const memberBalanceCols = headers.map((h, i) => ({ header: h, index: i }))
+    .filter((x) => mapping[x.index] === 'member_balance');
+  const format = memberBalanceCols.length >= 2
+    ? 'Splitwise-style member balances'
+    : hasHeader ? 'Generic CSV' : 'Generic CSV (no header row)';
+  if (!('amount' in fieldIndex)) {
+    return { error: 'No amount column was found. Choose the amount column in Column mapping.', headers, mapping, format };
+  }
+  if (!('date' in fieldIndex)) {
+    return { error: 'No date column was found. Choose the date column in Column mapping.', headers, mapping, format };
+  }
+
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  const autoMember = (name) => {
+    const key = normalizeCsvName(name);
+    if (!key) return null;
+    const exact = members.filter((m) =>
+      normalizeCsvName(m.name) === key || normalizeCsvName(m.username) === key);
+    if (exact.length === 1) return exact[0].id;
+    const partial = members.filter((m) => {
+      const full = normalizeCsvName(m.name);
+      const tokens = full.split(' ');
+      return tokens.includes(key) || full.startsWith(`${key} `) || key.startsWith(`${full} `);
+    });
+    return partial.length === 1 ? partial[0].id : null;
+  };
+
+  // Collect every CSV person name first so the preview can ask for mapping
+  // even when some rows also have other problems.
+  const valueOf = (row, field) => field in fieldIndex ? String(row.cells[fieldIndex[field]] ?? '') : '';
+  const csvNames = new Map();
+  const rememberName = (name) => {
+    const clean = cleanCsvText(name, 80);
+    if (clean && !csvNames.has(normalizeCsvName(clean))) csvNames.set(normalizeCsvName(clean), clean);
+  };
+  for (const col of memberBalanceCols) rememberName(col.header);
+  for (const row of dataRows) {
+    splitNames(valueOf(row, 'paid_by')).forEach(rememberName);
+    splitNames(valueOf(row, 'participants')).forEach(rememberName);
+    splitNames(valueOf(row, 'from')).forEach(rememberName);
+    splitNames(valueOf(row, 'to')).forEach(rememberName);
+    parseValueSpec(valueOf(row, 'split_values')).entries.forEach((e) => rememberName(e.name));
+  }
+  const suggestedMemberMapping = {};
+  for (const name of csvNames.values()) {
+    const explicit = memberMapping?.[name];
+    if (explicit === CSV_SKIP_MEMBER || memberById.has(explicit)) suggestedMemberMapping[name] = explicit;
+    else {
+      const auto = autoMember(name);
+      if (auto) suggestedMemberMapping[name] = auto;
+    }
+  }
+  const resolveName = (name) => {
+    const clean = cleanCsvText(name, 80);
+    const mapped = suggestedMemberMapping[clean];
+    if (mapped === CSV_SKIP_MEMBER) return { skip: true, name: clean };
+    if (memberById.has(mapped)) return { id: mapped, name: clean };
+    return { unresolved: true, name: clean };
+  };
+
+  const issues = [];
+  const ready = [];
+  const seenSignatures = new Set();
+  const unresolvedUsed = new Set();
+  let duplicateCount = 0, skippedCount = 0, validSourceRows = 0;
+  let totalAmountPaise = 0, totalExpensePaise = 0;
+  const dates = [];
+  const sample = [];
+  const addIssue = (row, severity, reason, description = '') => {
+    if (issues.length < 80) issues.push({ row, severity, reason, description: cleanCsvText(description, 100) });
+  };
+  for (const row of titleRows) {
+    addIssue(row.sourceRow, 'skipped', 'Title row before the CSV header was skipped');
+  }
+
+  const acceptGenerated = (sourceRow, generated, description) => {
+    let accepted = 0;
+    for (const item of generated) {
+      item.signature = item.kind === 'settlement'
+        ? settlementImportSignature(item) : entryImportSignature(item);
+      if (existingSignatures.has(item.signature) || seenSignatures.has(item.signature)) {
+        duplicateCount++;
+        addIssue(sourceRow, 'duplicate', 'Duplicate row — already in this list or repeated in the file', description);
+        continue;
+      }
+      seenSignatures.add(item.signature);
+      ready.push(item);
+      accepted++;
+      totalAmountPaise += item.amount_paise;
+      if (item.kind === 'entry' && item.type === 'expense') totalExpensePaise += item.amount_paise;
+      dates.push(item.entry_date);
+      if (sample.length < 8) {
+        sample.push({
+          row: sourceRow, date: item.entry_date,
+          type: item.kind === 'settlement' ? 'settlement' : item.type,
+          description: item.description, category: item.category || 'other',
+          amount_paise: item.amount_paise,
+          paid_by: item.kind === 'settlement'
+            ? memberById.get(item.from_id)?.name || ''
+            : memberById.get(item.payer_id)?.name || '',
+          participants: item.kind === 'settlement'
+            ? [memberById.get(item.to_id)?.name || '']
+            : item.splits.map((s) => memberById.get(s.member_id)?.name || ''),
+        });
+      }
+    }
+    if (accepted) validSourceRows++;
+    return accepted;
+  };
+
+  for (const row of dataRows) {
+    const descriptionRaw = valueOf(row, 'description');
+    const description = cleanCsvText(descriptionRaw, 200);
+    const rawCategory = valueOf(row, 'category');
+    const amountText = valueOf(row, 'amount');
+    const dateText = valueOf(row, 'date');
+    const isSummary = /^(total|grand total|balance|closing balance|opening balance|summary)\b/i
+      .test(description) && (!dateText.trim() || !valueOf(row, 'paid_by').trim());
+    if (isSummary) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'skipped', 'Summary/total row was skipped', description);
+      continue;
+    }
+    const currency = cleanCsvText(valueOf(row, 'currency'), 20).toUpperCase();
+    if (currency && !['INR', 'RS', 'RS.', '₹', 'RUPEE', 'RUPEES'].includes(currency)) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'error', `Currency ${currency} is not supported. SabkaSplit imports INR only; this row was not converted.`, description);
+      continue;
+    }
+    const parsedDate = parseCsvDate(dateText);
+    if (parsedDate.error) {
+      skippedCount++; addIssue(row.sourceRow, 'error', parsedDate.error, description); continue;
+    }
+    const parsedAmount = parseCsvAmount(amountText);
+    if (parsedAmount.error) {
+      skippedCount++; addIssue(row.sourceRow, 'error', parsedAmount.error, description); continue;
+    }
+    if (parsedAmount.paise === 0) {
+      skippedCount++; addIssue(row.sourceRow, 'skipped', 'Zero-amount row was skipped', description); continue;
+    }
+    const type = typeFor(valueOf(row, 'type'), rawCategory, description);
+    if (!type) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'error', `Type “${cleanCsvText(valueOf(row, 'type'), 40)}” is not supported`, description);
+      continue;
+    }
+    const cat = categoryFor(rawCategory, description);
+    if (cat.unknown) {
+      addIssue(row.sourceRow, 'warning', `Category “${cat.unknown}” was corrected to ${CATEGORIES.find((c) => c.key === cat.category)?.label || 'Other'}`, description);
+    }
+
+    // Splitwise-style net-balance columns.
+    const netCells = memberBalanceCols.map((col) => ({
+      name: col.header, value: String(row.cells[col.index] ?? '').trim(),
+    }));
+    if (netCells.length >= 2 && netCells.some((x) => x.value !== '')) {
+      const nets = new Map();
+      let bad = null, skip = false;
+      for (const cell of netCells) {
+        const resolved = resolveName(cell.name);
+        if (resolved.skip) { skip = true; continue; }
+        if (resolved.unresolved) {
+          unresolvedUsed.add(cell.name);
+          bad = `Member “${cell.name}” is not matched to a list member`;
+          continue;
+        }
+        const parsed = cell.value === '' ? { paise: 0 } : parseCsvAmount(cell.value);
+        if (parsed.error) { bad = `Member balance for “${cell.name}” is not a valid amount`; continue; }
+        nets.set(resolved.id, (nets.get(resolved.id) || 0) + parsed.paise);
+      }
+      if (skip) {
+        skippedCount++; addIssue(row.sourceRow, 'skipped', 'Row skipped because a member was set to “Skip rows”', description); continue;
+      }
+      if (bad) { skippedCount++; addIssue(row.sourceRow, 'error', bad, description); continue; }
+      let netSum = [...nets.values()].reduce((s, v) => s + v, 0);
+      if (netSum !== 0 && Math.abs(netSum) <= Math.max(2, nets.size)) {
+        const largest = [...nets.entries()].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
+        if (largest) { nets.set(largest[0], largest[1] - netSum); netSum = 0; }
+        addIssue(row.sourceRow, 'warning', 'Small rounding difference in member balances was corrected', description);
+      }
+      if (netSum !== 0) {
+        skippedCount++;
+        addIssue(row.sourceRow, 'error', 'Member balances do not add up to zero, so this row cannot be rebuilt safely', description);
+        continue;
+      }
+      const amountPaise = Math.abs(parsedAmount.paise);
+      if (amountPaise > 100_000_000_00) {
+        skippedCount++; addIssue(row.sourceRow, 'error', 'Amount is too large', description); continue;
+      }
+      const rebuilt = reconstructNetRow({ nets, amountPaise, type });
+      if (rebuilt.error) {
+        skippedCount++; addIssue(row.sourceRow, 'error', rebuilt.error, description); continue;
+      }
+      const generated = type === 'settlement'
+        ? rebuilt.settlements.map((s) => ({
+          kind: 'settlement', ...s, entry_date: parsedDate.date,
+          description: description || 'Settlement payment', category: 'other', source_row: row.sourceRow,
+        }))
+        : rebuilt.entries.map((e) => ({
+          kind: 'entry', type: 'expense', ...e, entry_date: parsedDate.date,
+          description: description || 'Imported expense', category: cat.category,
+          split_type: 'exact', source_row: row.sourceRow,
+        }));
+      if (!generated.length) {
+        skippedCount++; addIssue(row.sourceRow, 'skipped', 'Row has no balance effect and was skipped', description); continue;
+      }
+      acceptGenerated(row.sourceRow, generated, description);
+      continue;
+    }
+
+    // Generic payer + participants row.
+    let entryType = type;
+    let amountPaise = parsedAmount.paise;
+    if (amountPaise < 0) {
+      if (entryType === 'settlement' || entryType === 'transfer') {
+        skippedCount++;
+        addIssue(row.sourceRow, 'error', 'Negative settlement/transfer amount cannot be imported safely', description);
+        continue;
+      }
+      entryType = 'income';
+      amountPaise = Math.abs(amountPaise);
+      addIssue(row.sourceRow, 'warning', 'Negative amount was corrected to income/refund', description);
+    }
+    if (amountPaise > 100_000_000_00) {
+      skippedCount++; addIssue(row.sourceRow, 'error', 'Amount is too large', description); continue;
+    }
+    if (entryType === 'settlement') {
+      const fromNames = splitNames(valueOf(row, 'from') || valueOf(row, 'paid_by'));
+      const toNames = splitNames(valueOf(row, 'to') || valueOf(row, 'participants'));
+      if (fromNames.length !== 1 || toNames.length !== 1) {
+        skippedCount++;
+        addIssue(row.sourceRow, 'error', 'Settlement needs exactly one From member and one To member', description);
+        continue;
+      }
+      const from = resolveName(fromNames[0]);
+      const to = resolveName(toNames[0]);
+      if (from.skip || to.skip) {
+        skippedCount++; addIssue(row.sourceRow, 'skipped', 'Row skipped because a member was set to “Skip rows”', description); continue;
+      }
+      if (from.unresolved || to.unresolved) {
+        if (from.unresolved) unresolvedUsed.add(from.name);
+        if (to.unresolved) unresolvedUsed.add(to.name);
+        skippedCount++;
+        addIssue(row.sourceRow, 'error', `Member “${from.unresolved ? from.name : to.name}” is not matched to a list member`, description);
+        continue;
+      }
+      if (from.id === to.id) {
+        skippedCount++; addIssue(row.sourceRow, 'error', 'Settlement From and To members are the same', description); continue;
+      }
+      acceptGenerated(row.sourceRow, [{
+        kind: 'settlement', from_id: from.id, to_id: to.id, amount_paise: amountPaise,
+        entry_date: parsedDate.date, description: description || 'Settlement payment',
+        category: 'other', source_row: row.sourceRow,
+      }], description);
+      continue;
+    }
+
+    const payerNames = splitNames(valueOf(row, 'paid_by') || valueOf(row, 'from'));
+    if (payerNames.length !== 1) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'error', payerNames.length
+        ? 'Multiple payers in one row cannot be imported safely. Split it into one row per payer.'
+        : 'Paid by member is missing', description);
+      continue;
+    }
+    const payer = resolveName(payerNames[0]);
+    if (payer.skip) {
+      skippedCount++; addIssue(row.sourceRow, 'skipped', 'Row skipped because the payer was set to “Skip rows”', description); continue;
+    }
+    if (payer.unresolved) {
+      unresolvedUsed.add(payer.name); skippedCount++;
+      addIssue(row.sourceRow, 'error', `Member “${payer.name}” is not matched to a list member`, description);
+      continue;
+    }
+    const spec = parseValueSpec(valueOf(row, 'split_values'));
+    let participantNames = splitNames(valueOf(row, 'participants') || valueOf(row, 'to'));
+    if (!participantNames.length && spec.entries.length) participantNames = spec.entries.map((e) => e.name);
+    let defaultAll = false;
+    if (!participantNames.length) {
+      participantNames = members.map((m) => m.name);
+      defaultAll = true;
+    }
+    const participants = [];
+    let badMember = null, skipRow = false;
+    for (const name of participantNames) {
+      const resolved = resolveName(name);
+      if (resolved.skip) { skipRow = true; continue; }
+      if (resolved.unresolved) { unresolvedUsed.add(resolved.name); badMember = resolved.name; continue; }
+      if (!participants.some((p) => p.id === resolved.id)) participants.push({ id: resolved.id, name });
+    }
+    if (skipRow) {
+      skippedCount++; addIssue(row.sourceRow, 'skipped', 'Row skipped because a member was set to “Skip rows”', description); continue;
+    }
+    if (badMember || !participants.length) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'error', badMember
+        ? `Member “${badMember}” is not matched to a list member`
+        : 'No split members were found', description);
+      continue;
+    }
+    if (defaultAll) {
+      addIssue(row.sourceRow, 'warning', 'No participants in CSV, so this row is split equally among all list members', description);
+    }
+
+    const rawSplitType = normalizeCsvName(valueOf(row, 'split_type'));
+    const splitValuesHeader = 'split_values' in fieldIndex ? headers[fieldIndex.split_values] : '';
+    let splitType = ['equal', 'shares', 'percent', 'exact'].includes(rawSplitType)
+      ? rawSplitType : null;
+    if (!splitType) {
+      if (/percent/i.test(splitValuesHeader)) splitType = 'percent';
+      else if (/exact|member shares/i.test(splitValuesHeader)) splitType = 'exact';
+      else if (spec.entries.length || spec.aligned.length) splitType = 'shares';
+      else splitType = 'equal';
+    }
+    if (splitType !== 'equal' && !spec.entries.length && !spec.aligned.length) {
+      addIssue(row.sourceRow, 'warning', `No ${splitType} values were found, so this row was corrected to an equal split`, description);
+      splitType = 'equal';
+    }
+    const valueByMember = new Map();
+    let badValue = null;
+    if (spec.entries.length) {
+      for (const entry of spec.entries) {
+        const resolved = resolveName(entry.name);
+        if (resolved.skip) { skipRow = true; continue; }
+        if (resolved.unresolved) { unresolvedUsed.add(resolved.name); badMember = resolved.name; continue; }
+        valueByMember.set(resolved.id, entry.value);
+        if (!participants.some((p) => p.id === resolved.id)) participants.push({ id: resolved.id, name: entry.name });
+      }
+    } else if (spec.aligned.length) {
+      if (spec.aligned.length !== participants.length) {
+        badValue = 'Split values do not match the number of participants';
+      } else {
+        participants.forEach((p, i) => valueByMember.set(p.id, spec.aligned[i]));
+      }
+    }
+    if (skipRow) {
+      skippedCount++; addIssue(row.sourceRow, 'skipped', 'Row skipped because a member was set to “Skip rows”', description); continue;
+    }
+    if (badMember || badValue) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'error', badValue || `Member “${badMember}” is not matched to a list member`, description);
+      continue;
+    }
+    const parts = participants.map((p) => {
+      const raw = valueByMember.get(p.id);
+      if (splitType === 'exact') {
+        const parsed = raw === undefined ? { paise: 0 } : parseCsvAmount(raw);
+        if (parsed.error || parsed.paise < 0) badValue = `Exact split for “${p.name}” is not valid`;
+        return { member_id: p.id, exact_paise: parsed.paise || 0 };
+      }
+      if (splitType === 'percent') {
+        const percent = raw === undefined ? 0 : Number(String(raw).replace('%', '').replaceAll(',', ''));
+        if (!Number.isFinite(percent) || percent < 0) badValue = `Percent split for “${p.name}” is not valid`;
+        return { member_id: p.id, percent };
+      }
+      if (splitType === 'shares') {
+        const shares = raw === undefined ? 0 : Number(String(raw).replaceAll(',', ''));
+        if (!Number.isFinite(shares) || shares < 0) badValue = `Share value for “${p.name}” is not valid`;
+        return { member_id: p.id, shares };
+      }
+      return { member_id: p.id };
+    });
+    if (badValue) {
+      skippedCount++; addIssue(row.sourceRow, 'error', badValue, description); continue;
+    }
+    let splits;
+    try {
+      splits = computeSplits(amountPaise, splitType, parts);
+    } catch (err) {
+      skippedCount++; addIssue(row.sourceRow, 'error', err.message, description); continue;
+    }
+    const echo = new Map(parts.map((p) => [p.member_id,
+      splitType === 'shares' ? p.shares : splitType === 'percent' ? p.percent : null]));
+    splits = splits.map((s) => ({ ...s, shares_echo: echo.get(s.member_id) ?? null }));
+    acceptGenerated(row.sourceRow, [{
+      kind: 'entry', type: entryType, description: description || 'Imported entry',
+      amount_paise: amountPaise, category: cat.category, payer_id: payer.id,
+      entry_date: parsedDate.date, split_type: splitType, splits, source_row: row.sourceRow,
+    }], description);
+  }
+
+  const deltaBalances = computeBalances(
+    members.map((m) => m.id),
+    ready.filter((x) => x.kind === 'entry'),
+    ready.filter((x) => x.kind === 'settlement')
+      .map((x) => ({ ...x, status: 'confirmed' })));
+  const balancesAfter = deltaBalances.map((b) => ({
+    member_id: b.member_id,
+    name: memberById.get(b.member_id)?.name || '',
+    net_paise: (existingBalances.get(b.member_id) || 0) + b.net_paise,
+    change_paise: b.net_paise,
+  }));
+  const unresolvedNames = [...csvNames.values()]
+    .filter((name) => !suggestedMemberMapping[name]);
+  const canSave = ready.length > 0 && unresolvedUsed.size === 0 && !alreadyImported;
+  return {
+    format,
+    delimiter: delimiter === '\t' ? 'tab' : delimiter === ';' ? 'semicolon' : 'comma',
+    headers, mapping, members: members.map((m) => ({
+      id: m.id, name: m.name, username: m.username || null, role: m.role || 'member',
+    })),
+    csv_names: [...csvNames.values()],
+    member_mapping: suggestedMemberMapping,
+    unresolved_names: unresolvedNames,
+    unresolved_used_names: [...unresolvedUsed],
+    row_count: dataRows.length,
+    valid_row_count: validSourceRows,
+    ready_count: ready.length,
+    duplicate_count: duplicateCount,
+    skipped_count: skippedCount,
+    total_amount_paise: totalAmountPaise,
+    total_expense_paise: totalExpensePaise,
+    date_from: dates.length ? [...dates].sort()[0] : null,
+    date_to: dates.length ? [...dates].sort().at(-1) : null,
+    balances_after: balancesAfter,
+    sample, issues, warnings,
+    already_imported: alreadyImported,
+    can_save: canSave,
+    rows: ready,
+  };
+}

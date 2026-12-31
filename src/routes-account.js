@@ -2,7 +2,7 @@ import { appConfig } from './config.js';
 import { cashBooks, cashEntries, listsWithBalances } from './books.js';
 import { chatMessageShape, dmMessageShape } from './chat.js';
 import { GOOGLE_ONLY, b64, bad, createSession, eraseAccount, hashPassword, isAdminUser, json, now, publicUser, rateLimit, sha256Hex, uid, verifyPassword } from './core.js';
-import { PIN_MAX_WRONG, PIN_RE, clearPinWrong, deliverPush, pinWrongState, provePinOwnership, recordPinWrong } from './push.js';
+import { PIN_MAX_WRONG, PIN_RE, clearPinWrong, deliverPush, getPushPreferences, pinWrongState, provePinOwnership, recordPinWrong, updatePushPreference } from './push.js';
 import { RESERVED_USERNAMES, cleanUsername, listEntries, listMembers, logHistory, normalizeMobileNumber, usernameTaken, validUpi, validUsername } from './users.js';
 import { unb64url, vapidConfigured } from './webpush.js';
 
@@ -214,7 +214,8 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
     const outLists = [];
     for (const l of lists) {
       const [members, entries, { results: photos },
-        { results: settlements }, { results: history }, { results: chatMessages }] = await Promise.all([
+        { results: settlements }, { results: history }, { results: chatMessages },
+        { results: importBatches }] = await Promise.all([
         listMembers(env, l.id, { includeMobile: false }), listEntries(env, l.id),
         env.DB.prepare('SELECT entry_id, mime, byte_size, width, height, data FROM entry_photos WHERE list_id = ?').bind(l.id).all(),
         env.DB.prepare('SELECT * FROM settlements WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
@@ -231,13 +232,14 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
               OR (cm.created_at = COALESCE(cc.cleared_at, 0)
                 AND cm.id > COALESCE(cc.cleared_message_id, '')))
           ORDER BY cm.created_at, cm.id`).bind(me.id, l.id).all(),
+        env.DB.prepare('SELECT id, file_name, source_format, row_count, imported_count, duplicate_count, skipped_count, created_at, undone_at FROM import_batches WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
       ]);
       const photoByEntry = new Map(photos.map((p) => [p.entry_id, {
         mime: p.mime, byte_size: p.byte_size, width: p.width, height: p.height,
         data_base64: b64(p.data instanceof Uint8Array ? p.data : new Uint8Array(p.data)),
       }]));
       for (const e of entries) if (photoByEntry.has(e.id)) e.photo = photoByEntry.get(e.id);
-      outLists.push({ ...l, members, entries, settlements, history, chat_messages: chatMessages.map(chatMessageShape) });
+      outLists.push({ ...l, members, entries, settlements, history, import_batches: importBatches, chat_messages: chatMessages.map(chatMessageShape) });
     }
     const { results: dmRows } = await env.DB.prepare(
       `SELECT dm.*, u.name AS sender_name, u.username AS sender_username,
@@ -303,16 +305,33 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
   }
 
 
+  if (path === '/api/push/preferences' && method === 'GET') {
+    return json({ preferences: await getPushPreferences(env, me.id) });
+  }
+  if (path === '/api/push/preferences' && method === 'PATCH') {
+    if (!(await rateLimit(env, `push-preferences:${me.id}`, 120, 60 * 60 * 1000))) {
+      return bad('Too many notification changes. Try again in an hour.', 429);
+    }
+    const out = await updatePushPreference(env, me.id, body);
+    if (out.error) return bad(out.error, out.status || 400);
+    return json({ ok: true, preferences: out.preferences });
+  }
+
   if (path === '/api/push/test' && method === 'POST') {
     if (!vapidConfigured(env)) return bad('Phone notifications are not active yet', 503);
     if (!(await rateLimit(env, `push-test:${me.id}`, 10, 60 * 60 * 1000))) {
       return bad('Too many test notifications. Try again later.', 429);
     }
+    const preferences = await getPushPreferences(env, me.id);
+    if (!preferences.master_enabled) {
+      return json({ ok: true, sent: 0, master_enabled: false,
+        message: 'Push notifications are off in Settings. Turn the master switch on, then send a test.' });
+    }
     const sent = await deliverPush(env, [me.id], {
       title: 'SabkaSplit', body: 'Phone notifications are working ✓',
       tag: 'sabkasplit-test', url: '/',
     });
-    return json({ ok: true, sent });
+    return json({ ok: true, sent, master_enabled: true });
   }
 
   // ----- Web Push subscriptions -----

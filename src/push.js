@@ -39,11 +39,100 @@ export async function deliverPush(env, userIds, payload) {
   }));
   return outcomes.reduce((n, o) => n + (o.status === 'fulfilled' ? o.value : 0), 0);
 }
+// Push preferences: master is account-level (users.push_notifications_enabled,
+// default ON). Individual list/DM OFF is exactly the existing Safe Chat mute
+// (chat_mutes/dm_mutes), so Settings and in-chat Mute can never disagree.
+// No mute row = ON, including every newly created/joined list or DM.
+export async function getPushPreferences(env, userId) {
+  const [user, { results: lists }, { results: dms }] = await Promise.all([
+    env.DB.prepare('SELECT push_notifications_enabled FROM users WHERE id = ?')
+      .bind(userId).first(),
+    env.DB.prepare(
+      `SELECT l.id, l.name, l.icon, l.color,
+              CASE WHEN EXISTS (SELECT 1 FROM chat_mutes mu
+                WHERE mu.list_id = l.id AND mu.user_id = ? AND mu.muted = 1)
+                THEN 1 ELSE 0 END AS muted
+       FROM lists l JOIN list_members lm ON lm.list_id = l.id
+       WHERE lm.user_id = ? AND COALESCE(l.kind, 'split') = 'split'
+       ORDER BY l.created_at DESC, l.name`).bind(userId, userId).all(),
+    env.DB.prepare(
+      `SELECT u.id AS friend_id, u.name, u.username,
+              CASE WHEN EXISTS (SELECT 1 FROM dm_mutes mu
+                WHERE mu.user_id = ? AND mu.friend_id = u.id AND mu.muted = 1)
+                THEN 1 ELSE 0 END AS muted
+       FROM friendships f
+       JOIN users u ON u.id = CASE WHEN f.requester_id = ?
+         THEN f.addressee_id ELSE f.requester_id END
+       WHERE f.status = 'accepted' AND (f.requester_id = ? OR f.addressee_id = ?)
+         AND NOT EXISTS (SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+              OR (b.blocker_id = u.id AND b.blocked_id = ?))
+       ORDER BY u.name`).bind(userId, userId, userId, userId, userId, userId).all(),
+  ]);
+  return {
+    master_enabled: user?.push_notifications_enabled !== 0,
+    lists: lists.map((l) => ({ ...l, muted: Boolean(l.muted), enabled: !l.muted })),
+    dms: dms.map((d) => ({ ...d, muted: Boolean(d.muted), enabled: !d.muted })),
+  };
+}
+
+export async function updatePushPreference(env, userId, body) {
+  const hasMaster = typeof body?.master_enabled === 'boolean';
+  const hasList = typeof body?.list_id === 'string' && typeof body?.enabled === 'boolean';
+  const hasDm = typeof body?.friend_id === 'string' && typeof body?.enabled === 'boolean';
+  if ([hasMaster, hasList, hasDm].filter(Boolean).length !== 1) {
+    return { error: 'Choose one notification setting to change' };
+  }
+  if (hasMaster) {
+    await env.DB.prepare(
+      'UPDATE users SET push_notifications_enabled = ? WHERE id = ?')
+      .bind(body.master_enabled ? 1 : 0, userId).run();
+  } else if (hasList) {
+    const member = await env.DB.prepare(
+      `SELECT 1 AS ok FROM list_members lm JOIN lists l ON l.id = lm.list_id
+       WHERE lm.list_id = ? AND lm.user_id = ? AND COALESCE(l.kind, 'split') = 'split'`)
+      .bind(body.list_id, userId).first();
+    if (!member) return { error: 'You are not a member of this list', status: 403 };
+    if (body.enabled) {
+      // ON is the default: store nothing.
+      await env.DB.prepare('DELETE FROM chat_mutes WHERE list_id = ? AND user_id = ?')
+        .bind(body.list_id, userId).run();
+    } else {
+      await env.DB.prepare(
+        `INSERT INTO chat_mutes (list_id, user_id, muted, updated_at) VALUES (?, ?, 1, ?)
+         ON CONFLICT(list_id, user_id) DO UPDATE SET muted = 1,
+           updated_at = excluded.updated_at`)
+        .bind(body.list_id, userId, now()).run();
+    }
+  } else {
+    const friend = await env.DB.prepare(
+      `SELECT 1 AS ok FROM friendships
+       WHERE status = 'accepted'
+         AND ((requester_id = ? AND addressee_id = ?)
+           OR (addressee_id = ? AND requester_id = ?))`)
+      .bind(userId, body.friend_id, userId, body.friend_id).first();
+    if (!friend) return { error: 'This person is not in your friends', status: 403 };
+    if (body.enabled) {
+      await env.DB.prepare('DELETE FROM dm_mutes WHERE user_id = ? AND friend_id = ?')
+        .bind(userId, body.friend_id).run();
+    } else {
+      await env.DB.prepare(
+        `INSERT INTO dm_mutes (user_id, friend_id, muted, updated_at) VALUES (?, ?, 1, ?)
+         ON CONFLICT(user_id, friend_id) DO UPDATE SET muted = 1,
+           updated_at = excluded.updated_at`)
+        .bind(userId, body.friend_id, now()).run();
+    }
+  }
+  return { preferences: await getPushPreferences(env, userId) };
+}
+
 export async function pushListMessage(env, listId, sender, row) {
   const { results } = await env.DB.prepare(
     `SELECT lm.user_id, l.name AS list_name FROM list_members lm
      JOIN lists l ON l.id = lm.list_id
+     JOIN users recipient ON recipient.id = lm.user_id
      WHERE lm.list_id = ? AND lm.user_id <> ?
+       AND COALESCE(recipient.push_notifications_enabled, 1) = 1
        AND NOT EXISTS (SELECT 1 FROM chat_mutes mu WHERE mu.list_id = lm.list_id
          AND mu.user_id = lm.user_id AND mu.muted = 1)
        AND NOT EXISTS (SELECT 1 FROM chat_clears cc WHERE cc.list_id = lm.list_id
@@ -59,7 +148,9 @@ export async function pushListMessage(env, listId, sender, row) {
 export async function pushDmMessage(env, friendId, sender, row) {
   const allowed = await env.DB.prepare(
     `SELECT 1 AS ok FROM friendships f
-     WHERE f.status = 'accepted'
+     JOIN users recipient ON recipient.id = ?
+     WHERE COALESCE(recipient.push_notifications_enabled, 1) = 1
+       AND f.status = 'accepted'
        AND ((f.requester_id = ? AND f.addressee_id = ?)
          OR (f.addressee_id = ? AND f.requester_id = ?))
        AND NOT EXISTS (SELECT 1 FROM user_blocks b
@@ -69,7 +160,7 @@ export async function pushDmMessage(env, friendId, sender, row) {
          WHERE mu.user_id = ? AND mu.friend_id = ? AND mu.muted = 1)
        AND NOT EXISTS (SELECT 1 FROM dm_clears dc
          WHERE dc.user_id = ? AND dc.friend_id = ? AND dc.hidden = 1)`)
-    .bind(sender.id, friendId, sender.id, friendId,
+    .bind(friendId, sender.id, friendId, sender.id, friendId,
       friendId, sender.id, sender.id, friendId,
       friendId, sender.id, friendId, sender.id).first();
   if (!allowed) return;

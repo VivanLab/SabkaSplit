@@ -385,13 +385,14 @@ function viewAccount() {
     chatlock: lineIcon('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.4"/>'),
     bell: lineIcon('<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>'),
     mail: lineIcon('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
+    upload: lineIcon('<path d="M12 16V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 16v3a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-3"/>'),
   };
   const themeCard = (v, label, note) => `<button type="button" class="theme-card ${pref === v ? 'selected' : ''}" data-theme-pref="${v}" aria-pressed="${pref === v}">
       <span class="theme-preview theme-preview-${v}" aria-hidden="true"><i></i><i></i><i></i></span>
       <b>${label}</b><small>${note}</small>
       <span class="theme-tick" aria-hidden="true">${pref === v ? '✓' : ''}</span></button>`;
   const sub = state.accountView || '';
-  const titles = { profile: 'Your profile', login: 'Login details', chatlock: 'Safe Chat lock', prefs: 'Preferences', install: 'Install app', export: 'Export data', info: 'Info' };
+  const titles = { profile: 'Your profile', login: 'Login details', chatlock: 'Safe Chat lock', prefs: 'Preferences', push: 'Push notifications', import: 'Import CSV', install: 'Install app', export: 'Export data', info: 'Info' };
   const head = sub
     ? `<div class="stickyhead account-sticky"><div class="topline account-topline"><button type="button" class="iconcircle account-back" id="account-back" aria-label="Back to Settings">←</button><span class="hello grow">${titles[sub] || 'Settings'}</span></div></div>`
     : `<div class="stickyhead account-sticky"><div class="topline account-topline"><img src="/icon-192.png" alt="" class="minilogo"><span class="hello grow">Settings</span>${state.me.is_admin ? '<button type="button" class="admin-link" id="admin-link">Admin</button>' : ''}</div></div>`;
@@ -409,7 +410,8 @@ function viewAccount() {
       <button type="button" class="account-row" id="goto-activity"><span class="account-row-icon" aria-hidden="true">🕘</span><span class="account-row-main"><b>Activity</b><small>Recent changes across your split lists</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
       ${row('login', ICONS.login, 'Login details', 'Email, password and close account')}
       ${row('chatlock', ICONS.chatlock, 'Safe Chat lock', state.me.safe_chat_lock ? 'On · 4-digit PIN' : 'Off · set a 4-digit PIN')}
-      ${row('prefs', ICONS.prefs, 'Preferences', 'Default home and theme')}
+      ${row('prefs', ICONS.prefs, 'Preferences', 'Default home, theme and notifications')}
+      ${row('import', ICONS.upload, 'Import CSV', 'Upload a CSV file into a split list')}
       ${row('install', ICONS.install, 'Install app', 'Phone shortcut and Android app')}
       ${row('export', ICONS.export, 'Export data', 'Download all your data as JSON')}
       ${row('info', ICONS.info, 'Info', 'Version, privacy and terms')}
@@ -510,7 +512,17 @@ function viewAccount() {
         <span class="account-row-main"><b>Payment reminders</b><small>A gentle nudge before you forget</small></span>
         <span class="account-pill">Coming soon</span></div>
     </div>
-    ${pushSettingsHtml()}`;
+    <div class="datehead">Notifications</div>
+    <div class="card account-menu account-sub-menu">
+      <button type="button" class="account-row" data-account-view="push">
+        <span class="account-row-icon" aria-hidden="true">${ICONS.bell}</span>
+        <span class="account-row-main"><b>Push notifications</b><small>Master switch, every list chat and every direct chat</small></span>
+        <span class="account-pill">${state.me.push_notifications_enabled === false ? 'Off' : 'On'}</span>
+        <span class="account-chevron" aria-hidden="true">›</span>
+      </button>
+    </div>`;
+  if (sub === 'push') return `${head}${pushSettingsPageHtml()}`;
+  if (sub === 'import') return `${head}${csvImportHtml()}`;
   if (sub === 'install') return `${head}${installPageHtml()}`;
   if (sub === 'export') return `${head}
     <div class="card account-sub-card">

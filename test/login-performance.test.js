@@ -7,7 +7,7 @@ import { readAppSource, readStyleSource, readWorkerSource } from './source-bundl
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push','0016_safe_chat_pin','0017_cashbook','0018_invite_expiry']) {
+  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0007_perf_indexes', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push','0016_safe_chat_pin','0017_cashbook','0018_invite_expiry', '0019_email_verification']) {
     db.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'));
   }
   let queries = 0;
@@ -51,7 +51,7 @@ test('login: lists response me hi, kam queries, wrong password 401', async () =>
   assert.equal(login.data.user.email, 'la@test.in');
   assert.equal(login.data.lists.length, 1, 'home lists login ke saath hi');
   assert.equal(login.data.lists[0].name, 'Trip');
-  assert.equal(login.data.version, 'ss-v1.12.64');
+  assert.equal(login.data.version, 'ss-v1.12.66');
   // rate-limit(1) + user(1) + session(1) + lists+members ek query(1)
   assert.ok(count() <= 4, `login queries=${count()}`);
   console.log(`login local: ${ms.toFixed(1)}ms queries=${count()}`);
@@ -67,15 +67,15 @@ test('bootstrap 401 me config, alag /api/config call nahi chahiye', async () => 
   assert.equal(boot.status, 401);
   assert.equal(boot.data.google_login, false);
   assert.equal(boot.data.email_reset, false);
-  assert.equal(boot.data.version, 'ss-v1.12.64');
+  assert.equal(boot.data.version, 'ss-v1.12.66');
 });
 
 test('login UI: instant loading, double-tap guard, visible error, timeout', () => {
   const app = readAppSource();
   const css = readStyleSource();
   const workerSrc = readWorkerSource();
-  assert.ok(app.includes("VERSION = 'ss-v1.12.64'"));
-  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.64'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.66'"));
+  assert.ok(workerSrc.includes("APP_VERSION = 'ss-v1.12.66'"));
   assert.ok(app.includes('let authBusy = false'));
   assert.ok(app.includes('if (authBusy) return'));
   assert.ok(app.includes("'Logging in…'"));
@@ -150,7 +150,7 @@ test('logout -> login same session: home render, auth DOM par dedupe nahi', asyn
   assert.equal(wrong.status, 401, 'wrong password login page par hi rakhe');
   const login = await call(env, '/api/login', { method: 'POST', body: { email: 'cycle@test.in', password: 'password123' } });
   assert.equal(login.status, 200);
-  assert.equal(login.data.version, 'ss-v1.12.64');
+  assert.equal(login.data.version, 'ss-v1.12.66');
   const boot = await call(env, '/api/bootstrap', { cookie: login.cookie });
   assert.equal(boot.status, 200, 'naya session turant kaam kare, restart nahi');
   assert.equal(boot.data.user.email, 'cycle@test.in');

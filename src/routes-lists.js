@@ -170,6 +170,7 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
         env.DB.prepare('DELETE FROM settlements WHERE list_id = ?').bind(listId),
         env.DB.prepare('DELETE FROM history WHERE list_id = ?').bind(listId),
         env.DB.prepare('DELETE FROM entries WHERE list_id = ?').bind(listId),
+        env.DB.prepare('DELETE FROM import_batches WHERE list_id = ?').bind(listId),
         env.DB.prepare('DELETE FROM list_members WHERE list_id = ?').bind(listId),
         env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(listId),
       ]);
@@ -365,12 +366,18 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
       return json({ ok: true, chat });
     }
     if (sub === '/messages/mute' && method === 'POST') {
-      const muted = body.muted === false ? 0 : 1;
-      await env.DB.prepare(
-        `INSERT INTO chat_mutes (list_id, user_id, muted, updated_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(list_id, user_id) DO UPDATE SET muted = excluded.muted,
-           updated_at = excluded.updated_at`)
-        .bind(listId, me.id, muted, now()).run();
+      // Same store as Settings push toggle: ON is default, so unmute deletes
+      // the row; only an explicit OFF/mute is stored.
+      if (body.muted === false) {
+        await env.DB.prepare('DELETE FROM chat_mutes WHERE list_id = ? AND user_id = ?')
+          .bind(listId, me.id).run();
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO chat_mutes (list_id, user_id, muted, updated_at) VALUES (?, ?, 1, ?)
+           ON CONFLICT(list_id, user_id) DO UPDATE SET muted = 1,
+             updated_at = excluded.updated_at`)
+          .bind(listId, me.id, now()).run();
+      }
       return json({ ok: true, chat: await chatSummary(env, listId, me.id) });
     }
     if (sub === '/messages/pin' && method === 'POST') {

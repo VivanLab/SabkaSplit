@@ -1,6 +1,6 @@
 export const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 export const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-export const APP_VERSION = 'ss-v1.12.64';
+export const APP_VERSION = 'ss-v1.12.66';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 export const GOOGLE_ONLY = '!google-only!';
@@ -148,6 +148,7 @@ export const publicUser = (u, env) => ({
   username: u.username || null,
   google: Boolean(u.google_sub),
   safe_chat_lock: Boolean(u.safe_chat_pin_hash),
+  push_notifications_enabled: u.push_notifications_enabled !== 0,
   is_admin: isAdminUser(env, u),
 });
 
@@ -197,17 +198,20 @@ export async function eraseAccount(env, userId) {
     env.DB.prepare('DELETE FROM dm_pins WHERE user_a = ? OR user_b = ? OR pinned_by = ?').bind(userId, userId, userId),
     env.DB.prepare('DELETE FROM dm_clears WHERE user_id = ? OR friend_id = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM import_batches WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM dm_messages WHERE user_a = ? OR user_b = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM dm_reads WHERE user_id = ? OR friend_id = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM user_blocks WHERE blocker_id = ? OR blocked_id = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').bind(userId),
     env.DB.prepare(
       `UPDATE users SET name = 'Deleted user',
          email = 'deleted-' || id || '@deleted.travelkhata.invalid',
          password_hash = ?, recovery_hash = ?, upi_id = NULL, mobile_number = NULL,
-         username = NULL, google_sub = NULL, last_active_at = NULL, safe_chat_pin_hash = NULL
+         username = NULL, google_sub = NULL, last_active_at = NULL, safe_chat_pin_hash = NULL,
+         push_notifications_enabled = 1
        WHERE id = ?`).bind(GOOGLE_ONLY, GOOGLE_ONLY, userId),
   ]);
 }
