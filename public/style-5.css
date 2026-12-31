@@ -380,7 +380,7 @@
 /* ss-v1.12.66 local: cashbook pagination */
 .cash-load-more{display:block;width:calc(100% - 24px);margin:10px 12px 0;min-height:42px}
 
-/* ss-v1.12.67 local: settlement objection banner/cards/sheets.
+/* ss-v1.12.68 local: settlement objection banner/cards/sheets.
    System font + existing neat type scale; text wraps, amounts stay tabular. */
 .objection-banner{display:flex;align-items:flex-start;gap:10px;width:100%;margin:10px 0 12px;padding:12px 14px;border:1px solid #f2b8b5;border-radius:14px;background:#fff4f3;color:var(--text);text-align:left;box-shadow:none}
 .objection-banner-icon{display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;border-radius:50%;background:#c2410c;color:#fff;font-weight:600}
@@ -439,3 +439,194 @@
   .settlement-card-actions{align-items:flex-start}
   .settlement-detail-summary strong{font-size:21px}
 }
+
+/* ss-v1.12.68 local: blue hero contrast + payment name wrap.
+   Generic .pos/.neg must never recolour text sitting on the blue card:
+   heading/amount/meta stay white, owed/owe meaning is label + tone dot. */
+body .settle-summary.pos,.settle-summary.neg,.settle-summary.zero,
+body .payments-summary{
+  color:#fff;background:linear-gradient(135deg,#0f4c9c,#1769c2 58%,#1b6fc4)}
+body .settle-summary .settle-summary-label,.payments-summary .payments-summary-label{
+  color:rgba(255,255,255,.94);opacity:1}
+body .settle-summary .settle-summary-label{display:inline-flex;align-items:center;gap:7px;align-self:flex-start}
+body .settle-summary .settle-summary-label::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:#fff}
+body .settle-summary.pos .settle-summary-label::before{background:#86efac}
+body .settle-summary.neg .settle-summary-label::before{background:#fecdd3}
+body .settle-summary .settle-summary-amt,.payments-summary strong{color:#fff}
+body .settle-summary .settle-summary-meta,.payments-summary span:last-child{
+  color:rgba(255,255,255,.94);opacity:1}
+body .settle-summary .settle-summary-meta b{color:#fff}
+body .settle-summary .settle-summary-pending.objection{align-self:flex-start;color:#fff;
+  background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.38);
+  border-radius:999px;padding:4px 9px}
+/* UPI blue hero: same rule, lightest gradient stop dark enough for white. */
+body .settle-sheet .upi-hero{background:linear-gradient(145deg,#0b3f8f 0%,#1266d6 58%,#1b6fc4 100%)}
+body .settle-sheet .upi-hero-label,.settle-sheet .upi-hero small{color:rgba(255,255,255,.94)}
+body .settle-sheet .upi-hero-to{color:#fff}
+/* Light-blue summaries: semantic amount colours kept, nudged to AA. */
+body .home-summary.owed strong,.cash-summary-strip .pos,
+body .detail-hero .detail-viewer.pos{color:#137333}
+body .home-summary.owe strong,.cash-summary-strip .neg,
+body .detail-hero .detail-viewer.neg{color:#c81e1e}
+@media (prefers-color-scheme:dark){
+  body .home-summary.owed strong,.cash-summary-strip .pos,
+  body .detail-hero .detail-viewer.pos{color:#30d158}
+  body .home-summary.owe strong,.cash-summary-strip .neg,
+  body .detail-hero .detail-viewer.neg{color:#ff8a80}
+}
+html[data-theme="dark"] .home-summary.owed strong,
+html[data-theme="dark"] .cash-summary-strip .pos,
+html[data-theme="dark"] .detail-hero .detail-viewer.pos{color:#30d158}
+html[data-theme="dark"] .home-summary.owe strong,
+html[data-theme="dark"] .cash-summary-strip .neg,
+html[data-theme="dark"] .detail-hero .detail-viewer.neg{color:#ff8a80}
+html[data-theme="light"] .home-summary.owed strong,
+html[data-theme="light"] .cash-summary-strip .pos,
+html[data-theme="light"] .detail-hero .detail-viewer.pos{color:#137333}
+html[data-theme="light"] .home-summary.owe strong,
+html[data-theme="light"] .cash-summary-strip .neg,
+html[data-theme="light"] .detail-hero .detail-viewer.neg{color:#c81e1e}
+/* Payment cards: long names wrap at spaces; "You" never breaks mid-word. */
+body .payment-full-card .bal-person-text b,.settled-settlement-card .bal-person-text b{
+  overflow-wrap:break-word;word-break:normal;hyphens:none}
+body .bal-person.is-you{flex:none}
+body .bal-person.is-you .bal-person-text b{white-space:nowrap;overflow-wrap:normal}
+
+/* ss-v1.12.68 local: Cashbook font smaller + line height lower (compact).
+   Header/search/date/bottom stay ss-v1.12.67 compact; search input 16px. */
+body .stickyhead.cash-sticky .cash-search-main input::placeholder{font-size:12.5px}
+body .cash-summary-strip{padding:6px 7px 6px 9px;margin:1px 0 5px}
+body .cash-summary-main{gap:6px}
+body .cash-summary-item{gap:6px}
+body .cash-summary-ic{width:30px;height:30px;font-size:16px}
+body .cash-summary-item b{font-size:14px;line-height:1.12}
+body .cash-summary-item small{font-size:11.5px;line-height:1.15}
+body .cash-summary-toggle{width:28px;height:28px;font-size:18px}
+body .cash-summary-details{margin-top:7px;padding-top:6px;gap:6px}
+body .cash-summary-details small{font-size:11px;line-height:1.15}
+body .cash-summary-details b{font-size:13px;line-height:1.15}
+body .cash-dayhead{margin:7px 2px 4px;gap:6px}
+body .cash-dayhead small{color:#666;font-size:10.5px;line-height:1.12}
+body .cash-day-label b{font-size:13px;line-height:1.12}
+body .cash-day-total b{font-size:13px;line-height:1.12}
+body .cash-entries{gap:3px}
+body .cash-entry{min-height:46px}
+body .cash-entry-main{padding:4px 8px;line-height:1.12;gap:0}
+body .cash-entry-time{color:#6b7280;font-size:10.5px;line-height:1.12}
+body .cash-entry-note{font-size:12.5px;line-height:1.15}
+body .cash-entry-meta{color:#6b7280;font-size:10.5px;line-height:1.12}
+body .cash-entry-out,body .cash-entry-in{padding:4px 8px;font-size:13px;line-height:1.1}
+body .cash-report-totals{padding:6px 10px;gap:5px}
+body .cash-report-total{gap:1px}
+body .cash-report-total small{font-size:11px;line-height:1.12}
+body .cash-report-total b{font-size:14.5px;line-height:1.1}
+body .cash-report-op{font-size:14px}
+body .cash-report-details{padding:5px 12px 7px}
+body .cash-report-details small{font-size:11px;line-height:1.12}
+body .cash-report-details b{font-size:13px;line-height:1.12}
+body .cash-report-cols{padding:4px 10px;font-size:11px;line-height:1.15}
+body .cash-report-days{gap:3px;padding-top:4px}
+body .cash-report-day{min-height:38px;padding:4px 9px}
+body .cash-report-day b{font-size:13px;line-height:1.1}
+body .cash-report-day-date{font-size:12.5px;line-height:1.1}
+body .cash-report-chev{font-size:17px}
+@media (prefers-color-scheme:dark){
+  body .cash-dayhead small,body .cash-entry-time,body .cash-entry-meta{color:var(--muted)}
+  body .cash-report-cols{color:var(--muted)}
+}
+
+/* ss-v1.12.68 local: Cashbook reference day-detail bottom sheet. */
+body .cash-day-sheet{font-size:13px;line-height:1.15;color:var(--ink)}
+body .cash-day-sheet-head{display:flex;align-items:center;gap:9px;padding:2px 0 10px;border-bottom:1px solid var(--line)}
+body .cash-day-sheet-ic{flex:none;width:34px;height:34px;display:grid;place-items:center;border-radius:9px;
+  background:var(--brand-soft);color:var(--brand-dark);font-size:18px;font-weight:600}
+body .cash-day-sheet-head h2{flex:1;min-width:0;margin:0;font-size:16px;line-height:1.15;font-weight:500;overflow-wrap:anywhere}
+body .cash-day-sheet-head .round{flex:none;width:32px;height:32px}
+body .cash-day-loading{display:flex;flex-direction:column;align-items:center;gap:8px;padding:28px 12px;text-align:center}
+body .cash-day-loading p{margin:0;color:var(--muted)}
+body .cash-day-equation{display:grid;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr) 16px minmax(0,1.15fr);
+  align-items:stretch;gap:4px;padding:12px 0;border-bottom:1px solid var(--line)}
+body .cash-day-eq{display:flex;flex-direction:column;min-width:0;border-radius:10px;overflow:hidden;text-align:center}
+body .cash-day-eq span{display:flex;align-items:center;justify-content:center;gap:5px;padding:7px 3px;
+  border-bottom:1px solid rgba(16,42,67,.09);font-size:13px;font-weight:600}
+body .cash-day-eq i{flex:none;width:17px;height:17px;display:grid;place-items:center;border-radius:50%;
+  color:#fff;font-size:12px;font-style:normal;line-height:1}
+body .cash-day-eq b{padding:8px 3px;font-size:13.5px;line-height:1.12;font-weight:500;
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body .cash-day-eq.in{background:#e7f4ec;color:#137333}body .cash-day-eq.in i{background:#178a4c}
+body .cash-day-eq.out{background:#fdecec;color:#c81e1e}body .cash-day-eq.out i{background:#d92d20}
+body .cash-day-eq.net{background:#e5f0fc;color:var(--brand-dark)}body .cash-day-eq.net i{background:var(--brand)}
+body .cash-day-eq.net b{color:var(--ink)}body .cash-day-eq.net b.pos{color:#137333}body .cash-day-eq.net b.neg{color:#c81e1e}
+body .cash-day-op{align-self:center;text-align:center;color:var(--muted);font-size:16px;font-weight:500}
+body .cash-day-details{display:grid;grid-template-columns:1fr 1fr;gap:9px;padding:12px 0;border-bottom:1px solid var(--line)}
+body .cash-day-detail{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+body .cash-day-detail h3{margin:0;padding:8px 6px;border-bottom:1px solid var(--line);color:var(--muted);
+  font-size:12.5px;line-height:1.12;font-weight:500;text-align:center}
+body .cash-day-mode{display:flex;align-items:center;gap:6px;min-height:38px;padding:5px 8px}
+body .cash-day-mode+.cash-day-mode{border-top:1px solid var(--line)}
+body .cash-day-mode-ic{flex:none;width:20px;height:15px;display:grid;place-items:center;border-radius:3px;
+  color:#fff;font-size:10px;font-weight:600;line-height:1}
+body .cash-day-detail.in .cash-day-mode-ic{background:#178a4c}
+body .cash-day-detail.out .cash-day-mode-ic{background:#d92d20}
+body .cash-day-mode span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
+body .cash-day-mode b{font-size:12.5px;font-weight:500;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:right}
+body .cash-day-detail.in .cash-day-mode b{color:#137333}
+body .cash-day-detail.out .cash-day-mode b{color:#c81e1e}
+body .cash-day-running-head{display:flex;align-items:center;gap:9px;padding:12px 0 8px}
+body .cash-day-running-head>span:first-child{flex:none;width:32px;height:32px;display:grid;place-items:center;
+  border-radius:9px;background:var(--brand-soft);color:var(--brand-dark);font-size:17px}
+body .cash-day-running-head>span:last-child{display:flex;flex-direction:column;min-width:0}
+body .cash-day-running-head b{font-size:14.5px;line-height:1.12;font-weight:500}
+body .cash-day-running-head small{color:var(--muted);font-size:11px;line-height:1.12}
+body .cash-day-running{background:var(--field);border-radius:10px;padding:4px 11px}
+body .cash-day-running>div{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px}
+body .cash-day-running span{min-width:0;color:var(--muted);overflow-wrap:anywhere}
+body .cash-day-running b{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:right}
+body .cash-day-running b.pos{color:#137333}body .cash-day-running b.neg{color:#c81e1e}
+body .cash-day-running .total{border-top:1px solid var(--line)}
+body .cash-day-running .total span{color:var(--ink)}
+body .cash-day-entries{width:100%;min-height:40px;margin-top:11px}
+body .cash-day-entries:disabled{opacity:.55}
+@media (prefers-color-scheme:dark){
+  body .cash-day-eq.in{background:#123524;color:#30d158}
+  body .cash-day-eq.out{background:#3d1719;color:#ff8a80}
+  body .cash-day-eq.net{background:#1d3552;color:#8fc2ff}
+  body .cash-day-eq.net b.pos,body .cash-day-detail.in .cash-day-mode b,
+  body .cash-day-running b.pos{color:#30d158}
+  body .cash-day-eq.net b.neg,body .cash-day-detail.out .cash-day-mode b,
+  body .cash-day-running b.neg{color:#ff8a80}
+}
+html[data-theme="dark"] .cash-day-eq.in{background:#123524;color:#30d158}
+html[data-theme="dark"] .cash-day-eq.out{background:#3d1719;color:#ff8a80}
+html[data-theme="dark"] .cash-day-eq.net{background:#1d3552;color:#8fc2ff}
+html[data-theme="dark"] .cash-day-eq.net b.pos,html[data-theme="dark"] .cash-day-detail.in .cash-day-mode b,
+html[data-theme="dark"] .cash-day-running b.pos{color:#30d158}
+html[data-theme="dark"] .cash-day-eq.net b.neg,html[data-theme="dark"] .cash-day-detail.out .cash-day-mode b,
+html[data-theme="dark"] .cash-day-running b.neg{color:#ff8a80}
+
+/* ss-v1.12.68 local: Cashbook report date presets (year ranges). */
+body .cash-report-presets{margin:0 0 8px}
+body .cash-report-preset{min-height:50px;padding:6px 4px;gap:9px;border-radius:9px}
+body .cash-report-preset.on{background:var(--brand-soft)}
+body .cash-report-preset .account-row-icon{width:32px;height:32px;border-radius:9px;font-size:15px}
+body .cash-report-preset .account-row-main b{font-size:14px;line-height:1.15;font-weight:500}
+body .cash-report-preset .account-row-main small{margin-top:1px;font-size:11.5px;line-height:1.15}
+body .cash-report-preset.on .account-chevron{color:var(--brand-dark);font-weight:600}
+body .cash-report-preset-note{margin:2px 2px 0;font-size:12px;line-height:1.3}
+
+/* ss-v1.12.68 local: footer thoda neeche + neeche opaque safe-area filler,
+   status-bar rang current header jaisa (Cashbook blue). */
+html{background:var(--status-bar-bg,var(--bg))}
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);
+  background:var(--status-bar-bg,var(--bg));z-index:31;pointer-events:none}
+body.auth-mode .auth-wrap{padding-top:calc(28px + env(safe-area-inset-top))}
+body.auth-keyboard .auth-wrap{padding-top:calc(12px + env(safe-area-inset-top))}
+body .bottombar.floating-nav{bottom:calc(4px + env(safe-area-inset-bottom))}
+body .bottombar.floating-nav::before{content:"";position:absolute;left:-12px;right:-12px;
+  top:calc(100% - 18px);bottom:calc(-4px - env(safe-area-inset-bottom));
+  background:var(--bg);z-index:-1;pointer-events:none}
+@media (max-width:360px){body .bottombar.floating-nav::before{left:-8px;right:-8px}}
+body:not(.auth-mode) #app>.wrap{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+body .addbar{bottom:calc(98px + env(safe-area-inset-bottom))}
+body #toast{bottom:calc(106px + env(safe-area-inset-bottom))}
+body .cash-inout-bar,body .cash-report-download-bar{bottom:calc(90px + env(safe-area-inset-bottom))}

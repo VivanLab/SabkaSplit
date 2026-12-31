@@ -584,7 +584,7 @@ export async function handleListRoutes({ request, env, url, ctx, path, method, b
       }
     }
 
-    // ----- settlements: immediate settle + objection (ss-v1.12.67) -----
+    // ----- settlements: immediate settle + objection (ss-v1.12.68) -----
     const settlementResponse = await handleSettlementRoutes({
       env, ctx, sub, method, body, me, list, members, memberIds, nameOf,
     });

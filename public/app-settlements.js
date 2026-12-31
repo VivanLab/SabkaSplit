@@ -1,5 +1,5 @@
 'use strict';
-// Settlement objection UI (ss-v1.12.67 local): immediate Settled cards,
+// Settlement objection UI (ss-v1.12.68 local): immediate Settled cards,
 // top objection banner, detail/objection/corrected-payment sheets.
 // Money state always comes from the server; this file only renders it and
 // sends explicit user actions. Objection notes are escaped before display.

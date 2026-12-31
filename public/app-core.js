@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, emailVerification: false, verifyToken: null, turnstileSiteKey: '', androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, pushPrefs: null, csvImport: null, resetToken: null, menuOpen: false, friends: null, friendSearch: null, cashbooks: null, cashbook: null, openCashbookId: null, cashbookView: 'home', cashSearch: '', cashReport: null, cashFrom: '', cashTo: '', cashReportLoading: false, cashReportError: '', cashReportKey: '', cashReportDetailsOpen: false, cashDateFilter: '', pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', safeChatUnlocked: false, chatLockPending: null, admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.67';
+const VERSION = 'ss-v1.12.68';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -177,15 +177,20 @@ function closePhotoViewer() { document.getElementById('photoview')?.remove(); }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhotoViewer(); });
 
 function themePref() { try { return localStorage.getItem('tk-theme') || 'system'; } catch { return 'system'; } }
-// Phone status bar app theme ke saath badle: light cream, dark charcoal.
-// Status bar: light near-white / dark black; orange icon identity unchanged.
-function syncThemeColor(pref) {
+// Status bar current header ke saath: Cashbook blue, light near-white,
+// dark black. iOS PWA me black-translucent + viewport-fit=cover se header
+// ka rang status area tak jata hai; light par default (dark icons) rehta hai.
+function syncThemeColor(pref = themePref()) {
   const dark = pref === 'dark'
     || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const cashbook = !!(state.me && state.tab === 'cashbook');
+  const color = cashbook ? '#075DB8' : dark ? '#000000' : '#F6F9FD';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', dark ? '#000000' : '#F6F9FD');
+  if (meta) meta.setAttribute('content', color);
   const apple = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-  if (apple) apple.setAttribute('content', dark ? 'black-translucent' : 'default');
+  if (apple) apple.setAttribute('content', cashbook || dark ? 'black-translucent' : 'default');
+  document.documentElement.style.setProperty('--status-bar-bg', color);
+  document.body?.classList.toggle('status-cashbook', cashbook);
 }
 const defaultHome = () => {
   try { return localStorage.getItem('tk-default-home:' + (state.me?.id || 'guest')) === 'cashbook' ? 'cashbook' : 'lists'; }

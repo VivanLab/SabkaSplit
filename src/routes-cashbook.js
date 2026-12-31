@@ -1,4 +1,4 @@
-import { cashBooks, cashEntriesPage, cashEntryShape, cashPhotoInsert, cashReportSql, cashSummarySql, validCashDate, validateCashEntry } from './books.js';
+import { cashBooks, cashDayDetailSql, cashEntriesPage, cashEntryShape, cashPhotoInsert, cashReportSql, cashSummarySql, validCashDate, validateCashEntry } from './books.js';
 import { INVITE_TTL_MS, bad, json, now, parsePhoto, randomToken, rateLimit, uid } from './core.js';
 import { listMembers, logHistory, makeFriends, requireMember } from './users.js';
 
@@ -86,6 +86,12 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
         env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(bookId),
       ]);
       return json({ ok: true, deleted: true, cashbook_id: bookId });
+    }
+    if (sub === '/day' && method === 'GET') {
+      const date = url.searchParams.get('date') || today;
+      if (!validCashDate(date)) return bad('Choose a valid date');
+      const day = await cashDayDetailSql(env, bookId, book.opening_balance_paise, date);
+      return json({ day });
     }
     if (sub === '/report' && method === 'GET') {
       const from = url.searchParams.get('from') || today.slice(0, 8) + '01';

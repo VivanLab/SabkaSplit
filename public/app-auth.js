@@ -503,7 +503,7 @@ function bindEyeToggles(root = document) {
 
 function setAuthMode(on) {
   document.body.classList.toggle('auth-mode', !!on);
-  if (on) syncAuthViewport();
+  if (on) { syncThemeColor(); syncAuthViewport(); }
 }
 function syncAuthViewport() {
   const h = window.visualViewport?.height || window.innerHeight;

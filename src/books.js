@@ -155,14 +155,22 @@ export function cashSummary(entries, openingPaise, today) {
   const onlineIn = totalIn - cashIn, onlineOut = totalOut - cashOut;
   const todayIn = sum((e) => e.entry_date === today && e.type === 'in');
   const todayOut = sum((e) => e.entry_date === today && e.type === 'out');
+  const todayCashIn = sum((e) => e.entry_date === today && e.type === 'in' && e.mode === 'cash');
+  const todayCashOut = sum((e) => e.entry_date === today && e.type === 'out' && e.mode === 'cash');
+  const cashInHand = Number(openingPaise || 0) + cashIn - cashOut;
+  const onlineBalance = onlineIn - onlineOut;
   return {
     opening_balance_paise: Number(openingPaise || 0),
     total_in_paise: totalIn, total_out_paise: totalOut,
     net_balance_paise: Number(openingPaise || 0) + totalIn - totalOut,
-    cash_in_hand_paise: Number(openingPaise || 0) + cashIn - cashOut,
-    online_balance_paise: onlineIn - onlineOut,
+    cash_in_hand_paise: cashInHand,
+    online_balance_paise: onlineBalance,
+    running_balance_paise: cashInHand + onlineBalance,
     today_in_paise: todayIn, today_out_paise: todayOut,
+    today_cash_in_paise: todayCashIn, today_cash_out_paise: todayCashOut,
+    today_online_in_paise: todayIn - todayCashIn, today_online_out_paise: todayOut - todayCashOut,
     today_balance_paise: todayIn - todayOut,
+    today_entry_count: entries.filter((e) => e.entry_date === today).length,
     entry_count: entries.length,
   };
 }
@@ -174,18 +182,56 @@ export async function cashSummarySql(env, listId, openingPaise, today) {
        COALESCE(SUM(CASE WHEN type='in' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS cash_in_paise,
        COALESCE(SUM(CASE WHEN type='out' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS cash_out_paise,
        COALESCE(SUM(CASE WHEN entry_date=? AND type='in' THEN amount_paise ELSE 0 END),0) AS today_in_paise,
-       COALESCE(SUM(CASE WHEN entry_date=? AND type='out' THEN amount_paise ELSE 0 END),0) AS today_out_paise
-     FROM cash_entries WHERE list_id=? AND deleted_at IS NULL`).bind(today, today, listId).first();
+       COALESCE(SUM(CASE WHEN entry_date=? AND type='out' THEN amount_paise ELSE 0 END),0) AS today_out_paise,
+       COALESCE(SUM(CASE WHEN entry_date=? AND type='in' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS today_cash_in_paise,
+       COALESCE(SUM(CASE WHEN entry_date=? AND type='out' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS today_cash_out_paise,
+       COALESCE(SUM(CASE WHEN entry_date=? THEN 1 ELSE 0 END),0) AS today_entry_count
+     FROM cash_entries WHERE list_id=? AND deleted_at IS NULL`).bind(today, today, today, today, today, listId).first();
   const opening = Number(openingPaise || 0);
   const totalIn = Number(r?.total_in_paise || 0), totalOut = Number(r?.total_out_paise || 0);
   const cashIn = Number(r?.cash_in_paise || 0), cashOut = Number(r?.cash_out_paise || 0);
   const todayIn = Number(r?.today_in_paise || 0), todayOut = Number(r?.today_out_paise || 0);
+  const todayCashIn = Number(r?.today_cash_in_paise || 0), todayCashOut = Number(r?.today_cash_out_paise || 0);
+  const cashInHand = opening + cashIn - cashOut;
+  const onlineBalance = (totalIn - cashIn) - (totalOut - cashOut);
   return { opening_balance_paise: opening, total_in_paise: totalIn, total_out_paise: totalOut,
     net_balance_paise: opening + totalIn - totalOut,
-    cash_in_hand_paise: opening + cashIn - cashOut,
-    online_balance_paise: (totalIn - cashIn) - (totalOut - cashOut),
+    cash_in_hand_paise: cashInHand,
+    online_balance_paise: onlineBalance,
+    running_balance_paise: cashInHand + onlineBalance,
     today_in_paise: todayIn, today_out_paise: todayOut,
-    today_balance_paise: todayIn - todayOut, entry_count: Number(r?.entry_count || 0) };
+    today_cash_in_paise: todayCashIn, today_cash_out_paise: todayCashOut,
+    today_online_in_paise: todayIn - todayCashIn, today_online_out_paise: todayOut - todayCashOut,
+    today_balance_paise: todayIn - todayOut, today_entry_count: Number(r?.today_entry_count || 0),
+    entry_count: Number(r?.entry_count || 0) };
+}
+export async function cashDayDetailSql(env, listId, openingPaise, date) {
+  const r = await env.DB.prepare(
+    `SELECT
+       COALESCE(SUM(CASE WHEN entry_date=? AND type='in' THEN amount_paise ELSE 0 END),0) AS total_in_paise,
+       COALESCE(SUM(CASE WHEN entry_date=? AND type='out' THEN amount_paise ELSE 0 END),0) AS total_out_paise,
+       COALESCE(SUM(CASE WHEN entry_date=? AND type='in' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS cash_in_paise,
+       COALESCE(SUM(CASE WHEN entry_date=? AND type='out' AND mode='cash' THEN amount_paise ELSE 0 END),0) AS cash_out_paise,
+       COALESCE(SUM(CASE WHEN entry_date<=? AND mode='cash'
+         THEN (CASE WHEN type='in' THEN amount_paise ELSE -amount_paise END) ELSE 0 END),0) AS cash_net_paise,
+       COALESCE(SUM(CASE WHEN entry_date<=? AND mode='online'
+         THEN (CASE WHEN type='in' THEN amount_paise ELSE -amount_paise END) ELSE 0 END),0) AS online_net_paise,
+       COALESCE(SUM(CASE WHEN entry_date=? THEN 1 ELSE 0 END),0) AS entry_count
+     FROM cash_entries WHERE list_id=? AND deleted_at IS NULL`)
+    .bind(date, date, date, date, date, date, date, listId).first();
+  const totalIn = Number(r?.total_in_paise || 0), totalOut = Number(r?.total_out_paise || 0);
+  const cashIn = Number(r?.cash_in_paise || 0), cashOut = Number(r?.cash_out_paise || 0);
+  // Opening balance cash hai (existing summary logic); running = us date ke
+  // end tak ke saare entries, future-dated entries isme nahi aate.
+  const cashInHand = Number(openingPaise || 0) + Number(r?.cash_net_paise || 0);
+  const onlineBalance = Number(r?.online_net_paise || 0);
+  return { date, total_in_paise: totalIn, total_out_paise: totalOut,
+    net_balance_paise: totalIn - totalOut,
+    cash_in_paise: cashIn, cash_out_paise: cashOut,
+    online_in_paise: totalIn - cashIn, online_out_paise: totalOut - cashOut,
+    cash_in_hand_paise: cashInHand, online_balance_paise: onlineBalance,
+    running_balance_paise: cashInHand + onlineBalance,
+    entry_count: Number(r?.entry_count || 0) };
 }
 const cashLike = (q) => '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
 function cashFilterSql({ q = '', date = '' } = {}) {

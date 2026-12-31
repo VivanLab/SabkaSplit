@@ -3,7 +3,7 @@ import { computeBalances } from './money.js';
 import { pushSettlementEvent, queuePush } from './push.js';
 import { listEntries } from './users.js';
 
-// Settlement objection flow (ss-v1.12.67 local):
+// Settlement objection flow (ss-v1.12.68 local):
 // - Any list member can mark a suggested payment settled immediately.
 // - Only status='confirmed' counts in balances. A disputed settlement is
 //   therefore reopened in balances while its audit row/history remain.

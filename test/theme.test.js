@@ -78,6 +78,12 @@ test('theme: default list + PDF trust blue, icon orange unchanged', () => {
   assert.ok(pdf.includes('BRAND = [0.09, 0.41, 0.76]'));
   assert.ok(index.includes('linear-gradient(135deg,#0B2F57,#1769C2 58%,#2E86DE)'));
   assert.ok(manifest.includes('"theme_color": "#F6F9FD"'));
-  assert.ok(app.includes("dark ? '#000000' : '#F6F9FD'"));
-  assert.ok(index.includes("dark?'#000000':'#F6F9FD'"));
+  assert.ok(app.includes("cashbook ? '#075DB8' : dark ? '#000000' : '#F6F9FD'"));
+  assert.ok(app.includes("state.tab === 'cashbook'"));
+  assert.ok(app.includes("cashbook || dark ? 'black-translucent' : 'default'"));
+  assert.ok(app.includes("setProperty('--status-bar-bg', color)"));
+  assert.ok(app.includes('syncThemeColor();'), 'render par status bar sync');
+  assert.ok(index.includes('<meta name="theme-color" content="#0B2F57">'), 'splash blue, white flash nahi');
+  assert.ok(index.includes("setProperty('--status-bar-bg','#0B2F57')"));
+  assert.match(css, /body::before\{[^}]*height:env\(safe-area-inset-top\)[^}]*background:var\(--status-bar-bg,var\(--bg\)\)/);
 });

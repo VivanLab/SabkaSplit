@@ -20,7 +20,7 @@ test('SabkaSplit icon set sizes + near-white manifest, orange icon unchanged', (
   assert.equal(m.name, 'SabkaSplit');
   assert.equal(m.theme_color, '#F6F9FD');
   assert.equal(m.background_color, '#F6F9FD');
-  assert.ok(read('public/index.html').includes('<meta name="theme-color" content="#F6F9FD">'));
+  assert.ok(read('public/index.html').includes('<meta name="theme-color" content="#0B2F57">'));
   assert.ok(read('public/icon.svg').includes('#fd7a2e'));
 });
 
@@ -33,7 +33,7 @@ test('zoom-open splash: cold only, reduced motion, non-blocking', () => {
   assert.ok(index.includes('prefers-reduced-motion:reduce'));
   assert.ok(index.includes("sessionStorage.getItem('tk-splash-shown')"));
   assert.ok(index.includes('Split bills, not friendships.'));
-  assert.ok(index.includes('ss-v1.12.67'));
+  assert.ok(index.includes('ss-v1.12.68'));
 });
 
 test('android label/icon config is SabkaSplit, package unchanged', () => {

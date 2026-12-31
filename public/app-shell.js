@@ -5,6 +5,7 @@ function render() {
   if (!state.me) return renderAuth('login');
   if (state.tab === 'admin' && !state.me.is_admin) state.tab = 'lists';
   setAuthMode(false);
+  syncThemeColor();
   const chatOpen = !safeChatLocked() && (state.tab === 'dm' || (state.tab === 'list' && state.listTab === 'chat'));
   // Typing ke time full DOM replace = textarea focus/keyboard gayab (iOS).
   // Poll/sync render ko yahin roko; messages drawChatMessages se update hote hain.
@@ -472,7 +473,7 @@ function balPerson(d, id) {
   const m = d.members.find((x) => x.id === id);
   const name = m?.name || '?';
   const isYou = id === state.me.id;
-  return `<span class="bal-person" title="${esc(name)}">${avatar(name)}<span class="bal-person-text"><b>${isYou ? 'You' : esc(name)}</b></span></span>`;
+  return `<span class="bal-person${isYou ? ' is-you' : ''}" title="${esc(name)}">${avatar(name)}<span class="bal-person-text"><b>${isYou ? 'You' : esc(name)}</b></span></span>`;
 }
 function balAmount(paise, cls = '') {
   const size = window.TKBalances.amountSizeClass(paise);

@@ -59,6 +59,12 @@ test('cashbook: opening + IN/OUT cash/online balances, today, split home untouch
   assert.equal(detail.data.summary.net_balance_paise, 100000 + 85800 + 20000 - 55500);
   assert.equal(detail.data.summary.online_balance_paise, 20000);
   assert.equal(detail.data.summary.today_balance_paise, 85800 + 20000 - 55500);
+  assert.equal(detail.data.summary.today_cash_in_paise, 85800);
+  assert.equal(detail.data.summary.today_cash_out_paise, 55500);
+  assert.equal(detail.data.summary.today_online_in_paise, 20000);
+  assert.equal(detail.data.summary.today_online_out_paise, 0);
+  assert.equal(detail.data.summary.running_balance_paise, detail.data.summary.net_balance_paise);
+  assert.equal(detail.data.summary.today_entry_count, 3);
   assert.equal(detail.data.entries.length, 3);
   const books = await call(`/api/cashbooks?today=${today}`, { cookie: B.cookie });
   assert.equal(books.data.cashbooks[0].cash_in_hand_paise, 130300);
@@ -119,6 +125,30 @@ test('cashbook: report daywise + PDF + chat blocked + export', async () => {
     'SabkaSplit-Cashbook-Hospital-Counter-2026-12-29.pdf');
 });
 
+test('cashbook day sheet: equation, Cash/Online breakdown, running as-of, empty + member-only', async () => {
+  const day = await call(`/api/cashbooks/${bookId}/day?date=${today}`, { cookie: B.cookie });
+  assert.equal(day.status, 200, JSON.stringify(day.data));
+  assert.equal(day.data.day.total_in_paise, 105800);
+  assert.equal(day.data.day.total_out_paise, 0);
+  assert.equal(day.data.day.net_balance_paise, day.data.day.total_in_paise - day.data.day.total_out_paise);
+  assert.equal(day.data.day.cash_in_paise, 85800);
+  assert.equal(day.data.day.online_in_paise, 20000);
+  assert.equal(day.data.day.cash_out_paise, 0);
+  assert.equal(day.data.day.online_out_paise, 0);
+  assert.equal(day.data.day.cash_in_hand_paise, 100000 + 85800, 'opening cash + cash net');
+  assert.equal(day.data.day.online_balance_paise, 20000);
+  assert.equal(day.data.day.running_balance_paise,
+    day.data.day.cash_in_hand_paise + day.data.day.online_balance_paise);
+  assert.equal(day.data.day.entry_count, 2);
+  const empty = await call(`/api/cashbooks/${bookId}/day?date=2000-01-01`, { cookie: A.cookie });
+  assert.equal(empty.data.day.total_in_paise, 0);
+  assert.equal(empty.data.day.entry_count, 0, 'empty day sheet zeros');
+  assert.equal(empty.data.day.running_balance_paise, 100000, 'running as-of empty day = opening only');
+  assert.equal((await call(`/api/cashbooks/${bookId}/day?date=${today}`, { cookie: C.cookie })).status, 403,
+    'non-member day detail blocked');
+  assert.equal((await call(`/api/cashbooks/${bookId}/day?date=nope`, { cookie: A.cookie })).status, 400);
+});
+
 test('cashbook: owner settings/delete guard, invite join kind', async () => {
   const denied = await call(`/api/cashbooks/${bookId}`, { method: 'PATCH', cookie: B.cookie,
     body: { name: 'Hacked', opening_balance_paise: 0 } });
@@ -163,8 +193,9 @@ test('cashbook clean page: blue header, count search, light summary, menu + fixe
   assert.match(app, /Search \$\{entryCount\}/);
   assert.match(app, /cash-summary-strip/);
   assert.match(app, /id="cash-summary-toggle"/);
-  assert.match(app, /Net balance/); assert.match(app, /Online balance/);
-  assert.match(app, /Today IN/); assert.match(app, /Today OUT/);
+  assert.match(app, /Running Balance/); assert.match(app, /Online Balance/);
+  assert.match(app, /IN Details/); assert.match(app, /OUT Details/);
+  assert.ok(!app.includes('cash-summary-details'), 'plain expanded grid replaced by sheet');
   assert.match(app, /Hello! Let's make today's entries/);
   assert.match(css, /\.cash-summary-strip/);
   assert.match(app, /class="cash-menu-list"/);
@@ -205,7 +236,8 @@ test('cashbook report clean reference: auto month, totals strip, day tap, downlo
   assert.match(app, /cash-report-totals/);
   assert.match(app, /cashReportDayRows/, 'every date row in range');
   assert.match(app, /data-cash-report-day=/, 'day row tap target');
-  assert.match(app, /state\.cashDateFilter = el\.dataset\.cashReportDay/, 'day tap filters entries');
+  assert.match(app, /openCashDaySheet\(el\.dataset\.cashReportDay\)/, 'report day tap opens detail sheet');
+  assert.match(app, /state\.cashDateFilter = date/, 'View entries filters entries');
   assert.match(app, /id="cash-date-filter-clear"/, 'show all entries again');
   assert.match(app, /Download report/, 'download button');
   assert.match(css, /\.cash-report-download-bar\{position:fixed/);
@@ -387,4 +419,127 @@ test('cashbook speed: page-wise entries, server search/date, report aggregates',
   assert.match(app, /limit: '60'/, 'client page size');
   assert.match(app, /cashSearchTimer/, 'search debounce');
   assert.match(app, /api\\\/cashbooks/, 'cashbook GET cacheable');
+});
+
+test('cashbook font smaller + line height lower (ss-v1.12.68 local)', () => {
+  const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
+  // Main: entry rows 54px -> 46px, tighter gaps/padding, smaller fonts.
+  assert.match(css, /body \.cash-entries\{gap:3px\}/);
+  assert.match(css, /body \.cash-entry\{min-height:46px\}/);
+  assert.match(css, /body \.cash-entry-main\{padding:4px 8px;line-height:1\.12;gap:0\}/);
+  assert.match(css, /body \.cash-entry-time\{[^}]*font-size:10\.5px;line-height:1\.12\}/);
+  assert.match(css, /body \.cash-entry-note\{font-size:12\.5px;line-height:1\.15\}/);
+  assert.match(css, /body \.cash-entry-meta\{[^}]*font-size:10\.5px;line-height:1\.12\}/);
+  assert.match(css, /body \.cash-entry-out,body \.cash-entry-in\{padding:4px 8px;font-size:13px;line-height:1\.1\}/);
+  // Summary strip + day header smaller.
+  assert.match(css, /body \.cash-summary-item b\{font-size:14px;line-height:1\.12\}/);
+  assert.match(css, /body \.cash-summary-item small\{font-size:11\.5px;line-height:1\.15\}/);
+  assert.match(css, /body \.cash-day-label b\{font-size:13px;line-height:1\.12\}/);
+  assert.match(css, /body \.cash-day-total b\{font-size:13px;line-height:1\.12\}/);
+  // Report: day rows 44px -> 38px, totals/columns smaller, empty days kept.
+  assert.match(css, /body \.cash-report-days\{gap:3px;padding-top:4px\}/);
+  assert.match(css, /body \.cash-report-day\{min-height:38px;padding:4px 9px\}/);
+  assert.match(css, /body \.cash-report-day b\{font-size:13px;line-height:1\.1\}/);
+  assert.match(css, /body \.cash-report-day-date\{font-size:12\.5px;line-height:1\.1\}/);
+  assert.match(css, /body \.cash-report-total b\{font-size:14\.5px;line-height:1\.1\}/);
+  assert.match(css, /body \.cash-report-cols\{padding:4px 10px;font-size:11px;line-height:1\.15\}/);
+  // Search placeholder smaller; input itself stays 16px in style-6.
+  assert.match(css, /cash-search-main input::placeholder\{font-size:12\.5px\}/);
+});
+
+test('cashbook reference dropdown sheet: main + report day, pending merge, compact CSS', () => {
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
+  assert.match(app, /on\('cash-summary-toggle', \(\) => openCashDaySheet\(cashToday\(\)\)\)/,
+    'main chevron opens today sheet');
+  assert.match(app, /function drawCashDaySheet/);
+  assert.match(app, /cash-day-equation/);
+  assert.match(app, /IN Details/); assert.match(app, /OUT Details/);
+  assert.match(app, /Total Running Balance/);
+  assert.match(app, /Current total/, 'main running labelled current');
+  assert.match(app, /As of/, 'report running labelled as-of date');
+  assert.match(app, /cashDayWithPending/, 'offline pending merged into sheet');
+  assert.match(app, /e\.entry_date <= out\.date/, 'pending after selected date excluded from running');
+  assert.match(app, /No entries on this date/, 'empty day state in sheet');
+  assert.match(app, /id="cash-day-entries"/, 'entries access kept');
+  assert.match(app, /cashDaySheetToken/, 'late fetch cannot reopen closed sheet');
+  assert.match(css, /body \.cash-day-sheet\{font-size:13px;line-height:1\.15/);
+  assert.match(css, /body \.cash-day-equation\{display:grid;grid-template-columns:minmax\(0,1fr\) 16px/);
+  assert.match(css, /body \.cash-day-eq b\{[^}]*font-variant-numeric:tabular-nums;overflow-wrap:anywhere\}/);
+  assert.match(css, /body \.cash-day-mode\{display:flex;align-items:center;gap:6px;min-height:38px/);
+  assert.match(css, /html\[data-theme="dark"\] \.cash-day-eq\.in/);
+});
+
+test('cashbook report presets: year ranges, boundaries, selected compact sheet, long PDF', async () => {
+  const ctx = { console }; ctx.globalThis = ctx; vm.createContext(ctx);
+  vm.runInContext(readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8')
+    + '\n;globalThis.__cashReportPresets = cashReportPresets;', ctx);
+  const presets = (today) => JSON.parse(JSON.stringify(ctx.__cashReportPresets(today)))
+    .map(({ label, from, to }) => [label, from, to]);
+  assert.deepEqual(presets('2026-12-31'), [
+    ['Today', '2026-12-31', '2026-12-31'],
+    ['Last 7 days', '2026-12-25', '2026-12-31'],
+    ['This month', '2026-12-01', '2026-12-31'],
+    ['Last month', '2026-11-01', '2026-11-30'],
+    ['This year till today', '2026-01-01', '2026-12-31'],
+    ['Last year', '2025-01-01', '2025-12-31'],
+    ['Last 2 years', '2024-01-01', '2025-12-31'],
+  ]);
+  assert.deepEqual(presets('2027-01-01').slice(1), [
+    ['Last 7 days', '2026-12-26', '2027-01-01'],
+    ['This month', '2027-01-01', '2027-01-01'],
+    ['Last month', '2026-12-01', '2026-12-31'],
+    ['This year till today', '2027-01-01', '2027-01-01'],
+    ['Last year', '2026-01-01', '2026-12-31'],
+    ['Last 2 years', '2025-01-01', '2026-12-31'],
+  ], 'Jan 1 boundary');
+  assert.deepEqual(presets('2024-02-29').slice(1, 5), [
+    ['Last 7 days', '2024-02-23', '2024-02-29'],
+    ['This month', '2024-02-01', '2024-02-29'],
+    ['Last month', '2024-01-01', '2024-01-31'],
+    ['This year till today', '2024-01-01', '2024-02-29'],
+  ], 'leap day boundary');
+  assert.deepEqual(presets('2025-03-01').slice(1, 4), [
+    ['Last 7 days', '2025-02-23', '2025-03-01'],
+    ['This month', '2025-03-01', '2025-03-01'],
+    ['Last month', '2025-02-01', '2025-02-28'],
+  ], 'non-leap February boundary');
+
+  const app = readAppSource();
+  const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
+  assert.match(app, /cash-report-presets/, 'compact preset sheet');
+  assert.match(app, /aria-current="true"/, 'selected preset state');
+  assert.match(app, /cashReportDayLabel\(day\.date, r\)/, 'cross-year day rows show year');
+  assert.match(app, /span > 366\) return report\.days/, 'long range renders entry days only');
+  assert.match(css, /body \.cash-report-preset\{min-height:50px;padding:6px 4px/);
+  assert.match(css, /body \.cash-report-preset\.on\{background:var\(--brand-soft\)\}/);
+
+  const longReport = await call(`/api/cashbooks/${bookId}/report?from=2024-01-01&to=2025-12-31`,
+    { cookie: A.cookie });
+  assert.equal(longReport.status, 200, JSON.stringify(longReport.data));
+  assert.equal(longReport.data.report.from, '2024-01-01');
+  assert.equal(longReport.data.report.to, '2025-12-31');
+  assert.equal(longReport.data.report.total_in_paise, 0);
+  assert.equal(longReport.data.report.total_out_paise, 0);
+  assert.equal(longReport.data.report.entry_count, 0);
+  assert.deepEqual(longReport.data.report.days, [], 'aggregate report has no empty-day payload');
+
+  const pdfCtx = { console }; pdfCtx.globalThis = pdfCtx; vm.createContext(pdfCtx);
+  vm.runInContext(readFileSync(new URL('../public/pdf.js', import.meta.url), 'utf8'), pdfCtx);
+  const bytes = pdfCtx.TKPDF.buildCashbookPdfBytes({
+    book: { name: 'Hospital Counter' },
+    report: {
+      from: '2024-01-01', to: '2025-12-31', opening_balance_paise: 100000,
+      total_in_paise: 123456789, total_out_paise: 23456789,
+      net_balance_paise: 100000000, closing_balance_paise: 100100000, entry_count: 1,
+      days: [{ date: '2024-01-01', total_in_paise: 123456789, total_out_paise: 23456789,
+        running_balance_paise: 100100000 }],
+      entries: [{ entry_date: '2024-01-01', note: 'Long range check', mode: 'cash',
+        type: 'in', amount_paise: 123456789, created_at: 1 }],
+    },
+    generatedAt: new Date('2026-12-31T12:00:00'),
+  });
+  const text = Buffer.from(bytes).toString('latin1');
+  assert.match(text, /1 Jan 2024 - 31 Dec 2025/, 'PDF shows exact two-year range');
+  assert.match(text, /Rs\. 12,34,567\.89/, 'PDF long-range amount not cut');
 });
