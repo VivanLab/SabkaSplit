@@ -41,10 +41,32 @@ def query_all(tables):
     return execute(code)
 
 
+def query_grouped():
+    # Approval budget: 1 call for all small tables + cash_entries in
+    # 3000-row chunks (connector response cap ~4MB). ~4 calls total
+    # at current size, instead of one call per table.
+    small = [t for t in TABLES if t != "cash_entries"]
+    tables = query_all(small)
+    rows, off = [], 0
+    while True:
+        code = """async () => {
+  const r = await cloudflare.request({method:'POST',
+    path:`/accounts/${accountId}/d1/database/%s/query`,
+    body:{sql:'SELECT * FROM cash_entries LIMIT 3000 OFFSET %d'}});
+  return r.result[0].results;
+}""" % (DB_ID, off)
+        batch = execute(code); rows += batch
+        if len(batch) < 3000:
+            break
+        off += 3000
+    tables["cash_entries"] = rows
+    return tables
+
+
 def main():
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     data = {"exported_at": stamp, "database": "travel-khata-db",
-            "tables": query_all(TABLES)}
+            "tables": query_grouped()}
     for t in TABLES:
         print(f"{t}: {len(data['tables'][t])} rows")
     bdir = os.path.join(ROOT, "backups"); os.makedirs(bdir, exist_ok=True)

@@ -219,15 +219,16 @@ export const queuePush = (ctx, promise) => {
 export const PIN_RE = /^\d{4}$/;
 export const PIN_MAX_WRONG = 5;
 export const PIN_WINDOW_MS = 15 * 60 * 1000;
-export async function pinWrongState(env, userId) {
+export const PIN_SCOPES = { 'safe-chat': 'safe_chat_pin_hash', app: 'app_pin_hash' };
+export async function pinWrongState(env, userId, scope = 'safe-chat') {
   const row = await env.DB.prepare('SELECT count, window_start FROM rate_limits WHERE key = ?')
-    .bind(`safe-chat-pin:${userId}`).first();
+    .bind(`${scope}-pin:${userId}`).first();
   if (!row || now() - row.window_start > PIN_WINDOW_MS) return { wrong: 0, retryAfter: 0 };
   return { wrong: row.count,
     retryAfter: row.count >= PIN_MAX_WRONG
       ? Math.max(1, Math.ceil((row.window_start + PIN_WINDOW_MS - now()) / 1000)) : 0 };
 }
-export async function recordPinWrong(env, userId) {
+export async function recordPinWrong(env, userId, scope = 'safe-chat') {
   const t = now();
   const row = await env.DB.prepare(
     `INSERT INTO rate_limits (key, count, window_start) VALUES (?, 1, ?)
@@ -235,21 +236,22 @@ export async function recordPinWrong(env, userId) {
        count = CASE WHEN ? - window_start > ? THEN 1 ELSE count + 1 END,
        window_start = CASE WHEN ? - window_start > ? THEN ? ELSE window_start END
      RETURNING count`)
-    .bind(`safe-chat-pin:${userId}`, t, t, PIN_WINDOW_MS, t, PIN_WINDOW_MS, t).first();
+    .bind(`${scope}-pin:${userId}`, t, t, PIN_WINDOW_MS, t, PIN_WINDOW_MS, t).first();
   return row.count;
 }
-export const clearPinWrong = (env, userId) => env.DB.prepare(
-  'DELETE FROM rate_limits WHERE key = ?').bind(`safe-chat-pin:${userId}`).run();
+export const clearPinWrong = (env, userId, scope = 'safe-chat') => env.DB.prepare(
+  'DELETE FROM rate_limits WHERE key = ?').bind(`${scope}-pin:${userId}`).run();
 // Returns true when the supplied current PIN (or account password) proves
 // ownership for change/remove. Wrong PIN tries count toward the lockout.
-export async function provePinOwnership(env, me, body) {
+export async function provePinOwnership(env, me, body, scope = 'safe-chat') {
+  const column = PIN_SCOPES[scope] || PIN_SCOPES['safe-chat'];
   const user = await env.DB.prepare(
-    'SELECT password_hash, safe_chat_pin_hash FROM users WHERE id = ?').bind(me.id).first();
-  if (!user?.safe_chat_pin_hash) return { ok: true, user };
+    `SELECT password_hash, ${column} AS pin_hash FROM users WHERE id = ?`).bind(me.id).first();
+  if (!user?.pin_hash) return { ok: true, user };
   const currentPin = String(body.current_pin || '');
   if (PIN_RE.test(currentPin)) {
-    if (await verifyPassword(currentPin, user.safe_chat_pin_hash)) return { ok: true, user };
-    const wrong = await recordPinWrong(env, me.id);
+    if (await verifyPassword(currentPin, user.pin_hash)) return { ok: true, user };
+    const wrong = await recordPinWrong(env, me.id, scope);
     return { ok: false, user, error: 'Current PIN is wrong', attemptsLeft: Math.max(0, PIN_MAX_WRONG - wrong) };
   }
   const password = String(body.password || '');

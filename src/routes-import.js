@@ -14,6 +14,68 @@ import {
 const cleanFileName = (value) => String(value || 'import.csv')
   .replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 160) || 'import.csv';
 
+
+async function importBatchForAction(env, me, batchId, action) {
+  const batch = await env.DB.prepare(
+    `SELECT b.*, l.name AS list_name, l.owner_id, l.opening_balance_paise AS current_opening_paise FROM import_batches b
+     JOIN lists l ON l.id = b.list_id WHERE b.id = ?`)
+    .bind(batchId).first();
+  if (!batch) return { error: bad('Import not found', 404) };
+  const membership = await requireMember(env, batch.list_id, me.id);
+  if (!membership || (batch.user_id !== me.id && batch.owner_id !== me.id)) {
+    return { error: bad(`Only the person who imported this file or the list owner can ${action} it`, 403) };
+  }
+  return { batch };
+}
+
+// Complete se pehle exact check: kitni imported rows abhi present hain,
+// kitni edited/objected hain, kitni missing/deleted hain. Edited rows
+// user ke check karne par Complete ho sakti hain; missing rows block.
+async function importCompletionCheck(env, batch) {
+  const imported = Number(batch.imported_count || 0);
+  let present = 0, edited = 0;
+  if ((batch.kind || 'split') === 'cashbook') {
+    const row = await env.DB.prepare(
+      `SELECT
+         SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END) AS present,
+         SUM(CASE WHEN deleted_at IS NULL AND (updated_at <> created_at
+           OR EXISTS (SELECT 1 FROM cash_entry_photos p WHERE p.entry_id = cash_entries.id))
+           THEN 1 ELSE 0 END) AS edited
+       FROM cash_entries WHERE import_batch_id = ?`).bind(batch.id).first();
+    present = Number(row?.present || 0); edited = Number(row?.edited || 0);
+  } else {
+    const [entryRow, settlementRow] = await Promise.all([
+      env.DB.prepare(
+        `SELECT
+           SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END) AS present,
+           SUM(CASE WHEN deleted_at IS NULL AND updated_at <> created_at THEN 1 ELSE 0 END) AS edited
+         FROM entries WHERE import_batch_id = ?`).bind(batch.id).first(),
+      env.DB.prepare(
+        `SELECT COUNT(*) AS present,
+           SUM(CASE WHEN status <> 'confirmed' OR confirmed_at IS NULL
+             OR confirmed_at <> created_at OR replaces_settlement_id IS NOT NULL
+             OR EXISTS (SELECT 1 FROM settlement_objections o WHERE o.settlement_id = settlements.id)
+             OR EXISTS (SELECT 1 FROM settlements corrected
+                        WHERE corrected.replaces_settlement_id = settlements.id)
+             THEN 1 ELSE 0 END) AS edited
+         FROM settlements WHERE import_batch_id = ?`).bind(batch.id).first(),
+    ]);
+    present = Number(entryRow?.present || 0) + Number(settlementRow?.present || 0);
+    edited = Number(entryRow?.edited || 0) + Number(settlementRow?.edited || 0);
+  }
+  return {
+    batch_id: batch.id, kind: batch.kind || 'split',
+    file_name: batch.file_name, list_id: batch.list_id,
+    list_name: batch.list_name, imported_count: imported,
+    present_count: present, edited_count: edited,
+    missing_count: Math.max(0, imported - present),
+    already_completed: Boolean(batch.completed_at),
+    completed_at: batch.completed_at || null,
+    undone: Boolean(batch.undone_at),
+    incomplete: batch.status === 'importing',
+  };
+}
+
 async function resolveTarget(env, me, target) {
   if (!target || typeof target !== 'object') return { error: 'Choose a list for this import' };
   if (target.mode === 'existing') {
@@ -682,12 +744,60 @@ export async function handleImportRoutes({ env, url, path, method, body, me }) {
     const { results } = await env.DB.prepare(
       `SELECT b.id, b.list_id, l.name AS list_name, b.file_name, b.source_format,
               b.row_count, b.imported_count, b.duplicate_count, b.skipped_count,
-              b.created_at, b.undone_at, b.kind, b.status
+              b.created_at, b.undone_at, b.kind, b.status, b.completed_at, b.completed_by_id
        FROM import_batches b JOIN lists l ON l.id = b.list_id
        WHERE b.user_id = ? AND COALESCE(b.kind, 'split') = ?
+         AND b.completed_at IS NULL
        ORDER BY b.created_at DESC LIMIT 20`)
       .bind(me.id, wantKind).all();
     return json({ batches: results });
+  }
+
+
+  const completeCheckMatch = path.match(/^\/api\/import\/csv\/([A-Za-z0-9-]+)\/complete-check$/);
+  if (completeCheckMatch && method === 'GET') {
+    const { batch, error } = await importBatchForAction(env, me, completeCheckMatch[1], 'complete');
+    if (error) return error;
+    return json({ ok: true, check: await importCompletionCheck(env, batch) });
+  }
+
+  const completeMatch = path.match(/^\/api\/import\/csv\/([A-Za-z0-9-]+)\/complete$/);
+  if (completeMatch && method === 'POST') {
+    if (!(await rateLimit(env, `csv-import-complete:${me.id}`, 20, 60 * 60 * 1000))) {
+      return bad('Too many complete attempts. Try again in an hour.', 429);
+    }
+    const { batch, error } = await importBatchForAction(env, me, completeMatch[1], 'complete');
+    if (error) return error;
+    if (batch.completed_at) {
+      return json({ ok: true, deduped: true, completed: true, batch_id: batch.id,
+        list_id: batch.list_id, book_id: batch.list_id,
+        completed_at: batch.completed_at,
+        check: await importCompletionCheck(env, batch) });
+    }
+    if (batch.undone_at) return bad('This import was already undone, so it cannot be completed.', 409);
+    if (batch.status === 'importing') {
+      return bad('This import did not finish. Upload the same file again to resume it before completing.', 409);
+    }
+    const check = await importCompletionCheck(env, batch);
+    if (check.missing_count > 0) {
+      return bad(`Cannot complete yet: ${check.missing_count} of ${check.imported_count} imported entries are missing or deleted. Restore/check them first, or undo the import instead.`, 409);
+    }
+    const t = now();
+    const kind = batch.kind || 'split';
+    await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE import_batches SET completed_at = ?, completed_by_id = ?
+         WHERE id = ? AND completed_at IS NULL AND undone_at IS NULL`)
+        .bind(t, me.id, batch.id),
+      env.DB.prepare(
+        'INSERT INTO history (id, list_id, actor_id, action, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(uid(), batch.list_id, me.id,
+          kind === 'cashbook' ? 'cashbook_csv_import_complete' : 'csv_import_complete',
+          `${me.name} completed the ${kind === 'cashbook' ? 'cashbook ' : ''}import (${batch.file_name}); undo is no longer available`, t),
+    ]);
+    return json({ ok: true, completed: true, batch_id: batch.id,
+      list_id: batch.list_id, book_id: batch.list_id,
+      list_name: batch.list_name, completed_at: t, check });
   }
 
   const undoMatch = path.match(/^\/api\/import\/csv\/([A-Za-z0-9-]+)\/undo$/);
@@ -706,6 +816,9 @@ export async function handleImportRoutes({ env, url, path, method, body, me }) {
     }
     if (batch.undone_at) {
       return json({ ok: true, deduped: true, batch_id: batch.id, list_id: batch.list_id });
+    }
+    if (batch.completed_at) {
+      return bad('This import is already completed, so it cannot be undone. Edit the entries manually instead.', 409);
     }
     if ((batch.kind || 'split') === 'cashbook') {
       const changed = await env.DB.prepare(

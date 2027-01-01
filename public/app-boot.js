@@ -265,7 +265,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
           ${members.map((m) => `<option value="${m.id}" ${m.id === draft.payer_id ? 'selected' : ''}>${m.id === state.me.id ? 'You' : esc(m.name)}</option>`).join('')}
         </select>
       </div>
-      <input id="f-date" type="date" value="${draft.entry_date}">
+      <button type="button" id="f-date-btn" class="date-wheel-btn" aria-label="Entry date" aria-haspopup="dialog">▦ ${window.TKDateWheel.formatLabel(window.TKDateWheel.parseIso(draft.entry_date))}</button>
     </div>
     <label>Category</label>
     <select id="f-category" aria-label="Category">
@@ -358,7 +358,10 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
       const av = document.getElementById('payer-avatar');
       if (av) av.textContent = initials(p?.name || '');
     };
-    document.getElementById('f-date').onchange = (e) => { draft.entry_date = e.target.value; };
+    document.getElementById('f-date-btn').onclick = () => openDateWheelPicker({
+      label: 'Entry Date', value: draft.entry_date, removeLabel: 'Today',
+      onApply: (iso) => { draft.entry_date = iso; draw(); },
+      onRemove: () => { draft.entry_date = today(); draw(); } });
     document.getElementById('f-category').onchange = (e) => {
       if (!e.target.value) { categorySelected = false; return; }
       draft.category = e.target.value; categoryTouched = true; categorySelected = true;
@@ -542,7 +545,7 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
           <select id="receipt-payer" aria-label="Paid by">
             ${members.map((m) => `<option value="${m.id}" ${m.id === receiptSplit.payer_id ? 'selected' : ''}>${m.id === state.me.id ? 'You' : esc(m.name)}</option>`).join('')}
           </select>
-          <input id="receipt-date" type="date" value="${receiptSplit.date}" aria-label="Receipt date"> · INR
+          <button type="button" id="receipt-date-btn" class="date-wheel-btn" aria-label="Receipt date" aria-haspopup="dialog">${window.TKDateWheel.formatLabel(window.TKDateWheel.parseIso(receiptSplit.date))}</button> · INR
         </div>
       </div>
       <span class="receipt-summary-total"><small>Receipt total</small><b class="receipt-total-head">${rs(receiptSplit.total_paise)}</b></span>
@@ -616,7 +619,10 @@ function openEntrySheet(existing = null, scanFile = null, opts = {}) {
     document.getElementById('receipt-x').onclick = () => { receiptSplit = null; draw(); };
     document.getElementById('receipt-edit').onclick = () => { receiptEdit = !receiptEdit; drawSplitReceipt(); };
     document.getElementById('receipt-payer').onchange = (e) => { receiptSplit.payer_id = e.target.value; refreshReceiptTotals(); };
-    document.getElementById('receipt-date').onchange = (e) => { receiptSplit.date = e.target.value; };
+    document.getElementById('receipt-date-btn').onclick = () => openDateWheelPicker({
+      label: 'Receipt Date', value: receiptSplit.date, removeLabel: 'Today',
+      onApply: (iso) => { receiptSplit.date = iso; drawSplitReceipt(); },
+      onRemove: () => { receiptSplit.date = today(); drawSplitReceipt(); } });
     const merchant = document.getElementById('receipt-merchant');
     if (merchant) merchant.oninput = () => { receiptSplit.merchant = merchant.value; };
     const selectAll = document.getElementById('receipt-select-all');

@@ -3,8 +3,8 @@
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 'use strict';
 const $app = document.getElementById('app');
-const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, emailVerification: false, verifyToken: null, turnstileSiteKey: '', androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, pushPrefs: null, csvImport: null, resetToken: null, menuOpen: false, friends: null, friendSearch: null, cashbooks: null, cashbook: null, openCashbookId: null, cashbookView: 'home', cashSearch: '', cashReport: null, cashFrom: '', cashTo: '', cashReportLoading: false, cashReportError: '', cashReportKey: '', cashReportDay: '', cashReportDayDetail: null, cashReportDayEntries: null, cashReportScrollY: 0, cashDateFilter: '', pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', safeChatUnlocked: false, chatLockPending: null, admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.79';
+const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, emailVerification: false, verifyToken: null, turnstileSiteKey: '', androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, pushPrefs: null, csvImport: null, resetToken: null, menuOpen: false, friends: null, friendSearch: null, cashbooks: null, cashbook: null, openCashbookId: null, cashbookView: 'home', cashSearch: '', cashReport: null, cashFrom: '', cashTo: '', cashReportLoading: false, cashReportError: '', cashReportKey: '', cashReportDay: '', cashReportDayDetail: null, cashReportDayEntries: null, cashReportScrollY: 0, cashDateFilter: '', pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', safeChatUnlocked: false, chatLockPending: null, appUnlocked: false, appLockPending: null, appLockForgot: false, admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
+const VERSION = 'ss-v1.12.81';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -184,11 +184,15 @@ function syncThemeColor(pref = themePref()) {
   const dark = pref === 'dark'
     || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const cashbook = !!(state.me && state.tab === 'cashbook' && state.cashbookView !== 'day');
-  const color = cashbook ? '#075DB8' : dark ? '#000000' : '#F6F9FD';
+  // iOS status style launch par fix ho jata hai — 'default' par switch
+  // karne se white patti chipak jati thi. Hamesha black-translucent
+  // (white icons) + strip ka rang header jaisa: Cashbook exact blue,
+  // light par brand navy, dark par black — teeno par white icons saaf.
+  const color = cashbook ? '#075DB8' : dark ? '#000000' : '#0B2F57';
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', color);
   const apple = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-  if (apple) apple.setAttribute('content', cashbook || dark ? 'black-translucent' : 'default');
+  if (apple) apple.setAttribute('content', 'black-translucent');
   document.documentElement.style.setProperty('--status-bar-bg', color);
   document.body?.classList.toggle('status-cashbook', cashbook);
 }
@@ -886,3 +890,96 @@ function bindSafeChatLock() {
   };
 }
 
+
+// ---------- Full app lock (Safe Chat lock se bilkul alag PIN) ----------
+// On ho to app khulte/reload/background se wapas aate hi poori screen
+// PIN pad ke peeche. Invite join, login/signup, reset/verify public
+// flow lock nahi hote. Offline queue/sync chalta rehta hai — ye sirf
+// screen gate hai, logout nahi. Push tap: pehle PIN, phir destination;
+// chat destination par Safe Chat PIN alag se phir bhi lagega.
+const appLockOn = () => Boolean(state.me?.app_lock);
+const appLocked = () => appLockOn() && !state.appUnlocked && !state.joinToken;
+function relockApp() { state.appUnlocked = false; state.appLockForgot = false; }
+function viewAppLock() {
+  const keys = ['1','2','3','4','5','6','7','8','9','','0','⌫'];
+  const forgot = state.appLockForgot ? `
+    <form id="app-lock-reset-form" class="app-lock-reset">
+      ${state.me.google
+        ? '<p class="muted">This account signs in with Google. Log out, sign in with Google again, then reset the PIN here within 10 minutes.</p>'
+        : `${pwField('password', 'Account password', 'current-password')}
+      <label>Or recovery code</label><input name="recovery_code" autocomplete="off" autocapitalize="characters" placeholder="TK-XXXX-XXXX-XXXX">`}
+      <button class="btn secondary" style="width:100%">Reset PIN and open app</button>
+      <p class="muted">Resetting removes the Full app lock PIN. Safe Chat lock is not changed.</p>
+    </form>
+    <button type="button" class="pin-forgot" id="app-lock-logout">Log out</button>` : '';
+  return `<div class="chat-lock app-lock">
+    <div class="chat-lock-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.4"/></svg></div>
+    <h2>SabkaSplit is locked</h2>
+    <p class="muted">Enter your 4-digit Full app lock PIN</p>
+    <div class="pin-dots" id="app-pin-dots" aria-label="PIN entry"><i></i><i></i><i></i><i></i></div>
+    <p class="pin-error" id="app-pin-error" role="alert"></p>
+    <div class="pin-pad" role="group" aria-label="PIN keypad">
+      ${keys.map((k) => k
+        ? `<button type="button" class="pin-key" data-app-pin-key="${k}" aria-label="${k === '⌫' ? 'Delete digit' : 'Digit ' + k}">${k}</button>`
+        : '<span></span>').join('')}
+    </div>
+    <button type="button" class="pin-forgot" id="app-pin-forgot">${state.appLockForgot ? 'Back to PIN' : 'Forgot PIN?'}</button>
+    ${forgot}
+  </div>`;
+}
+async function afterAppUnlock() {
+  state.appLockForgot = false;
+  const pending = state.appLockPending;
+  state.appLockPending = null;
+  render();
+  if (pending) await openPushTarget(pending).catch(() => {});
+}
+function bindAppLock() {
+  const dots = document.getElementById('app-pin-dots');
+  if (!dots) return;
+  let pin = '', busy = false;
+  const err = document.getElementById('app-pin-error');
+  const draw = () => [...dots.children].forEach((d, i) => d.classList.toggle('filled', i < pin.length));
+  const submit = async () => {
+    busy = true; err.textContent = '';
+    try {
+      await api('/api/me/app-pin/verify', { method: 'POST', body: { pin } });
+      state.appUnlocked = true;
+      await afterAppUnlock();
+    } catch (e) {
+      pin = ''; draw(); busy = false;
+      err.textContent = e.data?.attempts_left !== undefined && e.data.attempts_left > 0
+        ? `${e.message} · ${e.data.attempts_left} ${e.data.attempts_left === 1 ? 'try' : 'tries'} left`
+        : e.message;
+      dots.classList.remove('shake'); void dots.offsetWidth; dots.classList.add('shake');
+    }
+  };
+  $app.querySelectorAll('[data-app-pin-key]').forEach((b) => b.onclick = () => {
+    if (busy) return;
+    const k = b.dataset.appPinKey;
+    if (k === '⌫') pin = pin.slice(0, -1);
+    else if (pin.length < 4) pin += k;
+    draw();
+    if (pin.length === 4) submit();
+  });
+  const forgotBtn = document.getElementById('app-pin-forgot');
+  if (forgotBtn) forgotBtn.onclick = () => { state.appLockForgot = !state.appLockForgot; render(); };
+  const resetForm = document.getElementById('app-lock-reset-form');
+  if (resetForm) resetForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(resetForm));
+    try {
+      await api('/api/me/app-pin/reset', { method: 'POST',
+        body: { password: d.password || '', recovery_code: d.recovery_code || '' } });
+      state.me.app_lock = false; state.appUnlocked = true; saveSnapshot();
+      toast('Full app lock removed — set a new PIN in Settings');
+      await afterAppUnlock();
+    } catch (err2) { toast(err2.message); }
+  };
+  const logoutBtn = document.getElementById('app-lock-logout');
+  if (logoutBtn) logoutBtn.onclick = async () => {
+    try { await api('/api/logout', { method: 'POST', body: {} }); } catch {}
+    clearSnapshot(); clearRoute(); state.me = null; relockApp(); relockSafeChat();
+    renderAuth('login');
+  };
+}

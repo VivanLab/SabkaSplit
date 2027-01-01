@@ -32,6 +32,63 @@ function csvImportState() {
   return s;
 }
 const csvSigned = (paise) => `${paise > 0 ? '+' : paise < 0 ? '−' : ''}${rs(paise)}`;
+
+// Complete = entries check ho gayi, ab Undo/recent row hamesha ke liye
+// gayab. Do warning: pehle exact count/file/list + edited/missing check,
+// phir forever/no-undo. Missing entries par Complete block hota hai.
+async function completeCsvImport(batchId, btn, stateObj, onDone) {
+  if (stateObj.busy) return;
+  const restore = btn ? setButtonBusy(btn, 'Checking…') : () => {};
+  if (!restore) return;
+  stateObj.busy = true; stateObj.error = '';
+  try {
+    const data = await api(`/api/import/csv/${encodeURIComponent(batchId)}/complete-check`);
+    const c = data.check;
+    const where = c.kind === 'cashbook' ? 'cashbook' : 'list';
+    if (c.already_completed) {
+      if (stateObj.success?.batch_id === batchId) stateObj.success.completed = true;
+      stateObj.batches = (stateObj.batches || []).filter((b) => b.id !== batchId);
+      toast('All done');
+    } else if (c.undone || c.incomplete || c.missing_count > 0) {
+      await confirmDialog({
+        title: 'Cannot complete yet',
+        body: c.undone
+          ? 'This import was already undone, so it cannot be completed.'
+          : c.incomplete
+            ? 'This import did not finish. Upload the same file again to resume it before completing.'
+            : `${c.missing_count} of ${c.imported_count} imported entries are missing or deleted in "${c.list_name}" (${c.file_name}). Restore/check them first, or undo the import instead.`,
+        confirmLabel: 'OK', cancelLabel: 'Close',
+      });
+    } else {
+      const warn1 = await confirmDialog({
+        title: 'Warning 1 of 2: Have you checked all entries?',
+        body: `${c.present_count} of ${c.imported_count} imported entries are present in the ${where} "${c.list_name}" from ${c.file_name}.${c.edited_count ? ` ${c.edited_count} imported ${c.edited_count === 1 ? 'entry has' : 'entries have'} been edited after import.` : ' No imported entry has been edited.'} Continue only if you have checked them.`,
+        confirmLabel: 'Yes, checked', cancelLabel: 'Not yet',
+      });
+      if (warn1) {
+        const warn2 = await confirmDialog({
+          title: 'Warning 2 of 2: Complete this import?',
+          body: 'After Complete, the Undo button and this recent-import row will disappear forever and this import cannot be undone. The entries and balances will stay exactly as they are.',
+          confirmLabel: 'Complete', cancelLabel: 'Cancel', danger: true,
+        });
+        if (warn2) {
+          await api(`/api/import/csv/${encodeURIComponent(batchId)}/complete`,
+            { method: 'POST', body: {} });
+          if (stateObj.success?.batch_id === batchId) stateObj.success.completed = true;
+          stateObj.batches = (stateObj.batches || []).filter((b) => b.id !== batchId);
+          toast('All done');
+          if (onDone) await onDone();
+        }
+      }
+    }
+  } catch (e) {
+    stateObj.error = e.message || 'Could not complete this import.';
+  }
+  stateObj.busy = false;
+  restore();
+  render();
+}
+
 function csvTarget(s) {
   return s.mode === 'existing'
     ? { mode: 'existing', list_id: s.listId }
@@ -270,13 +327,14 @@ function csvImportHtml() {
     </div>` : '';
   const successHtml = s.success ? `
     <div class="card account-sub-card csv-success">
-      <b>${s.success.deduped ? 'Already imported' : 'Import complete'}</b>
-      <p>${esc(s.success.message || `${s.success.imported_count} imported · ${s.success.duplicate_count} duplicates skipped · ${s.success.skipped_count} rows skipped.`)}</p>
-      <div class="csv-success-actions">
+      <b>${s.success.completed ? 'All done' : s.success.deduped ? 'Already imported' : 'Import complete'}</b>
+      <p>${s.success.completed ? 'Entries checked and kept. Undo and the recent-import row are gone.' : esc(s.success.message || `${s.success.imported_count} imported · ${s.success.duplicate_count} duplicates skipped · ${s.success.skipped_count} rows skipped.`)}</p>
+      <div class="csv-success-actions${!s.success.deduped && !s.success.completed ? ' csv-success-actions-3' : ''}">
         <button type="button" class="btn" id="csv-open-list" data-list-id="${esc(s.success.list_id)}">Open list</button>
-        ${s.success.deduped ? '' : `<button type="button" class="btn secondary" id="csv-undo-success" data-batch-id="${esc(s.success.batch_id)}">Undo import</button>`}
+        ${s.success.deduped || s.success.completed ? '' : `<button type="button" class="btn secondary" id="csv-undo-success" data-batch-id="${esc(s.success.batch_id)}">Undo import</button>
+        <button type="button" class="btn secondary" id="csv-complete-success" data-batch-id="${esc(s.success.batch_id)}">Complete</button>`}
       </div>
-      <p class="muted">Undo works only while imported entries have not been edited or deleted.</p>
+      ${s.success.completed ? '' : '<p class="muted">Checked all entries? Tap Complete — Undo and the recent-import row will disappear forever. Undo works only while imported entries have not been edited or deleted.</p>'}
     </div>` : '';
   const batchesHtml = s.batches?.length ? `
     <div class="datehead">Recent imports</div>
@@ -284,19 +342,17 @@ function csvImportHtml() {
       ${s.batches.map((b) => `<div class="csv-batch-row">
         <span><b>${esc(b.file_name)}</b><small>${esc(b.list_name)} · ${b.imported_count} imported · ${new Date(b.created_at).toLocaleDateString('en-IN')}</small></span>
         ${b.undone_at ? '<span class="account-pill">Undone</span>'
-          : `<button type="button" class="chipbtn" data-csv-undo="${esc(b.id)}">Undo</button>`}
+          : `<span class="csv-batch-actions"><button type="button" class="chipbtn" data-csv-undo="${esc(b.id)}">Undo</button><button type="button" class="chipbtn" data-csv-complete="${esc(b.id)}">Complete</button></span>`}
       </div>`).join('')}
     </div>` : '';
   return `
     <div class="card account-sub-card">
       <div class="account-info-row">
         <span class="account-row-main"><b>Import split entries from CSV or PDF</b>
-        <small>Upload one .csv file or a statement PDF. The PDF is read on your phone — it is not uploaded. SabkaSplit will match Date, Description, Category, Amount, Paid by and Participants, show a preview, and save only after you confirm.</small></span>
+        <small>Upload a CSV or PDF, check the preview, then confirm.</small></span>
       </div>
       <a class="btn secondary csv-sample-btn" href="/SabkaSplit-CSV-Import-Sample.csv" download="SabkaSplit-CSV-Import-Sample.csv">Download sample Split CSV</a>
-      <p class="muted">Sample format: Date, Type, Description, Category, Amount, Currency, Paid by, Participants, Split type, Split values, From, To. It includes equal, shares, percent, exact and settlement rows. Replace Ashish and Manoj with your list members’ names, or match them during import.</p>
-      <p class="muted">Splitwise-style files are also supported: Date, Description, Category, Cost, Currency, then one balance column per member. INR only · CSV maximum 1 MB · maximum 500 rows.</p>
-      <p class="muted">PDF: text-based statement tables are supported. Scanned or photo PDFs cannot be read reliably, so they are not imported — use the original PDF or a CSV export instead. If the file has no Paid by or Participants, choose them below in the preview.</p>
+      <p class="muted">INR only · CSV max 1 MB / 500 rows · PDF is read on your phone; scanned PDFs are not imported.</p>
     </div>
     <div class="datehead">1 · Choose list</div>
     <div class="card account-sub-card">${targetHtml}</div>
@@ -428,6 +484,11 @@ function bindCsvImport() {
   if (undoSuccess) undoSuccess.onclick = () => undoCsvImport(undoSuccess.dataset.batchId, undoSuccess);
   document.querySelectorAll('[data-csv-undo]').forEach((btn) => {
     btn.onclick = () => undoCsvImport(btn.dataset.csvUndo, btn);
+  });
+  const completeSuccess = document.getElementById('csv-complete-success');
+  if (completeSuccess) completeSuccess.onclick = () => completeCsvImport(completeSuccess.dataset.batchId, completeSuccess, s);
+  document.querySelectorAll('[data-csv-complete]').forEach((btn) => {
+    btn.onclick = () => completeCsvImport(btn.dataset.csvComplete, btn, s);
   });
 }
 
@@ -697,13 +758,14 @@ function cashCsvImportHtml() {
     </div>` : '';
   const successHtml = s.success ? `
     <div class="card account-sub-card csv-success">
-      <b>${s.success.deduped ? 'Already imported' : 'Import complete'}</b>
-      <p>${esc(s.success.message || `${s.success.imported_count} imported · ${s.success.duplicate_count} duplicates skipped · ${s.success.skipped_count} rows skipped.`)}</p>
-      <div class="csv-success-actions">
+      <b>${s.success.completed ? 'All done' : s.success.deduped ? 'Already imported' : 'Import complete'}</b>
+      <p>${s.success.completed ? 'Entries checked and kept. Undo and the recent-import row are gone.' : esc(s.success.message || `${s.success.imported_count} imported · ${s.success.duplicate_count} duplicates skipped · ${s.success.skipped_count} rows skipped.`)}</p>
+      <div class="csv-success-actions${!s.success.deduped && !s.success.completed ? ' csv-success-actions-3' : ''}">
         <button type="button" class="btn" id="cash-csv-open-book" data-book-id="${esc(s.success.book_id || s.success.list_id)}">Open cashbook</button>
-        ${s.success.deduped ? '' : `<button type="button" class="btn secondary" id="cash-csv-undo-success" data-batch-id="${esc(s.success.batch_id)}">Undo import</button>`}
+        ${s.success.deduped || s.success.completed ? '' : `<button type="button" class="btn secondary" id="cash-csv-undo-success" data-batch-id="${esc(s.success.batch_id)}">Undo import</button>
+        <button type="button" class="btn secondary" id="cash-csv-complete-success" data-batch-id="${esc(s.success.batch_id)}">Complete</button>`}
       </div>
-      <p class="muted">Undo works only while imported entries have not been edited or deleted.</p>
+      ${s.success.completed ? '' : '<p class="muted">Checked all entries? Tap Complete — Undo and the recent-import row will disappear forever. Undo works only while imported entries have not been edited or deleted.</p>'}
     </div>` : '';
   const batchesHtml = s.batches?.length ? `
     <div class="datehead">Recent cashbook imports</div>
@@ -711,18 +773,17 @@ function cashCsvImportHtml() {
       ${s.batches.map((b) => `<div class="csv-batch-row">
         <span><b>${esc(b.file_name)}</b><small>${esc(b.list_name)} · ${b.imported_count} imported · ${new Date(b.created_at).toLocaleDateString('en-IN')}${b.status === 'importing' && !b.undone_at ? ' · Incomplete — upload the same file again to resume' : ''}</small></span>
         ${b.undone_at ? '<span class="account-pill">Undone</span>'
-          : `<button type="button" class="chipbtn" data-cash-csv-undo="${esc(b.id)}">Undo</button>`}
+          : `<span class="csv-batch-actions"><button type="button" class="chipbtn" data-cash-csv-undo="${esc(b.id)}">Undo</button><button type="button" class="chipbtn" data-cash-csv-complete="${esc(b.id)}">Complete</button></span>`}
       </div>`).join('')}
     </div>` : '';
   return `
     <div class="card account-sub-card">
       <div class="account-info-row">
         <span class="account-row-main"><b>Import cashbook entries from CSV or PDF</b>
-        <small>Upload one .csv file or a cashbook statement PDF. The PDF is read on your phone — it is not uploaded. SabkaSplit matches Date, IN/OUT, Note, Amount and Cash/Online, shows a preview with totals, and saves only after you confirm.</small></span>
+        <small>Upload a CSV or PDF, check the preview, then confirm.</small></span>
       </div>
       <a class="btn secondary csv-sample-btn" href="/SabkaSplit-Cashbook-CSV-Import-Sample.csv" download="SabkaSplit-Cashbook-CSV-Import-Sample.csv">Download sample Cashbook CSV</a>
-      <p class="muted">CSV format: Date, Time, Type (IN/OUT or Credit/Debit), Note, Amount, Payment mode (Cash/Online/UPI/Bank), Currency, Balance. Separate Cash In / Cash Out columns and signed amounts also work. INR only · maximum 5 MB · maximum 10,000 rows.</p>
-      <p class="muted">PDF: text-based cashbook statements are supported, including detailed statements with date groups and ONLINE labels. Scanned or photo PDFs cannot be read reliably, so they are not imported — use the original PDF or a CSV export instead.</p>
+      <p class="muted">INR only · CSV max 5 MB / 10,000 rows · PDF is read on your phone; scanned PDFs are not imported.</p>
       <label for="cash-csv-default-mode">If payment mode is missing, treat entries as</label>
       <select id="cash-csv-default-mode" class="csv-select">
         <option value="cash" ${s.defaultMode !== 'online' ? 'selected' : ''}>Cash</option>
@@ -849,5 +910,10 @@ function bindCashCsvImport() {
   if (undoSuccess) undoSuccess.onclick = () => undoCashCsvImport(undoSuccess.dataset.batchId, undoSuccess);
   document.querySelectorAll('[data-cash-csv-undo]').forEach((btn) => {
     btn.onclick = () => undoCashCsvImport(btn.dataset.cashCsvUndo, btn);
+  });
+  const completeSuccess = document.getElementById('cash-csv-complete-success');
+  if (completeSuccess) completeSuccess.onclick = () => completeCsvImport(completeSuccess.dataset.batchId, completeSuccess, s);
+  document.querySelectorAll('[data-cash-csv-complete]').forEach((btn) => {
+    btn.onclick = () => completeCsvImport(btn.dataset.cashCsvComplete, btn, s);
   });
 }

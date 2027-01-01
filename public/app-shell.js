@@ -3,6 +3,13 @@
 let lastRenderedHtml = '';
 function render() {
   if (!state.me) return renderAuth('login');
+  if (appLocked()) {
+    setAuthMode(false); syncThemeColor();
+    document.body.classList.remove('chat-mode', 'chat-keyboard');
+    const html = `<div class="wrap app-lock-wrap">${viewAppLock()}</div>`;
+    if (html !== lastRenderedHtml) { lastRenderedHtml = html; $app.innerHTML = html; bindAppLock(); bindEyeToggles(); }
+    return;
+  }
   if (state.tab === 'admin' && !state.me.is_admin) state.tab = 'lists';
   setAuthMode(false);
   syncThemeColor();

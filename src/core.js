@@ -1,6 +1,6 @@
 export const PBKDF2_ITERATIONS = 100000; // Workers free-plan CPU budget; raise on paid plan (README).
 export const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-export const APP_VERSION = 'ss-v1.12.79';
+export const APP_VERSION = 'ss-v1.12.81';
 // Google-only account ka sentinel: verifyPassword ise hamesha reject karta
 // hai, isliye password/recovery raasta Google account par kaam nahi karta.
 export const GOOGLE_ONLY = '!google-only!';
@@ -129,7 +129,7 @@ export async function currentUser(request, env) {
   const match = cookie.match(/tk_session=([^;]+)/);
   if (!match) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.name, u.email, u.upi_id, u.mobile_number, u.google_sub, u.username, u.last_active_at, u.safe_chat_pin_hash
+    `SELECT u.id, u.name, u.email, u.upi_id, u.mobile_number, u.google_sub, u.username, u.last_active_at, u.safe_chat_pin_hash, u.app_pin_hash
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`).bind(await sha256Hex(match[1]), now()).first();
   if (row && (!row.last_active_at || now() - row.last_active_at > ACTIVITY_TOUCH_MS)) {
@@ -148,6 +148,7 @@ export const publicUser = (u, env) => ({
   username: u.username || null,
   google: Boolean(u.google_sub),
   safe_chat_lock: Boolean(u.safe_chat_pin_hash),
+  app_lock: Boolean(u.app_pin_hash),
   push_notifications_enabled: u.push_notifications_enabled !== 0,
   is_admin: isAdminUser(env, u),
 });
@@ -211,7 +212,7 @@ export async function eraseAccount(env, userId) {
       `UPDATE users SET name = 'Deleted user',
          email = 'deleted-' || id || '@deleted.travelkhata.invalid',
          password_hash = ?, recovery_hash = ?, upi_id = NULL, mobile_number = NULL,
-         username = NULL, google_sub = NULL, last_active_at = NULL, safe_chat_pin_hash = NULL,
+         username = NULL, google_sub = NULL, last_active_at = NULL, safe_chat_pin_hash = NULL, app_pin_hash = NULL,
          push_notifications_enabled = 1
        WHERE id = ?`).bind(GOOGLE_ONLY, GOOGLE_ONLY, userId),
   ]);

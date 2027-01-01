@@ -128,9 +128,9 @@ test('balances UI markers: hero, cards, bars, nowrap amount, sahi buttons', () =
   assert.match(css, /\.settle-summary\{[^}]*linear-gradient/);
   assert.ok(app.includes("state.listTab === 'entries'"), 'scan FAB sirf entries par');
   assert.match(css, /\.bal-btns\{[^}]*grid-template-columns:repeat\(2/);
-  assert.ok(index.includes('/balances.js?v=ss-v1.12.79'));
-  assert.ok(sw.includes("'/balances.js?v=ss-v1.12.79'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.79'"));
+  assert.ok(index.includes('/balances.js?v=ss-v1.12.81'));
+  assert.ok(sw.includes("'/balances.js?v=ss-v1.12.81'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.81'"));
 });
 
 

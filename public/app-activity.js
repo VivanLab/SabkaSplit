@@ -342,17 +342,26 @@ function viewAdminSection() {
   if (!state.me?.is_admin) return '';
   const a = state.admin;
   const stat = (label, value, tone = '') => `<span class="admin-stat ${tone}"><b>${value}</b><small>${label}</small></span>`;
+  const chip = (label, value) => `<span class="admin-chip"><small>${label}</small><b>${value}</b></span>`;
   const rows = a?.accounts?.length ? a.accounts.map((u) => {
     const isSelf = u.email.toLowerCase() === state.me.email.toLowerCase();
     const searchText = `${u.name || ''} ${u.username || ''} ${u.email || ''}`.toLowerCase();
+    const login = u.google && u.pw_login ? 'Google + Password' : u.google ? 'Google' : 'Password';
+    const locks = [u.app_lock ? 'App lock on' : '', u.safe_chat_lock ? 'Chat lock on' : ''].filter(Boolean).join(' · ') || 'No lock';
     return `
     <div class="admin-account" data-admin-row data-admin-search="${esc(searchText)}">
       <span class="avatar admin-avatar" aria-hidden="true">${esc(nameInitials(u.name))}</span>
-      <div class="admin-account-main"><b>${esc(u.name)}</b>
-        <span class="muted">@${esc(u.username || '—')} · ${esc(u.email)}${u.google ? ' · Google' : ''}</span>
-        <span class="admin-account-meta muted">Joined ${fmtDateTime(u.created_at)} · Last active ${u.last_active_at ? fmtDateTime(u.last_active_at) : '—'} · ${u.lists_count} lists · ${u.entries_count} entries</span></div>
-      ${isSelf ? '<span class="admin-you">You (admin)</span>'
-        : `<span class="admin-menu-wrap">
+      <div class="admin-account-main">
+        <div class="admin-account-top"><b>${esc(u.name)}</b>${isSelf ? '<span class="admin-you">You (admin)</span>' : ''}</div>
+        <span class="admin-account-id muted">@${esc(u.username || '—')} · ${esc(u.email)}</span>
+        <span class="admin-chips">
+          ${chip('Login', login)}${chip('Verified', u.email_verified ? 'Yes' : 'No')}${chip('Lock', locks)}
+          ${chip('Joined', fmtDateTime(u.created_at))}${chip('Last active', u.last_active_at ? fmtDateTime(u.last_active_at) : '—')}
+          ${chip('Lists', u.lists_count)}${chip('Cashbooks', u.cashbooks_count ?? 0)}
+          ${chip('Split entries', u.entries_count)}${chip('Cash entries', u.cash_entries_count ?? 0)}
+        </span>
+      </div>
+      ${isSelf ? '' : `<span class="admin-menu-wrap">
             <button type="button" class="iconcircle admin-menu-btn" data-admin-menu="${esc(u.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="More options for ${esc(u.name)}">⋯</button>
             <span class="admin-menu" data-admin-menu-panel="${esc(u.id)}" role="menu" hidden>
               <button type="button" class="danger-item admin-delete" data-admin-delete="${esc(u.id)}">Delete account</button>
@@ -361,20 +370,21 @@ function viewAdminSection() {
     </div>`;
   }).join('') : '';
   const accountCount = a?.accounts?.length || 0;
-  return `<div class="datehead">Admin</div>
-    <div class="card admin-card">
-      <div class="payrow admin-head"><div><b>Accounts</b><div class="muted">Only you can see this. Passwords, UPI IDs and balances are never shown.</div></div>
-        <button type="button" class="btn secondary admin-open" id="admin-accounts" ${state.adminLoading ? 'disabled aria-busy="true"' : ''}>${state.adminLoading ? 'Loading…' : (a ? 'Refresh' : 'View accounts')}</button></div>
+  return `<div class="card admin-card">
+      <div class="admin-head"><b>Accounts</b><span class="admin-privacy">Only you · never passwords, UPI, mobile or balances</span></div>
       ${state.adminError ? `<p class="admin-error">${esc(state.adminError)}</p>` : ''}
-      ${a ? `<div class="admin-stats">${stat('Total accounts', a.stats.total_accounts, 'admin-stat-main')}${stat('New today', a.stats.new_today)}${stat('New in 7 days', a.stats.new_7_days)}${stat('Active in 30 days', a.stats.active_30_days)}</div>
-        <div class="admin-search-box">
-          <span class="search-box-ic" aria-hidden="true">🔍</span>
-          <input id="admin-search" type="search" placeholder="Search name, username or email" aria-label="Search accounts" autocomplete="off">
+      ${a ? `<div class="admin-stats">${stat('Total', a.stats.total_accounts, 'admin-stat-main')}${stat('New today', a.stats.new_today)}${stat('New 7d', a.stats.new_7_days)}${stat('Active 30d', a.stats.active_30_days)}</div>
+        <div class="admin-search-row">
+          <div class="admin-search-box">
+            <span class="search-box-ic" aria-hidden="true">🔍</span>
+            <input id="admin-search" type="search" placeholder="Search name, username or email" aria-label="Search accounts" autocomplete="off">
+          </div>
+          <span class="muted admin-search-count" id="admin-search-count" aria-live="polite">${accountCount}</span>
         </div>
-        <p class="muted admin-search-count" id="admin-search-count" aria-live="polite">${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}</p>
         <div class="admin-list" id="admin-list">${rows || '<p class="muted">No accounts yet.</p>'}
           <p class="muted admin-no-results" id="admin-no-results" hidden>No accounts match this search.</p>
-        </div>` : ''}
+        </div>`
+      : `<button type="button" class="btn secondary admin-open" id="admin-accounts" ${state.adminLoading ? 'disabled aria-busy="true"' : ''}>${state.adminLoading ? 'Loading…' : 'View accounts'}</button>`}
     </div>`;
 }
 
@@ -407,7 +417,7 @@ function viewAccount() {
       <b>${label}</b><small>${note}</small>
       <span class="theme-tick" aria-hidden="true">${pref === v ? '✓' : ''}</span></button>`;
   const sub = state.accountView || '';
-  const titles = { profile: 'Your profile', login: 'Login details', chatlock: 'Safe Chat lock', prefs: 'Preferences', push: 'Push notifications', 'import-split': 'Import Split Data', 'import-cashbook': 'Import Cashbook Data', install: 'Install app', export: 'Export data', info: 'Info' };
+  const titles = { profile: 'Your profile', login: 'Login details', chatlock: 'Safe Chat lock', applock: 'Full app lock', prefs: 'Preferences', push: 'Push notifications', 'import-split': 'Import Split Data', 'import-cashbook': 'Import Cashbook Data', install: 'Install app', export: 'Export data', info: 'Info' };
   const head = sub
     ? `<div class="stickyhead account-sticky"><div class="topline account-topline"><button type="button" class="iconcircle account-back" id="account-back" aria-label="Back to Settings">←</button><span class="hello grow">${titles[sub] || 'Settings'}</span></div></div>`
     : `<div class="stickyhead account-sticky"><div class="topline account-topline"><img src="/icon-192.png" alt="" class="minilogo"><span class="hello grow">Settings</span>${state.me.is_admin ? '<button type="button" class="admin-link" id="admin-link">Admin</button>' : ''}</div></div>`;
@@ -424,6 +434,7 @@ function viewAccount() {
       <button type="button" class="account-row" id="goto-payments"><span class="account-row-icon" aria-hidden="true">${ICONS.payments}</span><span class="account-row-main"><b>Payments</b><small>Amounts to pay, receive and objections</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
       <button type="button" class="account-row" id="goto-activity"><span class="account-row-icon" aria-hidden="true">🕘</span><span class="account-row-main"><b>Activity</b><small>Recent changes across your split lists</small></span><span class="account-chevron" aria-hidden="true">›</span></button>
       ${row('login', ICONS.login, 'Login details', 'Email, password and close account')}
+      ${row('applock', ICONS.chatlock, 'Full app lock', state.me.app_lock ? 'On · PIN for the whole app' : 'Off · PIN for the whole app')}
       ${row('chatlock', ICONS.chatlock, 'Safe Chat lock', state.me.safe_chat_lock ? 'On · 4-digit PIN' : 'Off · set a 4-digit PIN')}
       ${row('prefs', ICONS.prefs, 'Preferences', 'Default home, theme and notifications')}
       ${row('import-split', ICONS.upload, 'Import Split Data', 'Upload a CSV or PDF file into a split list')}
@@ -466,6 +477,51 @@ function viewAccount() {
     <div class="datehead">Change password</div><div class="card account-sub-card">${state.me.google ? '<p class="muted">This account signs in with Google, so there is no SabkaSplit password to change.</p>' : `<form id="password-form">${pwField('current_password', 'Current password', 'current-password')}${pwField('new_password', 'New password (at least 8 characters)', 'new-password')}<div style="height:12px"></div><button class="btn secondary" style="width:100%">Change password</button><p class="muted">Changing it signs you out on other devices.</p></form>`}</div>
     <div class="datehead">Close account</div><div class="card account-sub-card account-danger-card"><button class="btn danger" id="delete-account" style="width:100%">Delete my account</button><p class="muted">Your name, email, username, mobile number and UPI ID are erased. Shared lists keep a "Deleted user" placeholder so friends' balances do not change; lists only you are in are deleted.</p></div>`;
 
+  if (sub === 'applock') {
+    const lockOn = Boolean(state.me.app_lock);
+    const pinInput = (name, label) => `<label>${label}</label><input name="${name}" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required placeholder="••••" aria-label="${label}">`;
+    return `${head}
+    <div class="card account-sub-card">
+      <div class="account-info-row account-info-row-last"><span class="account-row-icon" aria-hidden="true">${ICONS.chatlock}</span>
+        <span class="account-row-main"><b>Full app lock</b><small>${lockOn ? 'A 4-digit PIN is asked when the app opens and when you return from the background.' : 'Set a 4-digit PIN for the whole app. It is separate from the Safe Chat lock PIN.'}</small></span>
+        <span class="account-pill">${lockOn ? 'On 🔒' : 'Off'}</span></div>
+      <p class="muted">This PIN is separate from Safe Chat lock — both can be on, and unlocking the app does not unlock Safe Chat. The PIN is stored only as a secure hash on the server. Five wrong tries lock PIN entry for 15 minutes. Note: phone notification previews can still show on the lock screen unless you hide previews in your phone settings.</p>
+    </div>
+    ${lockOn ? `
+    <div class="datehead">Change PIN</div>
+    <div class="card account-sub-card"><form id="app-pin-change-form">
+      ${pinInput('current_pin', 'Current PIN')}
+      ${pinInput('pin', 'New 4-digit PIN')}
+      ${pinInput('pin_confirm', 'Repeat new PIN')}
+      <div style="height:12px"></div>
+      <button class="btn secondary" style="width:100%">Change PIN</button>
+    </form></div>
+    <div class="datehead">Remove PIN</div>
+    <div class="card account-sub-card"><form id="app-pin-remove-form">
+      ${pinInput('current_pin', 'Current PIN')}
+      <div style="height:12px"></div>
+      <button class="btn danger" style="width:100%">Remove Full app lock</button>
+    </form></div>
+    <div class="datehead">Forgot PIN?</div>
+    <div class="card account-sub-card"><form id="app-pin-reset-form">
+      ${state.me.google
+        ? '<p class="muted">This account signs in with Google. For safety, log out, sign in with Google again, then reset the PIN here within 10 minutes.</p>'
+        : `${pwField('password', 'Account password', 'current-password')}
+      <label>Or recovery code</label><input name="recovery_code" autocomplete="off" autocapitalize="characters" placeholder="TK-XXXX-XXXX-XXXX">`}
+      <div style="height:12px"></div>
+      <button class="btn secondary" style="width:100%">Reset PIN</button>
+      <p class="muted">Resetting removes the Full app lock PIN only. Safe Chat lock is not changed.</p>
+    </form></div>`
+    : `
+    <div class="datehead">Set PIN</div>
+    <div class="card account-sub-card"><form id="app-pin-set-form">
+      ${pinInput('pin', '4-digit PIN')}
+      ${pinInput('pin_confirm', 'Repeat PIN')}
+      <div style="height:12px"></div>
+      <button class="btn" style="width:100%">Set Full app lock</button>
+      <p class="muted">Forgot it later? Your account password or recovery code can reset it. The lock starts when the app goes to the background or is reopened.</p>
+    </form></div>`}`;
+  }
   if (sub === 'chatlock') {
     const lockOn = Boolean(state.me.safe_chat_lock);
     const pinInput = (name, label) => `<label>${label}</label><input name="${name}" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required placeholder="••••" aria-label="${label}">`;

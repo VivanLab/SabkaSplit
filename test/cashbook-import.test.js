@@ -13,7 +13,7 @@ const { parseKhatabookStatement, parseGenericPdfTable, detectImportFileKind,
   sanitizeImportText, pdfRowsToCsv, PDF_IMPORT_MAX_PAGES,
   makePdfDateResolver, pdfValidDate } = globalThis.__sabkaPdfImport;
 
-const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql','0024_import_opening_balance.sql'];
+const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql','0024_import_opening_balance.sql','0025_import_complete.sql','0026_full_app_lock.sql'];
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
   for (const f of MIGRATIONS) db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
@@ -342,10 +342,10 @@ test('import UI markers: separate names, subtitles, samples, scanned message', (
     'Upload a CSV or PDF file into a cashbook',
     'Download sample Split CSV', 'Download sample Cashbook CSV',
     '/SabkaSplit-Cashbook-CSV-Import-Sample.csv',
-    'Scanned or photo PDFs cannot be read reliably',
+    'scanned PDFs are not imported',
     'Use file starting balance as opening balance',
     'If Paid by / Participants are missing',
-    'Recent cashbook imports', 'maximum 10,000 rows',
+    'Recent cashbook imports', 'max 5 MB / 10,000 rows',
     'pdfjs-dist@3.11.174']) {
     assert.ok(app.includes(marker), marker);
   }

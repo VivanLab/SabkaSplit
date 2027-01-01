@@ -13,7 +13,7 @@ import { readAppSource } from './source-bundle.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push','0016_safe_chat_pin','0017_cashbook','0018_invite_expiry', '0019_email_verification', '0020_csv_import', '0021_push_preferences', '0022_settlement_objections']) {
+  for (const m of ['0001_init', '0002_google_login', '0003_friends', '0004_list_icon_color', '0005_offline_client_uuid', '0006_password_reset_tokens', '0008_entry_photos', '0009_last_active', '0010_mobile_number', '0011_list_chat', '0012_friend_dm', '0013_safe_chat_phase1', '0014_safe_chat_phase2', '0015_web_push','0016_safe_chat_pin','0017_cashbook','0018_invite_expiry', '0019_email_verification', '0020_csv_import', '0021_push_preferences', '0022_settlement_objections', '0025_import_complete', '0026_full_app_lock']) {
     db.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'));
   }
   const counter = { rows: 0 };

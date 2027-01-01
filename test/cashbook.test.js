@@ -8,7 +8,7 @@ import { readAppSource } from './source-bundle.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql','0024_import_opening_balance.sql']) {
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql','0024_import_opening_balance.sql','0025_import_complete.sql','0026_full_app_lock.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -273,7 +273,7 @@ test('cash entry sheet fits one viewport, beautiful Save, all controls visible',
   assert.ok(!app.includes('class="savepill" id="cash-save"'), 'unstyled Save class gone');
   assert.match(app, /class="cash-amount-row"/);
   assert.match(app, /class="cash-entry-meta"/);
-  for (const id of ['cash-amount','cash-note','cash-date','cash-photo-row','cash-save'])
+  for (const id of ['cash-amount','cash-note','cash-date-btn','cash-photo-row','cash-save'])
     assert.ok(app.includes(`id="${id}"`), id + ' present');
   assert.match(css, /\.sheet \.panel:has\(> \.cash-entry-sheet\)\{height:100dvh;max-height:100dvh[^}]*border-radius:0/);
   assert.match(css, /\.cash-entry-sheet\{height:100%;min-height:0;display:flex;flex-direction:column/);
@@ -291,7 +291,7 @@ test('cash calculator only on amount: note/date focus hides it, amount tap shows
   assert.match(app, /amountEl\.addEventListener\('pointerdown', \(\) => setCalcOpen\(true\)\)/, 'amount tap shows calculator');
   assert.match(app, /amountEl\.addEventListener\('focus', \(\) => setCalcOpen\(true\)\)/);
   assert.match(app, /getElementById\('cash-note'\)\?\.addEventListener\('focus', \(\) => setCalcOpen\(false\)\)/, 'note focus hides calculator, keyboard opens');
-  assert.match(app, /getElementById\('cash-date'\)\?\.addEventListener\('focus', \(\) => setCalcOpen\(false\)\)/);
+  assert.match(app, /getElementById\('cash-date-btn'\)\?\.addEventListener\('click'/);
   assert.match(app, /classList\.toggle\('calc-hidden', !open\)/, 'toggle without redraw, keyboard stays');
   assert.match(css, /\.cash-entry-sheet\.calc-hidden \.cash-calc\{display:none\}/);
   assert.match(app, /id="cash-amount"[^>]*inputmode="none" readonly/, 'amount still calculator-only, no phone keyboard');

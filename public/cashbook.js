@@ -196,11 +196,11 @@ function viewCashbook() {
       ${state.cashSearch ? '<button type="button" id="cash-search-clear" aria-label="Clear search">✕</button>' : ''}</div>`
       : (() => { const { from, to } = cashReportRange(); return `<div class="cash-report-range">
         <div class="cash-report-dates-bar" role="group" aria-label="Report date range">
-          <label class="cash-report-date"><span aria-hidden="true">▦</span><b>${cashDateLabel(from)}</b>
-            <input type="date" id="cash-from" value="${from}" aria-label="Report from date"></label>
+          <button type="button" class="cash-report-date date-wheel-btn" id="cash-from"
+            aria-label="Report start date, ${cashDateLabel(from)}" aria-haspopup="dialog"><span aria-hidden="true">▦</span><b>${cashDateLabel(from)}</b></button>
           <span class="cash-report-date-sep" aria-hidden="true"></span>
-          <label class="cash-report-date"><span aria-hidden="true">▦</span><b>${cashDateLabel(to)}</b>
-            <input type="date" id="cash-to" value="${to}" aria-label="Report to date"></label>
+          <button type="button" class="cash-report-date date-wheel-btn" id="cash-to"
+            aria-label="Report end date, ${cashDateLabel(to)}" aria-haspopup="dialog"><span aria-hidden="true">▦</span><b>${cashDateLabel(to)}</b></button>
         </div>
         <button type="button" class="cash-report-filter" id="cash-report-filter"
           aria-label="Report date filters" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
@@ -747,7 +747,7 @@ function openCashEntrySheet(type = 'in', existing = null, presetDate = '') {
       <input id="cash-note" placeholder="(Item names, Bill no., Quantity, etc...)" maxlength="300" value="${esc(draft.note)}" aria-label="Note"></div>
       <div class="cash-entry-meta"><div class="cash-date-field">
       <span class="cash-date-icon" aria-hidden="true">▦</span>
-      <input id="cash-date" type="date" value="${draft.entry_date}" aria-label="Entry date"></div>
+      <button type="button" id="cash-date-btn" class="date-wheel-btn" aria-label="Entry date" aria-haspopup="dialog">${cashDateLabel(draft.entry_date)}</button></div>
       <div class="cash-photo-field">
       <div id="cash-photo-row">${photoBusy ? '<p class="muted">Attaching photo…</p>'
         : photo && photo !== 'removed' ? `<div class="cash-photo-preview">
@@ -771,7 +771,6 @@ function openCashEntrySheet(type = 'in', existing = null, presetDate = '') {
   const readDraft = () => {
     draft.amount = document.getElementById('cash-amount')?.value ?? draft.amount;
     draft.note = document.getElementById('cash-note')?.value ?? draft.note;
-    draft.entry_date = document.getElementById('cash-date')?.value || draft.entry_date;
   };
   async function attach(file) {
     if (!file || photoBusy) return;
@@ -803,7 +802,12 @@ function openCashEntrySheet(type = 'in', existing = null, presetDate = '') {
     amountEl.addEventListener('pointerdown', () => setCalcOpen(true));
     amountEl.addEventListener('focus', () => setCalcOpen(true));
     document.getElementById('cash-note')?.addEventListener('focus', () => setCalcOpen(false));
-    document.getElementById('cash-date')?.addEventListener('focus', () => setCalcOpen(false));
+    document.getElementById('cash-date-btn')?.addEventListener('click', () => {
+      readDraft(); setCalcOpen(false);
+      openDateWheelPicker({ label: 'Entry Date', value: draft.entry_date, removeLabel: 'Today',
+        onApply: (iso) => { draft.entry_date = iso; draw(); },
+        onRemove: () => { draft.entry_date = cashToday(); draw(); } });
+    });
     document.querySelectorAll('[data-cash-key]').forEach((b) => b.onclick = () => {
       const k = b.dataset.cashKey;
       let v = amountEl.value;

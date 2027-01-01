@@ -183,7 +183,7 @@ test('ss-v1.12.78 round-trip: cashbook + split statement parsers, zero warnings'
 
 test('ss-v1.12.78 typography: thin/small, summary amount one line auto-fit', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
-  const block = css.slice(css.indexOf('ss-v1.12.79 local: reference typography'));
+  const block = css.slice(css.indexOf('ss-v1.12.79 local: reference typography'), css.indexOf('ss-v1.12.81 local: competitor date wheel'));
   assert.ok(block.length > 500);
   for (const x of [
     'body .cash-report-total b{font-size:min(13px,3.45vw);font-weight:500',

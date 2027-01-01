@@ -786,3 +786,75 @@ body .settle-summary-amt.amt-xl{font-size:clamp(15.5px,5vw,18px)}
 body .settle-summary-amt.amt-xxl{font-size:clamp(13.5px,4.4vw,15.5px)}
 body .bal-amt{font-weight:500}
 body .bal-flow-compact .bal-amt{font-size:15px;font-weight:500}
+
+/* ss-v1.12.80 local: competitor jaisa — font aur chhota/patla (system
+   400/500), row height thodi zyada breathing ke saath. Amounts ek line,
+   kabhi cut/wrap nahi. */
+body .stickyhead.cash-sticky .cash-title{font-size:15.5px;font-weight:500}
+body .cash-report-date b{font-size:11.5px;font-weight:500}
+body .cash-report-date>span{font-size:13px}
+body .cash-report-totals{padding:9px 8px}
+body .cash-report-total small{font-size:10px;font-weight:400}
+body .cash-report-total b{font-size:min(12.5px,3.3vw);font-weight:500}
+body .cash-report-details small{font-size:10px}
+body .cash-report-details b{font-size:min(11.5px,3.1vw)}
+body .cash-report-cols{padding:6px 10px;font-size:10px;font-weight:400}
+body .cash-report-days{gap:5px;padding-top:5px}
+body .cash-report-day{min-height:44px;padding:7px 10px}
+body .cash-report-day b{font-size:min(12px,3.2vw);font-weight:500}
+body .cash-report-day-date{font-size:11.5px;font-weight:400}
+body .cash-report-chev{font-size:14px}
+body .cash-report-download{min-height:46px;font-size:13px;font-weight:500}
+body .cash-summary-item b{font-size:min(12.5px,3.3vw)}
+body .cash-summary-item small{font-size:10.5px}
+body .cash-day-label b,body .cash-day-total b{font-size:12px}
+body .cash-entry{min-height:48px;padding-top:7px;padding-bottom:7px}
+body .cash-entry.cash-entry-no-note{min-height:42px}
+body .cash-entry-note{font-size:11.5px}
+body .cash-entry-time,body .cash-entry-meta{font-size:9.5px}
+body .cash-entry-out,body .cash-entry-in,body .cash-entry-amt{font-size:min(12px,3.2vw)}
+body .cash-inout-bar button{min-height:46px;font-size:13px}
+body .cash-daypage-head h1{font-size:15.5px;font-weight:500}
+
+/* ss-v1.12.81 local: competitor date wheel picker — bottom sheet,
+   Month | Day | Year scroll-snap, selected band, Remove + Okay. */
+.date-wheel-sheet{z-index:90}
+.date-wheel-panel{padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+.dw-head{display:flex;align-items:center;gap:8px;padding-bottom:10px;
+  border-bottom:1px solid var(--line,#E3EAF2)}
+.dw-head-ic{color:var(--brand,#1769C2);font-size:17px}
+.dw-title{font-size:15px;font-weight:500;color:var(--text)}
+.dw-selected{margin-left:auto;font-size:14px;font-weight:500;color:var(--brand,#1769C2);white-space:nowrap}
+.dw-x{flex:none;width:30px;height:30px;border:0;border-radius:50%;background:transparent;
+  color:var(--muted);font-size:14px;cursor:pointer}
+.dw-wheels{position:relative;display:grid;grid-template-columns:1.5fr .7fr .9fr;
+  margin:6px 0 4px}
+.dw-band{position:absolute;left:0;right:0;top:80px;height:40px;border-radius:10px;
+  background:rgba(23,105,194,.08);pointer-events:none}
+.dw-col{height:200px;overflow-y:auto;scroll-snap-type:y mandatory;
+  padding:80px 0;box-sizing:border-box;scrollbar-width:none;outline:none;
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.dw-col::-webkit-scrollbar{display:none}
+.dw-col:focus-visible{box-shadow:inset 0 0 0 2px var(--brand,#1769C2);border-radius:10px}
+.dw-item{height:40px;display:flex;align-items:center;justify-content:center;
+  scroll-snap-align:center;font-size:17px;font-weight:400;color:var(--text);
+  cursor:pointer;user-select:none;-webkit-user-select:none;white-space:nowrap}
+.dw-item.on{font-weight:600}
+.dw-btns{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}
+.dw-remove,.dw-okay{min-height:48px;border-radius:12px;font:inherit;font-size:15px;
+  font-weight:500;cursor:pointer}
+.dw-remove{border:1.5px solid var(--brand,#1769C2);background:transparent;color:var(--brand,#1769C2)}
+.dw-okay{border:0;background:var(--brand,#1769C2);color:#fff}
+.dw-remove:active,.dw-okay:active{transform:scale(.985)}
+html[data-theme="dark"] .dw-band{background:rgba(100,175,255,.14)}
+@media (prefers-color-scheme:dark){.dw-band{background:rgba(100,175,255,.14)}}
+html[data-theme="light"] .dw-band{background:rgba(23,105,194,.08)}
+/* Date buttons (native input ki jagah) */
+.date-wheel-btn{font:inherit;cursor:pointer;background:transparent;border:0;color:inherit}
+.cash-report-date{cursor:pointer}
+.cash-entry-sheet #cash-date-btn{width:100%;text-align:center;border:0;background:transparent;
+  min-height:52px;padding:0;font-size:14px;font-weight:500;color:var(--text)}
+#f-date-btn{width:100%;min-height:44px;border:1px solid var(--line,#D9E5F1);border-radius:10px;
+  background:var(--card);font-size:13.5px;font-weight:500;color:var(--text);white-space:nowrap}
+#receipt-date-btn{border:0;background:transparent;font-size:13px;font-weight:500;
+  color:var(--brand,#1769C2);padding:2px 4px;white-space:nowrap}

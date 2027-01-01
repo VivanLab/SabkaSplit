@@ -75,7 +75,7 @@ test('p3 split receipt: merchant+total summary, cleaner tap-edit rows, inline ha
   for (const x of ['receipt-merchant receipt-summary-card', 'receipt-summary-ic',
     'receipt-summary-label">Merchant', 'receipt-merchant-name',
     'receipt-summary-total', 'Receipt total', 'receipt-total-head',
-    'id="receipt-payer"', 'id="receipt-date"',
+    'id="receipt-payer"', 'id="receipt-date-btn"',
     'receipt-item receipt-item-card', 'receipt-editable',
     'data-receipt-field="qty"', 'data-receipt-field="name"',
     'data-receipt-field="amount" data-receipt-item="${i}" data-calc',
@@ -94,10 +94,10 @@ test('p3 split receipt: merchant+total summary, cleaner tap-edit rows, inline ha
 
 test('p3 admin: blue stat cards, compact rows, client search filter, Delete inside ⋯, 2 warnings kept', () => {
   const v = slice('function viewAdminSection()', 'function viewAdmin()');
-  for (const x of ['admin-stat-main', "stat('Total accounts'", "stat('Active in 30 days'",
+  for (const x of ['admin-stat-main', "stat('Total'", "stat('Active 30d'",
     'id="admin-search"', 'type="search"', 'Search name, username or email',
     'id="admin-search-count"', 'id="admin-no-results"',
-    'data-admin-row data-admin-search=', 'admin-avatar', 'admin-account-meta',
+    'data-admin-row data-admin-search=', 'admin-avatar', 'admin-chips',
     'data-admin-menu="${esc(u.id)}"', 'aria-haspopup="menu"',
     'data-admin-menu-panel="${esc(u.id)}"', 'hidden>',
     'class="danger-item admin-delete" data-admin-delete="${esc(u.id)}">Delete account</button>',
@@ -180,7 +180,7 @@ test('p3 insights/history: summary, category/member bars, History label kept acc
 });
 
 test('p3 version ss-v1.12.78, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.79'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.81'"));
   assert.ok(css.includes('ss-v1.12.33 P3 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

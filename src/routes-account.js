@@ -2,7 +2,7 @@ import { appConfig } from './config.js';
 import { cashBooks, cashEntries, listsWithBalances } from './books.js';
 import { chatMessageShape, dmMessageShape } from './chat.js';
 import { GOOGLE_ONLY, b64, bad, createSession, eraseAccount, hashPassword, isAdminUser, json, now, publicUser, rateLimit, sha256Hex, uid, verifyPassword } from './core.js';
-import { PIN_MAX_WRONG, PIN_RE, clearPinWrong, deliverPush, getPushPreferences, pinWrongState, provePinOwnership, recordPinWrong, updatePushPreference } from './push.js';
+import { PIN_MAX_WRONG, PIN_RE, PIN_SCOPES, clearPinWrong, deliverPush, getPushPreferences, pinWrongState, provePinOwnership, recordPinWrong, updatePushPreference } from './push.js';
 import { RESERVED_USERNAMES, cleanUsername, listEntries, listMembers, logHistory, normalizeMobileNumber, usernameTaken, validUpi, validUsername } from './users.js';
 import { unb64url, vapidConfigured } from './webpush.js';
 
@@ -45,8 +45,16 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
       env.DB.prepare(
         `SELECT u.id, u.name, u.username, u.email, u.created_at, u.last_active_at,
            CASE WHEN u.google_sub IS NOT NULL THEN 1 ELSE 0 END AS google,
-           (SELECT COUNT(*) FROM list_members m WHERE m.user_id = u.id) AS lists_count,
-           (SELECT COUNT(*) FROM entries e WHERE e.created_by = u.id AND e.deleted_at IS NULL) AS entries_count
+           CASE WHEN u.password_hash = '${'GOOGLE_ONLY'}' THEN 0 ELSE 1 END AS pw_login,
+           CASE WHEN u.email_verified_at IS NOT NULL THEN 1 ELSE 0 END AS email_verified,
+           CASE WHEN u.app_pin_hash IS NOT NULL THEN 1 ELSE 0 END AS app_lock,
+           CASE WHEN u.safe_chat_pin_hash IS NOT NULL THEN 1 ELSE 0 END AS safe_chat_lock,
+           (SELECT COUNT(*) FROM list_members m JOIN lists l ON l.id = m.list_id
+             WHERE m.user_id = u.id AND COALESCE(l.kind,'split') <> 'cashbook') AS lists_count,
+           (SELECT COUNT(*) FROM list_members m JOIN lists l ON l.id = m.list_id
+             WHERE m.user_id = u.id AND l.kind = 'cashbook') AS cashbooks_count,
+           (SELECT COUNT(*) FROM entries e WHERE e.created_by = u.id AND e.deleted_at IS NULL) AS entries_count,
+           (SELECT COUNT(*) FROM cash_entries c WHERE c.created_by = u.id AND c.deleted_at IS NULL) AS cash_entries_count
          FROM users u WHERE u.${notDeleted}
          ORDER BY u.created_at DESC, u.id DESC LIMIT 500`).all(),
     ]);
@@ -60,8 +68,13 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
       accounts: accountsRes.results.map((u) => ({
         id: u.id, name: u.name, username: u.username || null, email: u.email,
         created_at: u.created_at, last_active_at: u.last_active_at || null,
-        google: Boolean(u.google), lists_count: Number(u.lists_count || 0),
+        google: Boolean(u.google), pw_login: Boolean(u.pw_login),
+        email_verified: Boolean(u.email_verified),
+        app_lock: Boolean(u.app_lock), safe_chat_lock: Boolean(u.safe_chat_lock),
+        lists_count: Number(u.lists_count || 0),
+        cashbooks_count: Number(u.cashbooks_count || 0),
         entries_count: Number(u.entries_count || 0),
+        cash_entries_count: Number(u.cash_entries_count || 0),
       })),
       generated_at: t,
     });
@@ -128,85 +141,88 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
   }
 
 
-  // ----- Safe Chat PIN lock -----
-  if (path === '/api/me/safe-chat-pin/verify' && method === 'POST') {
-    const user = await env.DB.prepare(
-      'SELECT safe_chat_pin_hash FROM users WHERE id = ?').bind(me.id).first();
-    if (!user?.safe_chat_pin_hash) return json({ ok: true, safe_chat_lock: false });
-    const state = await pinWrongState(env, me.id);
-    if (state.retryAfter) {
-      return json({ error: 'Too many wrong PIN attempts. Try again later.',
-        retry_after_seconds: state.retryAfter }, 429, { 'retry-after': String(state.retryAfter) });
-    }
-    const pin = String(body.pin || '');
-    if (!PIN_RE.test(pin) || !(await verifyPassword(pin, user.safe_chat_pin_hash))) {
-      const wrong = await recordPinWrong(env, me.id);
-      return json({ error: 'Wrong PIN', attempts_left: Math.max(0, PIN_MAX_WRONG - wrong) }, 401);
-    }
-    await clearPinWrong(env, me.id);
-    return json({ ok: true, safe_chat_lock: true });
-  }
-  if (path === '/api/me/safe-chat-pin' && method === 'POST') {
-    // Set or change PIN. Change needs current PIN or account password.
-    if (!(await rateLimit(env, `safe-chat-pin-set:${me.id}`, 10, 60 * 60 * 1000))) {
-      return bad('Too many attempts. Try again in an hour.', 429);
-    }
-    const pin = String(body.pin || '');
-    if (!PIN_RE.test(pin)) return bad('PIN must be exactly 4 digits');
-    const proof = await provePinOwnership(env, me, body);
-    if (!proof.ok) return json({ error: proof.error, attempts_left: proof.attemptsLeft }, 401);
-    await env.DB.prepare('UPDATE users SET safe_chat_pin_hash = ? WHERE id = ?')
-      .bind(await hashPassword(pin), me.id).run();
-    await clearPinWrong(env, me.id);
-    return json({ ok: true, safe_chat_lock: true });
-  }
-  if (path === '/api/me/safe-chat-pin' && method === 'DELETE') {
-    if (!(await rateLimit(env, `safe-chat-pin-set:${me.id}`, 10, 60 * 60 * 1000))) {
-      return bad('Too many attempts. Try again in an hour.', 429);
-    }
-    const proof = await provePinOwnership(env, me, body);
-    if (!proof.ok) return json({ error: proof.error, attempts_left: proof.attemptsLeft }, 401);
-    await env.DB.prepare('UPDATE users SET safe_chat_pin_hash = NULL WHERE id = ?')
-      .bind(me.id).run();
-    await clearPinWrong(env, me.id);
-    return json({ ok: true, safe_chat_lock: false });
-  }
-  if (path === '/api/me/safe-chat-pin/reset' && method === 'POST') {
-    // Forgot PIN: account password or recovery code clears the PIN.
-    // Google-only: only within 10 minutes of a fresh sign-in.
-    if (!(await rateLimit(env, `safe-chat-pin-reset:${me.id}`, 5, 60 * 60 * 1000))) {
-      return bad('Too many attempts. Try again in an hour.', 429);
-    }
-    const user = await env.DB.prepare(
-      'SELECT password_hash, recovery_hash, safe_chat_pin_hash FROM users WHERE id = ?')
-      .bind(me.id).first();
-    if (!user?.safe_chat_pin_hash) return json({ ok: true, safe_chat_lock: false });
-    let proved = false;
-    const password = String(body.password || '');
-    const code = String(body.recovery_code || '').trim().toUpperCase();
-    if (password && user.password_hash !== GOOGLE_ONLY) {
-      proved = await verifyPassword(password, user.password_hash);
-    } else if (code && user.recovery_hash !== GOOGLE_ONLY) {
-      proved = await verifyPassword(code, user.recovery_hash);
-    } else if (user.password_hash === GOOGLE_ONLY) {
-      const cookie = request.headers.get('cookie') || '';
-      const match = cookie.match(/tk_session=([^;]+)/);
-      if (match) {
-        const sess = await env.DB.prepare(
-          'SELECT created_at FROM sessions WHERE token_hash = ? AND user_id = ?')
-          .bind(await sha256Hex(match[1]), me.id).first();
-        proved = Boolean(sess && now() - sess.created_at < 10 * 60 * 1000);
+  // ----- PIN locks: Safe Chat + Full app (independent PINs) -----
+  const pinMatch = path.match(/^\/api\/me\/(safe-chat|app)-pin(\/verify|\/reset)?$/);
+  if (pinMatch) {
+    const scope = pinMatch[1]; const column = PIN_SCOPES[scope];
+    const flag = scope === 'app' ? 'app_lock' : 'safe_chat_lock';
+    const sub = pinMatch[2] || '';
+    if (sub === '/verify' && method === 'POST') {
+      const user = await env.DB.prepare(
+        `SELECT ${column} AS pin_hash FROM users WHERE id = ?`).bind(me.id).first();
+      if (!user?.pin_hash) return json({ ok: true, [flag]: false });
+      const state = await pinWrongState(env, me.id, scope);
+      if (state.retryAfter) {
+        return json({ error: 'Too many wrong PIN attempts. Try again later.',
+          retry_after_seconds: state.retryAfter }, 429, { 'retry-after': String(state.retryAfter) });
       }
+      const pin = String(body.pin || '');
+      if (!PIN_RE.test(pin) || !(await verifyPassword(pin, user.pin_hash))) {
+        const wrong = await recordPinWrong(env, me.id, scope);
+        return json({ error: 'Wrong PIN', attempts_left: Math.max(0, PIN_MAX_WRONG - wrong) }, 401);
+      }
+      await clearPinWrong(env, me.id, scope);
+      return json({ ok: true, [flag]: true });
     }
-    if (!proved) {
-      return bad(user.password_hash === GOOGLE_ONLY
-        ? 'For safety, log out, sign in with Google again, then reset the PIN within 10 minutes'
-        : 'Enter your account password or recovery code to reset the PIN', 401);
+    if (sub === '' && method === 'POST') {
+      if (!(await rateLimit(env, `${scope}-pin-set:${me.id}`, 10, 60 * 60 * 1000))) {
+        return bad('Too many attempts. Try again in an hour.', 429);
+      }
+      const pin = String(body.pin || '');
+      if (!PIN_RE.test(pin)) return bad('PIN must be exactly 4 digits');
+      const proof = await provePinOwnership(env, me, body, scope);
+      if (!proof.ok) return json({ error: proof.error, attempts_left: proof.attemptsLeft }, 401);
+      await env.DB.prepare(`UPDATE users SET ${column} = ? WHERE id = ?`)
+        .bind(await hashPassword(pin), me.id).run();
+      await clearPinWrong(env, me.id, scope);
+      return json({ ok: true, [flag]: true });
     }
-    await env.DB.prepare('UPDATE users SET safe_chat_pin_hash = NULL WHERE id = ?')
-      .bind(me.id).run();
-    await clearPinWrong(env, me.id);
-    return json({ ok: true, safe_chat_lock: false });
+    if (sub === '' && method === 'DELETE') {
+      if (!(await rateLimit(env, `${scope}-pin-set:${me.id}`, 10, 60 * 60 * 1000))) {
+        return bad('Too many attempts. Try again in an hour.', 429);
+      }
+      const proof = await provePinOwnership(env, me, body, scope);
+      if (!proof.ok) return json({ error: proof.error, attempts_left: proof.attemptsLeft }, 401);
+      await env.DB.prepare(`UPDATE users SET ${column} = NULL WHERE id = ?`).bind(me.id).run();
+      await clearPinWrong(env, me.id, scope);
+      return json({ ok: true, [flag]: false });
+    }
+    if (sub === '/reset' && method === 'POST') {
+      // Forgot PIN: account password or recovery code clears it.
+      // Google-only: only within 10 minutes of a fresh sign-in.
+      if (!(await rateLimit(env, `${scope}-pin-reset:${me.id}`, 5, 60 * 60 * 1000))) {
+        return bad('Too many attempts. Try again in an hour.', 429);
+      }
+      const user = await env.DB.prepare(
+        `SELECT password_hash, recovery_hash, ${column} AS pin_hash FROM users WHERE id = ?`)
+        .bind(me.id).first();
+      if (!user?.pin_hash) return json({ ok: true, [flag]: false });
+      let proved = false;
+      const password = String(body.password || '');
+      const code = String(body.recovery_code || '').trim().toUpperCase();
+      if (password && user.password_hash !== GOOGLE_ONLY) {
+        proved = await verifyPassword(password, user.password_hash);
+      } else if (code && user.recovery_hash !== GOOGLE_ONLY) {
+        proved = await verifyPassword(code, user.recovery_hash);
+      } else if (user.password_hash === GOOGLE_ONLY) {
+        const cookie = request.headers.get('cookie') || '';
+        const match = cookie.match(/tk_session=([^;]+)/);
+        if (match) {
+          const sess = await env.DB.prepare(
+            'SELECT created_at FROM sessions WHERE token_hash = ? AND user_id = ?')
+            .bind(await sha256Hex(match[1]), me.id).first();
+          proved = Boolean(sess && now() - sess.created_at < 10 * 60 * 1000);
+        }
+      }
+      if (!proved) {
+        return bad(user.password_hash === GOOGLE_ONLY
+          ? 'For safety, log out, sign in with Google again, then reset the PIN within 10 minutes'
+          : 'Enter your account password or recovery code to reset the PIN', 401);
+      }
+      await env.DB.prepare(`UPDATE users SET ${column} = NULL WHERE id = ?`).bind(me.id).run();
+      await clearPinWrong(env, me.id, scope);
+      return json({ ok: true, [flag]: false });
+    }
   }
 
   if (path === '/api/me/export.json' && method === 'GET') {
@@ -233,7 +249,7 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
               OR (cm.created_at = COALESCE(cc.cleared_at, 0)
                 AND cm.id > COALESCE(cc.cleared_message_id, '')))
           ORDER BY cm.created_at, cm.id`).bind(me.id, l.id).all(),
-        env.DB.prepare('SELECT id, file_name, source_format, row_count, imported_count, duplicate_count, skipped_count, created_at, undone_at, kind, status FROM import_batches WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
+        env.DB.prepare('SELECT id, file_name, source_format, row_count, imported_count, duplicate_count, skipped_count, created_at, undone_at, kind, status, completed_at, completed_by_id FROM import_batches WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
       ]);
       const photoByEntry = new Map(photos.map((p) => [p.entry_id, {
         mime: p.mime, byte_size: p.byte_size, width: p.width, height: p.height,
@@ -268,7 +284,7 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
           listMembers(env, b.id, { includeMobile: false }), cashEntries(env, b.id),
           env.DB.prepare('SELECT entry_id, mime, byte_size, width, height, data FROM cash_entry_photos WHERE list_id = ?').bind(b.id).all(),
           env.DB.prepare('SELECT h.*, u.name AS actor_name FROM history h LEFT JOIN users u ON u.id=h.actor_id WHERE h.list_id=? ORDER BY h.created_at').bind(b.id).all(),
-          env.DB.prepare('SELECT id, file_name, source_format, row_count, imported_count, duplicate_count, skipped_count, created_at, undone_at, kind, status FROM import_batches WHERE list_id = ? ORDER BY created_at').bind(b.id).all(),
+          env.DB.prepare('SELECT id, file_name, source_format, row_count, imported_count, duplicate_count, skipped_count, created_at, undone_at, kind, status, completed_at, completed_by_id FROM import_batches WHERE list_id = ? ORDER BY created_at').bind(b.id).all(),
         ]);
         const byEntry = new Map(photos.map((ph) => [ph.entry_id, { mime: ph.mime, byte_size: ph.byte_size, width: ph.width, height: ph.height, data_base64: b64(ph.data instanceof Uint8Array ? ph.data : new Uint8Array(ph.data)) }]));
         for (const e of entries) if (byEntry.has(e.id)) e.photo = byEntry.get(e.id);

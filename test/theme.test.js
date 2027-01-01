@@ -77,10 +77,10 @@ test('theme: default list + PDF trust blue, icon orange unchanged', () => {
   assert.ok(app.includes("color = '#2563eb'"));
   assert.ok(pdf.includes('BLUE = [0, 0.29, 0.56]'), 'statement header blue');
   assert.ok(index.includes('linear-gradient(135deg,#0B2F57,#1769C2 58%,#2E86DE)'));
-  assert.ok(manifest.includes('"theme_color": "#F6F9FD"'));
-  assert.ok(app.includes("cashbook ? '#075DB8' : dark ? '#000000' : '#F6F9FD'"));
+  assert.ok(manifest.includes('"theme_color": "#0B2F57"'));
+  assert.ok(app.includes("cashbook ? '#075DB8' : dark ? '#000000' : '#0B2F57'"));
   assert.ok(app.includes("state.tab === 'cashbook'"));
-  assert.ok(app.includes("cashbook || dark ? 'black-translucent' : 'default'"));
+  assert.ok(app.includes("apple.setAttribute('content', 'black-translucent')"));
   assert.ok(app.includes("setProperty('--status-bar-bg', color)"));
   assert.ok(app.includes('syncThemeColor();'), 'render par status bar sync');
   assert.ok(index.includes('<meta name="theme-color" content="#0B2F57">'), 'splash blue, white flash nahi');

@@ -389,6 +389,28 @@ function bindView() {
     state.me.safe_chat_lock = false; state.safeChatUnlocked = false; saveSnapshot();
     toast('PIN reset — set a new PIN below'); render();
   });
+  pinForm('app-pin-set-form', async (d) => {
+    checkPinPair(d);
+    await api('/api/me/app-pin', { method: 'POST', body: { pin: d.pin } });
+    state.me.app_lock = true; state.appUnlocked = true; saveSnapshot();
+    toast('Full app lock is on 🔒'); render();
+  });
+  pinForm('app-pin-change-form', async (d) => {
+    checkPinPair(d);
+    await api('/api/me/app-pin', { method: 'POST', body: { pin: d.pin, current_pin: d.current_pin } });
+    toast('Full app lock PIN changed ✓'); render();
+  });
+  pinForm('app-pin-remove-form', async (d) => {
+    await api('/api/me/app-pin', { method: 'DELETE', body: { current_pin: d.current_pin } });
+    state.me.app_lock = false; state.appUnlocked = false; saveSnapshot();
+    toast('Full app lock removed'); render();
+  });
+  pinForm('app-pin-reset-form', async (d) => {
+    await api('/api/me/app-pin/reset', { method: 'POST',
+      body: { password: d.password || '', recovery_code: d.recovery_code || '' } });
+    state.me.app_lock = false; state.appUnlocked = false; saveSnapshot();
+    toast('PIN reset — set a new PIN below'); render();
+  });
   const pwForm = document.getElementById('password-form');
   if (pwForm) pwForm.onsubmit = async (e) => {
     e.preventDefault();

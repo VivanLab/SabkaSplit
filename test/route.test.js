@@ -62,12 +62,12 @@ test('route: refresh wahi screen rakhta hai — snapshot list screen nahi banati
 });
 
 test('route: version markers ss-v1.12.78', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.79'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.79'"));
-  assert.ok(index.includes('/route.js?v=ss-v1.12.79'));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.79'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.79'"));
-  assert.ok(sw.includes("'/route.js?v=ss-v1.12.79'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.81'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.81'"));
+  assert.ok(index.includes('/route.js?v=ss-v1.12.81'));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.81'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.81'"));
+  assert.ok(sw.includes("'/route.js?v=ss-v1.12.81'"));
 });
 
 test('route: cashbook day page + report range refresh par restore', () => {

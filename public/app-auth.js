@@ -161,6 +161,7 @@ function pushSettingsHtml(heading = 'Notifications') {
     </div>`;
 }
 async function openPushTarget(urlText) {
+  if (appLocked()) { state.appLockPending = urlText || '/'; render(); return; }
   try {
     const url = new URL(urlText || '/', location.origin);
     const kind = url.searchParams.get('chat');
@@ -300,14 +301,15 @@ async function boot() {
   window.addEventListener('offline', () => { state.online = false; scheduleChatPolling(); render(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      if (appLocked()) render();
       syncPending();
       if (state.tab === 'list' && state.listTab === 'chat' && state.list) {
         loadChatMessages(state.list.list.id, { after: true }).catch(() => {});
       } else pollChatNotifications().catch(() => {});
       scheduleChatPolling(); checkForAppUpdate();
-    } else { relockSafeChat(); clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer); saveRoute(); flushSnapshot(); }
+    } else { relockSafeChat(); relockApp(); clearTimeout(chatPollTimer); clearTimeout(chatBadgeTimer); saveRoute(); flushSnapshot(); }
   });
-  window.addEventListener('pagehide', () => { saveRoute(); flushSnapshot(); });
+  window.addEventListener('pagehide', () => { relockSafeChat(); relockApp(); saveRoute(); flushSnapshot(); });
   let scrollSaveTimer = null;
   document.addEventListener('scroll', (e) => {
     if (!e.target?.classList?.contains('wrap')) return;

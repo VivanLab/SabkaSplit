@@ -360,10 +360,22 @@ function bindCashbook() {
     render();
   });
   on('cash-report-pdf', openCashPdf);
-  const cashFrom = document.getElementById('cash-from');
-  const cashTo = document.getElementById('cash-to');
-  if (cashFrom) cashFrom.onchange = () => setCashReportRange(cashFrom.value, state.cashTo || cashToday());
-  if (cashTo) cashTo.onchange = () => setCashReportRange(state.cashFrom || cashMonthStart(), cashTo.value);
+  // Competitor wheel picker: Start/End date, Remove = default bound reset.
+  const applyCashBound = (changed, iso) => {
+    const cur = cashReportRange();
+    const r = window.TKDateWheel.normalizeRange(
+      changed === 'from' ? iso : cur.from, changed === 'to' ? iso : cur.to, changed);
+    if (r.moved) toast(r.moved);
+    setCashReportRange(r.from, r.to);
+  };
+  on('cash-from', () => openDateWheelPicker({ label: 'Start Date', value: cashReportRange().from,
+    onApply: (iso) => applyCashBound('from', iso),
+    onRemove: () => { const r = window.TKDateWheel.normalizeRange(cashMonthStart(), cashReportRange().to, 'from');
+      toast('Start date reset'); setCashReportRange(r.from, r.to); } }));
+  on('cash-to', () => openDateWheelPicker({ label: 'End Date', value: cashReportRange().to,
+    onApply: (iso) => applyCashBound('to', iso),
+    onRemove: () => { const r = window.TKDateWheel.normalizeRange(cashReportRange().from, cashToday(), 'to');
+      toast('End date reset to today'); setCashReportRange(r.from, r.to); } }));
   $app.querySelectorAll('[data-cash-report-day]').forEach((el) => el.onclick = () =>
     openCashReportDay(el.dataset.cashReportDay));
   $app.querySelectorAll('[data-cash-day-retry]').forEach((el) => el.onclick = () => {

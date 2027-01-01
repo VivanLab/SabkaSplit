@@ -84,7 +84,7 @@ export async function handlePublicAuthRoutes({ request, env, url, ctx, path, met
     }
     const cookie = await createSession(env, userId);
     // Recovery code dikhaya jata hai SIRF EK BAAR.
-    return json({ user: { id: userId, name, email, upi_id: upiId, mobile_number: null, username, google: false, safe_chat_lock: false, is_admin: isAdminUser(env, { email }) }, lists: [], ...appConfig(env), recovery_code: recoveryCode }, 201, { 'set-cookie': cookie });
+    return json({ user: { id: userId, name, email, upi_id: upiId, mobile_number: null, username, google: false, safe_chat_lock: false, app_lock: false, is_admin: isAdminUser(env, { email }) }, lists: [], ...appConfig(env), recovery_code: recoveryCode }, 201, { 'set-cookie': cookie });
   }
 
   if (path === '/api/login' && method === 'POST') {
@@ -94,7 +94,7 @@ export async function handlePublicAuthRoutes({ request, env, url, ctx, path, met
     // blocked ho to password verify phir bhi nahi hota.
     const [allowed, user] = await Promise.all([
       rateLimit(env, `login:${clientIp(request)}:${email}`, 10, 15 * 60 * 1000),
-      env.DB.prepare('SELECT id, name, email, upi_id, mobile_number, google_sub, username, password_hash, last_active_at, safe_chat_pin_hash, email_verified_at FROM users WHERE email = ?').bind(email).first(),
+      env.DB.prepare('SELECT id, name, email, upi_id, mobile_number, google_sub, username, password_hash, last_active_at, safe_chat_pin_hash, app_pin_hash, email_verified_at FROM users WHERE email = ?').bind(email).first(),
     ]);
     if (!allowed) {
       const rl = await env.DB.prepare('SELECT window_start FROM rate_limits WHERE key = ?')

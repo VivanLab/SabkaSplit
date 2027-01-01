@@ -13,5 +13,5 @@ test('search first in compact sticky header, removed from menu',()=>{
  assert.ok(app.indexOf('list-sticky')<app.indexOf('id="search-btn"'));
  assert.ok(css.includes('.mainbtns.mainbtns-4{grid-template-columns:.82fr 1fr .82fr 1.12fr'));
  assert.ok(css.includes('.mainbtns.mainbtns-4 .btn{white-space:normal;overflow:visible;text-overflow:clip'));
- assert.ok(app.includes("VERSION = 'ss-v1.12.79'"));
+ assert.ok(app.includes("VERSION = 'ss-v1.12.81'"));
 });
