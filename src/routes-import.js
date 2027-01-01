@@ -1,11 +1,12 @@
-// CSV import API (Settings -> Import CSV). Preview and save both parse and
+// CSV import API (Settings -> Import Split CSV / Import Cashbook CSV). Preview and save both parse and
 // validate on the server; save is one D1 batch and idempotent by file hash
 // + per-row hash. No other-app login, scraping, Excel/JSON/PDF handling.
 import { INVITE_TTL_MS, bad, json, now, randomToken, rateLimit, sha256Hex, uid } from './core.js';
 import { computeBalances } from './money.js';
 import { listEntries, listMembers, requireMember } from './users.js';
 import {
-  CSV_IMPORT_MAX_BYTES, entryImportSignature, normalizeCsvImport,
+  CASH_CSV_IMPORT_MAX_BYTES, CSV_IMPORT_MAX_BYTES, cashImportSignature,
+  entryImportSignature, normalizeCashCsvImport, normalizeCsvImport,
   settlementImportSignature,
 } from './csv-import.js';
 
@@ -58,9 +59,12 @@ async function resolveTarget(env, me, target) {
 
 async function buildPreview(env, me, body) {
   const fileName = cleanFileName(body.file_name);
-  if (!/\.csv$/i.test(fileName)) return { error: 'Choose one .csv file only' };
+  const source = body.source === 'pdf' ? 'pdf' : 'csv';
+  if (source === 'pdf' ? !/\.pdf$/i.test(fileName) : !/\.csv$/i.test(fileName)) {
+    return { error: source === 'pdf' ? 'Choose one .pdf file only' : 'Choose one .csv file only' };
+  }
   const csvText = typeof body.csv_text === 'string' ? body.csv_text : '';
-  if (!csvText) return { error: 'Choose a CSV file first' };
+  if (!csvText) return { error: 'Choose a CSV or PDF file first' };
   if (new TextEncoder().encode(csvText).length > CSV_IMPORT_MAX_BYTES) {
     return { error: 'CSV file is too large. Import a file up to 1 MB and 500 rows at a time.' };
   }
@@ -98,9 +102,29 @@ async function buildPreview(env, me, body) {
     existingSignatures,
     existingBalances,
     alreadyImported: Boolean(existingBatch),
+    defaults: body.defaults && typeof body.defaults === 'object' ? {
+      payer_id: String(body.defaults.payer_id || ''),
+      participant_ids: Array.isArray(body.defaults.participant_ids)
+        ? body.defaults.participant_ids.map(String).slice(0, 50) : [],
+      split_type: ['equal', 'shares', 'percent'].includes(body.defaults.split_type)
+        ? body.defaults.split_type : 'equal',
+    } : null,
   });
   if (preview.error) return { ...preview, status: 400 };
-  return { target, fileName, fileHash, existingBatch, preview };
+  let pdfCheck = null;
+  if (source === 'pdf') {
+    const expected = Number.isInteger(body.pdf_summary?.total_amount_paise)
+      ? body.pdf_summary.total_amount_paise : null;
+    const mismatches = expected !== null && preview.skipped_count === 0
+        && expected !== preview.parsed_total_amount_paise
+      ? [{ label: 'Grand total', expected_paise: expected,
+          actual_paise: preview.parsed_total_amount_paise }] : [];
+    pdfCheck = { ok: mismatches.length === 0, mismatches,
+      warnings: expected !== null && preview.skipped_count > 0
+        ? ['Some rows are skipped, so the PDF grand total check will apply once they are fixed or mapped.'] : [] };
+    if (!pdfCheck.ok) preview.can_save = false;
+  }
+  return { target, fileName, fileHash, existingBatch, preview, source, pdfCheck };
 }
 
 const publicPreview = (built) => {
@@ -112,10 +136,187 @@ const publicPreview = (built) => {
       ? { mode: 'existing', list_id: built.target.list.id, list_name: built.target.list.name }
       : { mode: 'new', list_name: built.target.name },
     existing_batch_id: built.existingBatch?.id || null,
+    source: built.source || 'csv',
+    pdf_check: built.pdfCheck || null,
   };
 };
 
-export async function handleImportRoutes({ env, path, method, body, me }) {
+
+// ---------- Cashbook CSV import (alag page/flow) ----------
+async function acceptedFriends(env, me, friendIds) {
+  if (!friendIds.length) return { friends: [] };
+  const marks = friendIds.map(() => '?').join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT u.id, u.name, u.username, 'member' AS role FROM users u
+     WHERE u.id IN (${marks})
+       AND EXISTS (SELECT 1 FROM friendships f WHERE f.status = 'accepted'
+         AND ((f.requester_id = ? AND f.addressee_id = u.id)
+           OR (f.addressee_id = ? AND f.requester_id = u.id)))
+       AND NOT EXISTS (SELECT 1 FROM user_blocks b
+         WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+            OR (b.blocker_id = u.id AND b.blocked_id = ?))`)
+    .bind(...friendIds, me.id, me.id, me.id, me.id).all();
+  if (results.length !== friendIds.length) {
+    return { error: 'Only accepted friends can be added to the new cashbook', status: 403 };
+  }
+  return { friends: results };
+}
+
+async function resolveCashTarget(env, me, target) {
+  if (!target || typeof target !== 'object') return { error: 'Choose a cashbook for this import' };
+  if (target.mode === 'existing') {
+    const listId = String(target.list_id || target.book_id || '');
+    const list = await env.DB.prepare('SELECT * FROM lists WHERE id = ?').bind(listId).first();
+    if (!list) return { error: 'Cashbook not found', status: 404 };
+    if ((list.kind || 'split') !== 'cashbook') {
+      return { error: 'Cashbook CSV import needs a cashbook, not a split list' };
+    }
+    const membership = await requireMember(env, listId, me.id);
+    if (!membership) return { error: 'You are not a member of this cashbook', status: 403 };
+    return { mode: 'existing', list, membership };
+  }
+  if (target.mode === 'new') {
+    const name = String(target.name || '').trim().slice(0, 80);
+    if (name.length < 2) return { error: 'Enter a name for the new cashbook' };
+    const opening = target.opening_balance_paise ?? 0;
+    if (!Number.isInteger(opening) || Math.abs(opening) > 100_000_000_00) {
+      return { error: 'Enter a valid opening balance' };
+    }
+    const friendIds = [...new Set((Array.isArray(target.friend_ids) ? target.friend_ids : [])
+      .map(String).filter((id) => id && id !== me.id))].slice(0, 50);
+    const { friends, error, status } = await acceptedFriends(env, me, friendIds);
+    if (error) return { error, status };
+    return { mode: 'new', name, opening_balance_paise: opening, friends };
+  }
+  return { error: 'Choose an existing cashbook or create a new cashbook' };
+}
+
+async function buildCashPreview(env, me, body) {
+  const fileName = cleanFileName(body.file_name);
+  const source = body.source === 'pdf' ? 'pdf' : 'csv';
+  if (source === 'pdf' ? !/\.pdf$/i.test(fileName) : !/\.csv$/i.test(fileName)) {
+    return { error: source === 'pdf' ? 'Choose one .pdf file only' : 'Choose one .csv file only' };
+  }
+  const csvText = typeof body.csv_text === 'string' ? body.csv_text : '';
+  if (!csvText) return { error: 'Choose a CSV or PDF file first' };
+  if (new TextEncoder().encode(csvText).length > CASH_CSV_IMPORT_MAX_BYTES) {
+    return { error: 'CSV file is too large. Import a file up to 5 MB and 10,000 rows at a time.' };
+  }
+  const target = await resolveCashTarget(env, me, body.target);
+  if (target.error) return target;
+  const fileHash = await sha256Hex(csvText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
+  let existingBatch = null;
+  const signatureCounts = new Map();
+  let cashBefore = 0, onlineBefore = 0;
+  if (target.mode === 'existing') {
+    existingBatch = await env.DB.prepare(
+      `SELECT * FROM import_batches WHERE list_id = ? AND file_hash = ?
+        AND kind = 'cashbook' AND undone_at IS NULL
+        ORDER BY created_at DESC LIMIT 1`)
+      .bind(target.list.id, fileHash).first() || null;
+    const { results } = await env.DB.prepare(
+      `SELECT type, amount_paise, mode, note, entry_date, import_batch_id
+       FROM cash_entries WHERE list_id = ? AND deleted_at IS NULL`)
+      .bind(target.list.id).all();
+    cashBefore = Number(target.list.opening_balance_paise || 0);
+    for (const e of results) {
+      // Resume par is batch ki partial rows preview me dobara ready dikhti
+      // hain; save INSERT OR IGNORE se unhe duplicate nahi karega.
+      if (existingBatch?.status === 'importing'
+          && e.import_batch_id === existingBatch.id) continue;
+      const sig = cashImportSignature(e);
+      signatureCounts.set(sig, (signatureCounts.get(sig) || 0) + 1);
+      const signed = e.type === 'in' ? Number(e.amount_paise) : -Number(e.amount_paise);
+      if (e.mode === 'online') onlineBefore += signed; else cashBefore += signed;
+    }
+  } else {
+    cashBefore = target.opening_balance_paise;
+  }
+  const preview = normalizeCashCsvImport({
+    csvText,
+    columnMapping: body.column_mapping || null,
+    existingSignatureCounts: signatureCounts,
+    balanceBeforePaise: cashBefore + onlineBefore,
+    cashBeforePaise: cashBefore,
+    onlineBeforePaise: onlineBefore,
+    alreadyImported: existingBatch?.status === 'complete',
+    resumeImport: existingBatch?.status === 'importing',
+    defaultMode: body.default_mode === 'online' ? 'online' : 'cash',
+  });
+  if (preview.error) return { ...preview, status: 400 };
+  // PDF statement ke printed totals se reconciliation: parsed rows (duplicate
+  // samet) summary se match na karein to save block — galat data nahi jayega.
+  let pdfCheck = null;
+  if (source === 'pdf') {
+    const sum = body.pdf_summary && typeof body.pdf_summary === 'object' ? body.pdf_summary : {};
+    const int = (v) => Number.isInteger(v) ? v : null;
+    const summary = {
+      book_name: cleanFileName(sum.book_name || '').slice(0, 80),
+      date_from: typeof sum.date_from === 'string' ? sum.date_from : null,
+      date_to: typeof sum.date_to === 'string' ? sum.date_to : null,
+      entry_count: int(sum.entry_count),
+      total_in_paise: int(sum.total_in_paise),
+      total_out_paise: int(sum.total_out_paise),
+      cash_in_paise: int(sum.cash_in_paise),
+      cash_out_paise: int(sum.cash_out_paise),
+      online_in_paise: int(sum.online_in_paise),
+      online_out_paise: int(sum.online_out_paise),
+      opening_balance_paise: int(sum.opening_balance_paise),
+      closing_cash_paise: int(sum.closing_cash_paise),
+    };
+    const mismatches = [];
+    const check = (label, expected, actual) => {
+      if (expected !== null && expected !== actual) {
+        mismatches.push({ label, expected_paise: expected, actual_paise: actual });
+      }
+    };
+    check('Total IN', summary.total_in_paise, preview.parsed_total_in_paise);
+    check('Total OUT', summary.total_out_paise, preview.parsed_total_out_paise);
+    check('Cash IN', summary.cash_in_paise, preview.parsed_cash_in_paise);
+    check('Cash OUT', summary.cash_out_paise, preview.parsed_cash_out_paise);
+    check('Online IN', summary.online_in_paise, preview.parsed_online_in_paise);
+    check('Online OUT', summary.online_out_paise, preview.parsed_online_out_paise);
+    if (summary.entry_count !== null && summary.entry_count !== preview.parsed_count) {
+      mismatches.push({ label: 'Entry count', expected_paise: summary.entry_count,
+        actual_paise: preview.parsed_count, count: true });
+    }
+    if (summary.opening_balance_paise !== null && summary.closing_cash_paise !== null) {
+      check('Closing cash balance', summary.closing_cash_paise,
+        summary.opening_balance_paise + preview.parsed_cash_in_paise - preview.parsed_cash_out_paise);
+    }
+    if (preview.skipped_count > 0) {
+      mismatches.push({ label: 'Skipped rows in PDF', expected_paise: 0,
+        actual_paise: preview.skipped_count, count: true });
+    }
+    const warnings = [];
+    if (summary.opening_balance_paise !== null
+        && summary.opening_balance_paise !== preview.balance_before_paise) {
+      warnings.push(target.mode === 'existing'
+        ? 'PDF starting balance does not match this cashbook balance before import. Opening balance will not be changed; check for missing or duplicate entries.'
+        : 'New cashbook opening balance is different from the PDF starting balance.');
+    }
+    pdfCheck = { ok: mismatches.length === 0, mismatches, warnings, summary };
+    if (!pdfCheck.ok) preview.can_save = false;
+  }
+  return { target, fileName, fileHash, existingBatch, preview, source, pdfCheck };
+}
+
+const publicCashPreview = (built) => {
+  const { rows, ...preview } = built.preview;
+  return {
+    ...preview,
+    file_name: built.fileName,
+    target: built.target.mode === 'existing'
+      ? { mode: 'existing', list_id: built.target.list.id,
+          book_id: built.target.list.id, list_name: built.target.list.name }
+      : { mode: 'new', list_name: built.target.name },
+    existing_batch_id: built.existingBatch?.id || null,
+    source: built.source || 'csv',
+    pdf_check: built.pdfCheck || null,
+  };
+};
+
+export async function handleImportRoutes({ env, url, path, method, body, me }) {
   if (path === '/api/import/csv/preview' && method === 'POST') {
     if (!(await rateLimit(env, `csv-import-preview:${me.id}`, 60, 60 * 60 * 1000))) {
       return bad('Too many CSV previews. Try again in an hour.', 429);
@@ -144,6 +345,9 @@ export async function handleImportRoutes({ env, path, method, body, me }) {
       });
     }
     if (!preview.can_save) {
+      if (built.pdfCheck && !built.pdfCheck.ok) {
+        return bad('PDF grand total does not match the parsed entries, so nothing was saved. Check the preview first.');
+      }
       return bad(preview.unresolved_used_names.length
         ? `Match these CSV members first: ${preview.unresolved_used_names.join(', ')}`
         : 'No valid rows are ready to import. Check the preview first.');
@@ -170,7 +374,8 @@ export async function handleImportRoutes({ env, path, method, body, me }) {
          (id, list_id, user_id, file_name, file_hash, source_format, row_count,
           imported_count, duplicate_count, skipped_count, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(batchId, listId, me.id, fileName, fileHash, preview.format,
+      .bind(batchId, listId, me.id, fileName, fileHash,
+            built.source === 'pdf' ? 'Cashbook PDF statement' : preview.format,
         preview.row_count, preview.ready_count, preview.duplicate_count,
         preview.skipped_count, t));
 
@@ -238,14 +443,155 @@ export async function handleImportRoutes({ env, path, method, body, me }) {
     }, 201);
   }
 
+
+  if (path === '/api/import/cashbook-csv/preview' && method === 'POST') {
+    if (!(await rateLimit(env, `cash-csv-import-preview:${me.id}`, 60, 60 * 60 * 1000))) {
+      return bad('Too many CSV previews. Try again in an hour.', 429);
+    }
+    const built = await buildCashPreview(env, me, body);
+    if (built.error) return bad(built.error, built.status || 400);
+    return json({ preview: publicCashPreview(built) });
+  }
+
+  if (path === '/api/import/cashbook-csv' && method === 'POST') {
+    if (body.confirm !== true) return bad('Preview the CSV and confirm the import first');
+    if (!(await rateLimit(env, `cash-csv-import-save:${me.id}`, 20, 60 * 60 * 1000))) {
+      return bad('Too many CSV imports. Try again in an hour.', 429);
+    }
+    const built = await buildCashPreview(env, me, body);
+    if (built.error) return bad(built.error, built.status || 400);
+    const { target, preview, fileName, fileHash, existingBatch } = built;
+    if (existingBatch?.status === 'complete') {
+      return json({
+        ok: true, deduped: true, batch_id: existingBatch.id,
+        list_id: existingBatch.list_id, book_id: existingBatch.list_id,
+        imported_count: 0, duplicate_count: preview.row_count,
+        skipped_count: preview.skipped_count,
+        message: 'This exact CSV file was already imported into this cashbook, so nothing was saved again.',
+      });
+    }
+    if (!preview.can_save) {
+      return bad(built.pdfCheck && !built.pdfCheck.ok
+        ? 'PDF totals do not match the parsed entries, so nothing was saved. Check the preview first.'
+        : 'No valid rows are ready to import. Check the preview first.');
+    }
+    const t = now();
+    const resume = existingBatch?.status === 'importing';
+    const batchId = resume ? existingBatch.id : uid();
+    const listId = target.mode === 'existing' ? target.list.id : uid();
+    const listName = target.mode === 'existing' ? target.list.name : target.name;
+    // Row hashes pehle parallel chunks me (10,000 rows par sequential
+    // WebCrypto slow hota).
+    const rowHashes = [];
+    for (let i = 0; i < preview.rows.length; i += 500) {
+      rowHashes.push(...await Promise.all(preview.rows.slice(i, i + 500)
+        .map((row) => sha256Hex(`${row.signature}#${row.occurrence}`))));
+    }
+    try {
+      const first = [];
+      if (target.mode === 'new') {
+        first.push(
+          env.DB.prepare(
+            `INSERT INTO lists (id, name, owner_id, invite_token, invite_expires_at,
+               created_at, icon, color, kind, opening_balance_paise)
+             VALUES (?, ?, ?, ?, ?, ?, '📒', '#1769c2', 'cashbook', ?)`)
+            .bind(listId, listName, me.id, randomToken(18), t + INVITE_TTL_MS, t,
+              target.opening_balance_paise),
+          env.DB.prepare(
+            'INSERT INTO list_members (list_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)')
+            .bind(listId, me.id, 'owner', t),
+          ...target.friends.map((f) => env.DB.prepare(
+            'INSERT INTO list_members (list_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)')
+            .bind(listId, f.id, 'member', t)),
+        );
+      }
+      if (!resume) {
+        first.push(env.DB.prepare(
+          `INSERT INTO import_batches
+             (id, list_id, user_id, file_name, file_hash, source_format, row_count,
+              imported_count, duplicate_count, skipped_count, created_at, kind, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'cashbook', 'importing')`)
+          .bind(batchId, listId, me.id, fileName, fileHash,
+            built.source === 'pdf' ? 'Cashbook PDF statement' : preview.format,
+            preview.row_count, preview.duplicate_count, preview.skipped_count, t));
+      }
+      if (first.length) await env.DB.batch(first);
+      // Entries chunked: D1 batch limit se safe, aur beech me fail ho to
+      // batch 'importing' rehta hai — wahi file dobara confirm karne par
+      // INSERT OR IGNORE se resume hota hai, duplicate nahi banta.
+      for (let i = 0; i < preview.rows.length; i += 200) {
+        const statements = preview.rows.slice(i, i + 200).map((row, j) => {
+          const index = i + j;
+          const rowHash = rowHashes[index];
+          const createdAt = row.time_seconds !== null && row.time_seconds !== undefined
+            ? Date.parse(`${row.entry_date}T00:00:00Z`)
+              + (row.time_seconds - 19800) * 1000 + (index % 900)
+            : Date.parse(`${row.entry_date}T12:00:00Z`) + index;
+          return env.DB.prepare(
+            `INSERT OR IGNORE INTO cash_entries
+               (id, list_id, type, amount_paise, mode, note, entry_date,
+                created_by, client_uuid, created_at, updated_at,
+                import_batch_id, import_row_hash)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .bind(uid(), listId, row.type, row.amount_paise, row.mode, row.note,
+              row.entry_date, me.id, `csv-cash-${batchId}-${rowHash.slice(0, 24)}`,
+              createdAt, createdAt, batchId, rowHash);
+        });
+        await env.DB.batch(statements);
+      }
+      const counted = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM cash_entries
+         WHERE import_batch_id = ? AND deleted_at IS NULL`).bind(batchId).first();
+      const importedCount = Number(counted?.n || 0);
+      await env.DB.batch([
+        env.DB.prepare(
+          `UPDATE import_batches SET status = 'complete', imported_count = ?,
+             duplicate_count = ?, skipped_count = ?, row_count = ?
+           WHERE id = ?`)
+          .bind(importedCount, preview.duplicate_count, preview.skipped_count,
+            preview.row_count, batchId),
+        env.DB.prepare(
+          'INSERT INTO history (id, list_id, actor_id, action, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(uid(), listId, me.id, 'cashbook_csv_import',
+            `${me.name} imported ${importedCount} cashbook entr${importedCount === 1 ? 'y' : 'ies'} from CSV (${fileName})`, t),
+      ]);
+      return json({
+        ok: true, batch_id: batchId, list_id: listId, book_id: listId,
+        list_name: listName, book_name: listName,
+        imported_count: importedCount,
+        duplicate_count: preview.duplicate_count,
+        skipped_count: preview.skipped_count,
+      }, 201);
+    } catch (err) {
+      if (/unique|constraint/i.test(err.message || '')) {
+        const batch = await env.DB.prepare(
+          `SELECT * FROM import_batches WHERE list_id = ? AND file_hash = ?
+            AND kind = 'cashbook' AND undone_at IS NULL
+            ORDER BY created_at DESC LIMIT 1`).bind(listId, fileHash).first();
+        if (batch?.status === 'complete') {
+          return json({ ok: true, deduped: true, batch_id: batch.id,
+            list_id: listId, book_id: listId, imported_count: 0,
+            duplicate_count: preview.row_count,
+            skipped_count: preview.skipped_count,
+            message: 'This exact CSV file was already imported into this cashbook, so nothing was saved again.' });
+        }
+      }
+      throw err;
+    }
+  }
+
   if (path === '/api/import/csv/batches' && method === 'GET') {
+    // Dono pages ke recent imports alag: ?kind=split (default) / cashbook.
+    const kind = url?.searchParams?.get('kind');
+    const wantKind = kind === 'cashbook' ? 'cashbook' : 'split';
     const { results } = await env.DB.prepare(
       `SELECT b.id, b.list_id, l.name AS list_name, b.file_name, b.source_format,
               b.row_count, b.imported_count, b.duplicate_count, b.skipped_count,
-              b.created_at, b.undone_at
+              b.created_at, b.undone_at, b.kind, b.status
        FROM import_batches b JOIN lists l ON l.id = b.list_id
-       WHERE b.user_id = ? ORDER BY b.created_at DESC LIMIT 20`)
-      .bind(me.id).all();
+       WHERE b.user_id = ? AND COALESCE(b.kind, 'split') = ?
+       ORDER BY b.created_at DESC LIMIT 20`)
+      .bind(me.id, wantKind).all();
     return json({ batches: results });
   }
 
@@ -265,6 +611,29 @@ export async function handleImportRoutes({ env, path, method, body, me }) {
     }
     if (batch.undone_at) {
       return json({ ok: true, deduped: true, batch_id: batch.id, list_id: batch.list_id });
+    }
+    if ((batch.kind || 'split') === 'cashbook') {
+      const changed = await env.DB.prepare(
+        `SELECT ce.id FROM cash_entries ce WHERE ce.import_batch_id = ?
+          AND (ce.deleted_at IS NOT NULL OR ce.updated_at <> ce.created_at
+            OR EXISTS (SELECT 1 FROM cash_entry_photos p WHERE p.entry_id = ce.id))
+          LIMIT 1`).bind(batch.id).first();
+      if (changed) {
+        return bad('This import cannot be undone because an imported cashbook entry was edited or deleted after import. Edit the cashbook manually instead.', 409);
+      }
+      const t = now();
+      await env.DB.batch([
+        env.DB.prepare(
+          `UPDATE cash_entries SET deleted_at = ?, import_row_hash = NULL
+           WHERE import_batch_id = ? AND deleted_at IS NULL`).bind(t, batch.id),
+        env.DB.prepare('UPDATE import_batches SET undone_at = ? WHERE id = ?').bind(t, batch.id),
+        env.DB.prepare(
+          'INSERT INTO history (id, list_id, actor_id, action, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(uid(), batch.list_id, me.id, 'cashbook_csv_import_undo',
+            `${me.name} undid the cashbook CSV import (${batch.file_name})`, t),
+      ]);
+      return json({ ok: true, batch_id: batch.id, list_id: batch.list_id,
+        book_id: batch.list_id, list_name: batch.list_name });
     }
     const [changedEntry, changedSettlement] = await Promise.all([
       env.DB.prepare(

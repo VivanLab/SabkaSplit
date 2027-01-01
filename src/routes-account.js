@@ -233,7 +233,7 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
               OR (cm.created_at = COALESCE(cc.cleared_at, 0)
                 AND cm.id > COALESCE(cc.cleared_message_id, '')))
           ORDER BY cm.created_at, cm.id`).bind(me.id, l.id).all(),
-        env.DB.prepare('SELECT id, file_name, source_format, row_count, imported_count, duplicate_count, skipped_count, created_at, undone_at FROM import_batches WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
+        env.DB.prepare('SELECT id, file_name, source_format, row_count, imported_count, duplicate_count, skipped_count, created_at, undone_at, kind, status FROM import_batches WHERE list_id = ? ORDER BY created_at').bind(l.id).all(),
       ]);
       const photoByEntry = new Map(photos.map((p) => [p.entry_id, {
         mime: p.mime, byte_size: p.byte_size, width: p.width, height: p.height,
@@ -264,14 +264,15 @@ export async function handleAccountRoutes({ request, env, url, ctx, path, method
       user: publicUser(me, env), lists: outLists,
       direct_messages: dmRows.map((m) => ({ ...dmMessageShape(m), friend_id: m.friend_id })),
       cashbooks: await Promise.all((await cashBooks(env, me.id, new Date().toISOString().slice(0, 10))).map(async (b) => {
-        const [members, entries, { results: photos }, { results: history }] = await Promise.all([
+        const [members, entries, { results: photos }, { results: history }, { results: importBatches }] = await Promise.all([
           listMembers(env, b.id, { includeMobile: false }), cashEntries(env, b.id),
           env.DB.prepare('SELECT entry_id, mime, byte_size, width, height, data FROM cash_entry_photos WHERE list_id = ?').bind(b.id).all(),
           env.DB.prepare('SELECT h.*, u.name AS actor_name FROM history h LEFT JOIN users u ON u.id=h.actor_id WHERE h.list_id=? ORDER BY h.created_at').bind(b.id).all(),
+          env.DB.prepare('SELECT id, file_name, source_format, row_count, imported_count, duplicate_count, skipped_count, created_at, undone_at, kind, status FROM import_batches WHERE list_id = ? ORDER BY created_at').bind(b.id).all(),
         ]);
         const byEntry = new Map(photos.map((ph) => [ph.entry_id, { mime: ph.mime, byte_size: ph.byte_size, width: ph.width, height: ph.height, data_base64: b64(ph.data instanceof Uint8Array ? ph.data : new Uint8Array(ph.data)) }]));
         for (const e of entries) if (byEntry.has(e.id)) e.photo = byEntry.get(e.id);
-        return { ...b, members, entries, history };
+        return { ...b, members, entries, history, import_batches: importBatches };
       })),
     };
     return new Response(JSON.stringify(payload, null, 2), {

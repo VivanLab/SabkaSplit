@@ -32,6 +32,7 @@ if (fresh) {
   db.exec(readFileSync(new URL('../migrations/0020_csv_import.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0021_push_preferences.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0022_settlement_objections.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0023_cashbook_csv_import.sql', import.meta.url), 'utf8'));
 }
 // Purani local DB par naye column (live D1 migration jaisa hi).
 {
@@ -69,6 +70,10 @@ if (fresh) {
   const settlementCols = db.prepare('PRAGMA table_info(settlements)').all().map((c) => c.name);
   if (!settlementCols.includes('marked_by_id')) {
     db.exec(readFileSync(new URL('../migrations/0022_settlement_objections.sql', import.meta.url), 'utf8'));
+  }
+  const cashCols = db.prepare('PRAGMA table_info(cash_entries)').all().map((c) => c.name);
+  if (!cashCols.includes('import_batch_id')) {
+    db.exec(readFileSync(new URL('../migrations/0023_cashbook_csv_import.sql', import.meta.url), 'utf8'));
   }
 }
 

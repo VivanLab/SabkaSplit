@@ -1,0 +1,353 @@
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/worker.js';
+import { normalizeCashCsvImport } from '../src/csv-import.js';
+import { readAppSource } from './source-bundle.js';
+
+const require = createRequire(import.meta.url);
+require('../public/pdf-import.js');
+const { parseKhatabookStatement, parseGenericPdfTable } = globalThis.__sabkaPdfImport;
+
+const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql'];
+function makeEnv() {
+  const db = new DatabaseSync(':memory:');
+  for (const f of MIGRATIONS) db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
+  const wrap = (sql, params = []) => ({
+    bind: (...p) => wrap(sql, p),
+    first: async () => db.prepare(sql).get(...params) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...params) }),
+    run: async () => { const r = db.prepare(sql).run(...params); return { success: true, meta: { changes: Number(r.changes) } }; },
+    _exec: () => db.prepare(sql).run(...params),
+  });
+  return { db, DB: { prepare: (sql) => wrap(sql),
+    batch: async (s) => { for (const x of s) x._exec(); return []; } } };
+}
+let env, A, B, bookId, splitListId;
+async function call(path, { method = 'GET', body, cookie } = {}) {
+  const res = await worker.fetch(new Request('http://localhost' + path, {
+    method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }), env);
+  return { status: res.status, data: await res.json().catch(() => ({})),
+    cookie: (res.headers.get('set-cookie') || '').split(';')[0] || cookie };
+}
+before(async () => {
+  env = makeEnv();
+  A = await call('/api/signup', { method: 'POST', body: { name: 'Owner', email: 'cash-a@test.in', password: 'password123' } });
+  B = await call('/api/signup', { method: 'POST', body: { name: 'Friend', email: 'cash-b@test.in', password: 'password123' } });
+  const book = await call('/api/cashbooks', { method: 'POST', cookie: A.cookie,
+    body: { name: 'Test Shop', opening_balance_paise: 100000 } });
+  bookId = book.data.cashbook.id;
+  const list = await call('/api/lists', { method: 'POST', cookie: A.cookie, body: { name: 'Trip' } });
+  splitListId = list.data.list.id;
+  await call(`/api/join/${list.data.list.invite_token}`, { method: 'POST', cookie: B.cookie, body: {} });
+});
+
+test('cash csv parser: type/credit, in-out columns, signed, mode, balance ignored', () => {
+  const a = normalizeCashCsvImport({ csvText: [
+    'Date,Time,Type,Note,Amount,Payment mode,Balance',
+    '2026-01-05,10:30 AM,IN,Collection,5000,Cash,6000',
+    '2026-01-05,1:15 PM,Debit,Tea,250,UPI,5750',
+    '2026-01-06,,Credit,Bank receipt,1000,Bank,6750',
+  ].join('\n'), balanceBeforePaise: 100000, cashBeforePaise: 100000 });
+  assert.equal(a.ready_count, 3);
+  assert.equal(a.total_in_paise, 600000);
+  assert.equal(a.total_out_paise, 25000);
+  assert.equal(a.online_out_paise, 25000);
+  assert.equal(a.balance_after_paise, 100000 + 575000);
+  assert.equal(a.rows[0].time_seconds, 10 * 3600 + 30 * 60);
+
+  const b = normalizeCashCsvImport({ csvText: [
+    'Date,Details,Cash In,Cash Out,Balance',
+    '05/01/2026,Sale,2000,,3000',
+    '05/01/2026,Tea,,100,2900',
+    '06/01/2026,Both,500,500,2900',
+  ].join('\n') });
+  assert.equal(b.ready_count, 2);
+  assert.equal(b.skipped_count, 1);
+  assert.match(b.issues[0].reason, /Both Cash In and Cash Out/);
+
+  const c = normalizeCashCsvImport({ csvText: [
+    'Date,Remark,Amount,Currency',
+    '2026-01-05,=SUM(A1:A2),500,INR',
+    '2026-01-05,Refund,-200,INR',
+    '2026-01-05,Dollar,100,USD',
+  ].join('\n'), defaultMode: 'online' });
+  assert.equal(c.ready_count, 2);
+  assert.equal(c.rows[0].type, 'in');
+  assert.equal(c.rows[1].type, 'out');
+  assert.equal(c.rows[0].mode, 'online');
+  assert.match(c.rows[0].note, /^'=SUM/);
+  assert.ok(c.issues.some((i) => /INR only/.test(i.reason)));
+});
+
+test('cash csv duplicates: identical legit repeats preserved, count-based dedupe', () => {
+  const csv = ['Date,Type,Note,Amount,Payment mode',
+    '2026-01-05,OUT,Tea,100,Cash',
+    '2026-01-05,OUT,Tea,100,Cash',
+    '2026-01-05,OUT,Tea,100,Cash'].join('\n');
+  const fresh = normalizeCashCsvImport({ csvText: csv });
+  assert.equal(fresh.ready_count, 3, 'teen ek jaisi entries teeno ready');
+  const sig = fresh.rows[0].signature;
+  const overlap = normalizeCashCsvImport({ csvText: csv,
+    existingSignatureCounts: new Map([[sig, 2]]) });
+  assert.equal(overlap.duplicate_count, 2);
+  assert.equal(overlap.ready_count, 1);
+  assert.equal(overlap.rows[0].occurrence, 3);
+});
+
+test('cash import API: sample save, dedupe, separate batches, undo + reimport', async () => {
+  const sample = readFileSync(
+    new URL('../public/SabkaSplit-Cashbook-CSV-Import-Sample.csv', import.meta.url), 'utf8');
+  const payload = { file_name: 'SabkaSplit-Cashbook-CSV-Import-Sample.csv',
+    csv_text: sample, target: { mode: 'existing', list_id: bookId } };
+  const preview = await call('/api/import/cashbook-csv/preview',
+    { method: 'POST', cookie: A.cookie, body: payload });
+  assert.equal(preview.status, 200, JSON.stringify(preview.data));
+  assert.equal(preview.data.preview.ready_count, 4);
+  assert.equal(preview.data.preview.total_in_paise, 820000);
+  assert.equal(preview.data.preview.total_out_paise, 205000);
+  assert.equal(preview.data.preview.balance_before_paise, 100000);
+  assert.equal(preview.data.preview.balance_after_paise, 100000 + 615000);
+
+  const saved = await call('/api/import/cashbook-csv', { method: 'POST',
+    cookie: A.cookie, body: { ...payload, confirm: true } });
+  assert.equal(saved.status, 201, JSON.stringify(saved.data));
+  assert.equal(saved.data.imported_count, 4);
+  let detail = await call(`/api/cashbooks/${bookId}?today=2026-01-06&date=2026-01-06`,
+    { cookie: A.cookie });
+  assert.equal(detail.data.summary.entry_count, 4);
+  assert.equal(detail.data.summary.cash_in_hand_paise, 100000 + 500000 - 25000);
+  assert.equal(detail.data.summary.online_balance_paise, 320000 - 180000);
+
+  const again = await call('/api/import/cashbook-csv', { method: 'POST',
+    cookie: A.cookie, body: { ...payload, confirm: true } });
+  assert.equal(again.data.deduped, true);
+  detail = await call(`/api/cashbooks/${bookId}?today=2026-01-06`, { cookie: A.cookie });
+  assert.equal(detail.data.summary.entry_count, 4, 'same file double-save nahi');
+
+  const cashBatches = await call('/api/import/csv/batches?kind=cashbook', { cookie: A.cookie });
+  assert.equal(cashBatches.data.batches.length, 1);
+  assert.equal(cashBatches.data.batches[0].kind, 'cashbook');
+  const splitBatches = await call('/api/import/csv/batches?kind=split', { cookie: A.cookie });
+  assert.equal(splitBatches.data.batches.length, 0, 'recent imports alag');
+
+  const undo = await call(`/api/import/csv/${saved.data.batch_id}/undo`,
+    { method: 'POST', cookie: A.cookie, body: {} });
+  assert.equal(undo.status, 200, JSON.stringify(undo.data));
+  detail = await call(`/api/cashbooks/${bookId}?today=2026-01-06`, { cookie: A.cookie });
+  assert.equal(detail.data.summary.entry_count, 0);
+
+  const reimport = await call('/api/import/cashbook-csv', { method: 'POST',
+    cookie: A.cookie, body: { ...payload, confirm: true } });
+  assert.equal(reimport.status, 201, JSON.stringify(reimport.data));
+  assert.equal(reimport.data.imported_count, 4, 'undo ke baad reimport chalega');
+
+  // Edited imported entry undo block karega.
+  const entry = env.db.prepare(
+    'SELECT id FROM cash_entries WHERE import_batch_id = ? LIMIT 1')
+    .get(reimport.data.batch_id);
+  await call(`/api/cashbooks/${bookId}/entries/${entry.id}`, { method: 'PATCH',
+    cookie: A.cookie, body: { type: 'in', amount_paise: 99900, mode: 'cash',
+      note: 'Edited', entry_date: '2026-01-05' } });
+  const blocked = await call(`/api/import/csv/${reimport.data.batch_id}/undo`,
+    { method: 'POST', cookie: A.cookie, body: {} });
+  assert.equal(blocked.status, 409);
+});
+
+test('cash import access: member-only, split list rejected, new book opening', async () => {
+  const csv = 'Date,Type,Note,Amount\n2026-02-01,IN,Sale,1000';
+  const denied = await call('/api/import/cashbook-csv/preview', { method: 'POST',
+    cookie: B.cookie, body: { file_name: 'x.csv', csv_text: csv,
+      target: { mode: 'existing', list_id: bookId } } });
+  assert.equal(denied.status, 403);
+  const wrongKind = await call('/api/import/cashbook-csv/preview', { method: 'POST',
+    cookie: A.cookie, body: { file_name: 'x.csv', csv_text: csv,
+      target: { mode: 'existing', list_id: splitListId } } });
+  assert.equal(wrongKind.status, 400);
+
+  const saved = await call('/api/import/cashbook-csv', { method: 'POST',
+    cookie: A.cookie, body: { confirm: true, file_name: 'x.csv', csv_text: csv,
+      target: { mode: 'new', name: 'Imported Book', opening_balance_paise: 50000,
+        friend_ids: [] } } });
+  assert.equal(saved.status, 201, JSON.stringify(saved.data));
+  const detail = await call(`/api/cashbooks/${saved.data.book_id}?today=2026-02-01`,
+    { cookie: A.cookie });
+  assert.equal(detail.data.cashbook.opening_balance_paise, 50000);
+  assert.equal(detail.data.summary.cash_in_hand_paise, 150000);
+});
+
+test('cash import large: 10,000 rows chunked save + resume partial batch', async () => {
+  const rows = ['Date,Type,Note,Amount,Payment mode'];
+  for (let i = 0; i < 10000; i++) {
+    rows.push(`2026-01-${String(1 + (i % 28)).padStart(2, '0')},${i % 2 ? 'OUT' : 'IN'},Entry ${i},${100 + (i % 50)},Cash`);
+  }
+  const payload = { file_name: 'big.csv', csv_text: rows.join('\n'),
+    target: { mode: 'new', name: 'Big Book', opening_balance_paise: 0, friend_ids: [] } };
+  const preview = await call('/api/import/cashbook-csv/preview',
+    { method: 'POST', cookie: A.cookie, body: payload });
+  assert.equal(preview.data.preview.ready_count, 10000);
+  const saved = await call('/api/import/cashbook-csv', { method: 'POST',
+    cookie: A.cookie, body: { ...payload, confirm: true } });
+  assert.equal(saved.status, 201, JSON.stringify(saved.data));
+  assert.equal(saved.data.imported_count, 10000);
+
+  // Partial failure simulate: aadhi entries gayab + batch importing.
+  env.db.prepare(`DELETE FROM cash_entries WHERE import_batch_id = ?
+    AND id IN (SELECT id FROM cash_entries WHERE import_batch_id = ? LIMIT 4000)`)
+    .run(saved.data.batch_id, saved.data.batch_id);
+  env.db.prepare("UPDATE import_batches SET status = 'importing' WHERE id = ?")
+    .run(saved.data.batch_id);
+  const resumePayload = { ...payload,
+    target: { mode: 'existing', list_id: saved.data.book_id } };
+  const resumePreview = await call('/api/import/cashbook-csv/preview',
+    { method: 'POST', cookie: A.cookie, body: resumePayload });
+  assert.equal(resumePreview.data.preview.resume_import, true);
+  assert.equal(resumePreview.data.preview.ready_count, 10000);
+  const resumed = await call('/api/import/cashbook-csv', { method: 'POST',
+    cookie: A.cookie, body: { ...resumePayload, confirm: true } });
+  assert.equal(resumed.status, 201, JSON.stringify(resumed.data));
+  assert.equal(resumed.data.imported_count, 10000, 'resume par duplicate nahi');
+  const count = env.db.prepare(
+    'SELECT COUNT(*) n FROM cash_entries WHERE list_id = ? AND deleted_at IS NULL')
+    .get(saved.data.book_id).n;
+  assert.equal(count, 10000);
+});
+
+// Synthetic positioned-text fixtures (real PDF data repo me nahi).
+const item = (str, x, y, width = 40) => ({ str, x, y, width });
+const lineItems = (y, parts) => parts.map(([str, x, w]) => item(str, x, y, w || 40));
+function khatabookFixture() {
+  const items = [
+    ...lineItems(20, [['Test Shop', 60, 70], ['Cashbook', 500, 60]]),
+    ...lineItems(90, [['Cashbook Statement', 230, 130]]),
+    ...lineItems(115, [['01 Dec 2026 - 02 Jan 2027 (Date Range)', 180, 230]]),
+    ...lineItems(150, [['Total IN (+)', 60, 70], ['Total OUT (-)', 230, 80], ['Net Balance', 400, 80]]),
+    ...lineItems(175, [['₹700.00', 60, 60], ['₹100.00', 230, 60], ['₹600.00 Cr', 400, 70]]),
+    ...lineItems(200, [['Cash : ₹200.00', 60, 90], ['Cash : ₹100.00', 230, 90],
+      ["Total balance on 30 Nov '26: ₹1,000.00", 400, 150]]),
+    ...lineItems(225, [['Online : ₹500.00', 60, 100], ['Online : ₹0.00', 230, 90],
+      ["Total balance on 02 Jan '27: ₹1,100.00", 400, 150]]),
+    ...lineItems(260, [['Date', 30, 35], ['Total IN', 170, 55], ['Total OUT', 280, 60],
+      ['Daily Balance', 380, 80], ['Total Balance', 490, 80]]),
+    ...lineItems(300, [['01 Dec', 30, 45]]),
+    ...lineItems(315, [['₹500.00', 170, 55], ['₹100.00', 280, 55],
+      ['₹400.00', 390, 55], ['₹900.00', 500, 55]]),
+    ...lineItems(330, [['2 Entries', 30, 50]]),
+    ...lineItems(350, [['10:00AM', 30, 50]]),
+    ...lineItems(365, [['₹100.00', 280, 55]]),
+    ...lineItems(380, [['tea', 30, 30]]),
+    ...lineItems(400, [['11:00AM', 30, 50]]),
+    ...lineItems(415, [['ONLINE', 38, 35], ['₹500.00', 170, 55]]),
+    ...lineItems(430, [['upi collection', 30, 80]]),
+    ...lineItems(460, [['02 Jan', 30, 45]]),
+    ...lineItems(475, [['₹200.00', 170, 55], ['₹0.00', 280, 45],
+      ['₹200.00', 390, 55], ['₹1,100.00', 500, 60]]),
+    ...lineItems(490, [['1 Entry', 30, 45]]),
+    ...lineItems(510, [['09:00AM', 30, 50]]),
+    ...lineItems(525, [['counter sale online', 30, 95], ['₹200.00', 170, 55]]),
+    ...lineItems(570, [['Grand Total', 30, 70], ['₹700.00', 170, 55], ['₹100.00', 280, 55]]),
+  ];
+  return [{ width: 596, height: 842, items }];
+}
+
+test('pdf khatabook statement: entries, ONLINE mode, summary, reconciliation', () => {
+  const parsed = parseKhatabookStatement(khatabookFixture());
+  assert.ok(parsed);
+  assert.equal(parsed.entries.length, 3);
+  assert.deepEqual(parsed.entries.map((e) => [e.date, e.type, e.mode, e.amount_paise]),
+    [['2026-12-01', 'out', 'cash', 10000],
+     ['2026-12-01', 'in', 'online', 50000],
+     ['2027-01-02', 'in', 'cash', 20000]]);
+  assert.equal(parsed.entries[1].note, 'upi collection');
+  assert.equal(parsed.summary.opening_balance_paise, 100000);
+  assert.equal(parsed.summary.closing_cash_paise, 110000);
+  assert.equal(parsed.summary.total_in_paise, 70000);
+  assert.deepEqual(parsed.warnings, []);
+});
+
+test('pdf generic table: bank debit/credit + split paid-by headers', () => {
+  const bank = [{ width: 596, height: 842, items: [
+    ...lineItems(100, [['Date', 30, 35], ['Narration', 120, 60], ['Debit', 330, 40],
+      ['Credit', 420, 40], ['Balance', 500, 50]]),
+    ...lineItems(140, [['05/01/2026', 30, 60], ['UPI payment', 120, 70], ['250.00', 330, 45], ['9,750.00', 500, 55]]),
+    ...lineItems(180, [['06/01/2026', 30, 60], ['Salary', 120, 45], ['5,000.00', 415, 55], ['14,750.00', 495, 60]]),
+  ] }];
+  const table = parseGenericPdfTable(bank);
+  assert.deepEqual(table.headers, ['Date', 'Narration', 'Debit', 'Credit', 'Balance']);
+  assert.equal(table.rows.length, 2);
+  assert.equal(table.rows[0][2], '250.00');
+  assert.equal(table.rows[1][3], '5,000.00');
+  const cash = normalizeCashCsvImport({
+    csvText: [table.headers.join(','), ...table.rows.map((r) =>
+      r.map((c) => c.includes(',') ? `"${c}"` : c).join(','))].join('\n'),
+  });
+  assert.equal(cash.ready_count, 2);
+  assert.equal(cash.total_out_paise, 25000);
+  assert.equal(cash.total_in_paise, 500000);
+});
+
+test('pdf server validation: cash totals match/mismatch, split defaults + total', async () => {
+  const csv = ['Date,Time,Type,Note,Amount,Payment mode',
+    '2026-12-01,10:00AM,OUT,tea,100.00,Cash',
+    '2026-12-01,11:00AM,IN,upi collection,500.00,Online'].join('\n');
+  const summary = { book_name: 'Test Shop', date_from: '2026-12-01',
+    date_to: '2026-12-01', entry_count: 2, total_in_paise: 50000,
+    total_out_paise: 10000, cash_in_paise: 0, cash_out_paise: 10000,
+    online_in_paise: 50000, online_out_paise: 0,
+    opening_balance_paise: 100000, closing_cash_paise: 90000 };
+  const okPreview = await call('/api/import/cashbook-csv/preview', { method: 'POST',
+    cookie: A.cookie, body: { file_name: 'statement.pdf', source: 'pdf',
+      csv_text: csv, pdf_summary: summary,
+      target: { mode: 'new', name: 'PDF Book', opening_balance_paise: 100000 } } });
+  assert.equal(okPreview.data.preview.pdf_check.ok, true, JSON.stringify(okPreview.data));
+  assert.equal(okPreview.data.preview.can_save, true);
+
+  const badPreview = await call('/api/import/cashbook-csv/preview', { method: 'POST',
+    cookie: A.cookie, body: { file_name: 'statement.pdf', source: 'pdf',
+      csv_text: csv, pdf_summary: { ...summary, total_in_paise: 99900 },
+      target: { mode: 'new', name: 'PDF Book', opening_balance_paise: 100000 } } });
+  assert.equal(badPreview.data.preview.pdf_check.ok, false);
+  assert.equal(badPreview.data.preview.can_save, false, 'mismatch par save block');
+
+  // Split PDF bina payer/participants: defaults user choose karta hai.
+  const splitCsv = ['Date,Description,Amount',
+    '2026-01-05,Hotel,1000', '2026-01-06,Taxi,300'].join('\n');
+  const noDefaults = await call('/api/import/csv/preview', { method: 'POST',
+    cookie: A.cookie, body: { file_name: 'split.pdf', source: 'pdf',
+      csv_text: splitCsv, pdf_summary: { total_amount_paise: 130000 },
+      target: { mode: 'existing', list_id: splitListId } } });
+  assert.equal(noDefaults.data.preview.ready_count, 0);
+  assert.equal(noDefaults.data.preview.pdf_check.ok, true);
+  const members = noDefaults.data.preview.members;
+  const withDefaults = await call('/api/import/csv/preview', { method: 'POST',
+    cookie: A.cookie, body: { file_name: 'split.pdf', source: 'pdf',
+      csv_text: splitCsv, pdf_summary: { total_amount_paise: 130000 },
+      defaults: { payer_id: members[0].id,
+        participant_ids: members.map((m) => m.id), split_type: 'equal' },
+      target: { mode: 'existing', list_id: splitListId } } });
+  assert.equal(withDefaults.data.preview.ready_count, 2);
+  assert.equal(withDefaults.data.preview.can_save, true);
+});
+
+test('import UI markers: separate names, subtitles, samples, scanned message', () => {
+  const app = readAppSource();
+  for (const marker of ['Import Split Data', 'Import Cashbook Data',
+    'Upload a CSV or PDF file into a split list',
+    'Upload a CSV or PDF file into a cashbook',
+    'Download sample Split CSV', 'Download sample Cashbook CSV',
+    '/SabkaSplit-Cashbook-CSV-Import-Sample.csv',
+    'Scanned or photo PDFs cannot be read reliably',
+    'Use PDF starting balance as opening balance',
+    'If Paid by / Participants are missing',
+    'Recent cashbook imports', 'maximum 10,000 rows',
+    'pdfjs-dist@3.11.174']) {
+    assert.ok(app.includes(marker), marker);
+  }
+  const sample = readFileSync(
+    new URL('../public/SabkaSplit-Cashbook-CSV-Import-Sample.csv', import.meta.url), 'utf8');
+  assert.match(sample, /^Date,Time,Type,Note,Amount,Payment mode,Currency,Balance/m);
+});

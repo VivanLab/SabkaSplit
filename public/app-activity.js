@@ -407,7 +407,7 @@ function viewAccount() {
       <b>${label}</b><small>${note}</small>
       <span class="theme-tick" aria-hidden="true">${pref === v ? '✓' : ''}</span></button>`;
   const sub = state.accountView || '';
-  const titles = { profile: 'Your profile', login: 'Login details', chatlock: 'Safe Chat lock', prefs: 'Preferences', push: 'Push notifications', import: 'Import CSV', install: 'Install app', export: 'Export data', info: 'Info' };
+  const titles = { profile: 'Your profile', login: 'Login details', chatlock: 'Safe Chat lock', prefs: 'Preferences', push: 'Push notifications', 'import-split': 'Import Split Data', 'import-cashbook': 'Import Cashbook Data', install: 'Install app', export: 'Export data', info: 'Info' };
   const head = sub
     ? `<div class="stickyhead account-sticky"><div class="topline account-topline"><button type="button" class="iconcircle account-back" id="account-back" aria-label="Back to Settings">←</button><span class="hello grow">${titles[sub] || 'Settings'}</span></div></div>`
     : `<div class="stickyhead account-sticky"><div class="topline account-topline"><img src="/icon-192.png" alt="" class="minilogo"><span class="hello grow">Settings</span>${state.me.is_admin ? '<button type="button" class="admin-link" id="admin-link">Admin</button>' : ''}</div></div>`;
@@ -426,7 +426,8 @@ function viewAccount() {
       ${row('login', ICONS.login, 'Login details', 'Email, password and close account')}
       ${row('chatlock', ICONS.chatlock, 'Safe Chat lock', state.me.safe_chat_lock ? 'On · 4-digit PIN' : 'Off · set a 4-digit PIN')}
       ${row('prefs', ICONS.prefs, 'Preferences', 'Default home, theme and notifications')}
-      ${row('import', ICONS.upload, 'Import CSV', 'Upload a CSV file into a split list')}
+      ${row('import-split', ICONS.upload, 'Import Split Data', 'Upload a CSV or PDF file into a split list')}
+      ${row('import-cashbook', ICONS.upload, 'Import Cashbook Data', 'Upload a CSV or PDF file into a cashbook')}
       ${row('install', ICONS.install, 'Install app', 'Phone shortcut and Android app')}
       ${row('export', ICONS.export, 'Export data', 'Download all your data as JSON')}
       ${row('info', ICONS.info, 'Info', 'Version, privacy and terms')}
@@ -537,7 +538,8 @@ function viewAccount() {
       </button>
     </div>`;
   if (sub === 'push') return `${head}${pushSettingsPageHtml()}`;
-  if (sub === 'import') return `${head}${csvImportHtml()}`;
+  if (sub === 'import-split') return `${head}${csvImportHtml()}`;
+  if (sub === 'import-cashbook') return `${head}${cashCsvImportHtml()}`;
   if (sub === 'install') return `${head}${installPageHtml()}`;
   if (sub === 'export') return `${head}
     <div class="card account-sub-card">

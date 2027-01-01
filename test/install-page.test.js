@@ -44,7 +44,7 @@ test('install page: sticky, no-cut and theme-safe CSS', () => {
     '@media (max-width:360px)', 'overflow-wrap:anywhere'])
     assert.ok(css.includes(x), x);
   assert.ok(app.includes('stickyhead account-sticky'));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.70'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.71'"));
 });
 
 test('auth install guide: same English cards, compact expandable, keyboard-safe', () => {

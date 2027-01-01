@@ -103,17 +103,17 @@ export function parseDelimitedCsv(text, delimiter) {
   return { rows };
 }
 
-function headerScore(row) {
+function headerScore(row, aliasMap = ALIAS_TO_FIELD) {
   let score = 0;
   const seen = new Set();
   for (const cell of row) {
-    const field = ALIAS_TO_FIELD.get(headerKey(cell));
+    const field = aliasMap.get(headerKey(cell));
     if (field && !seen.has(field)) { score += field === 'amount' || field === 'date' ? 4 : 3; seen.add(field); }
   }
   return score;
 }
 
-export function detectCsv(text) {
+export function detectCsv(text, { maxRows = CSV_IMPORT_MAX_ROWS, aliasMap = ALIAS_TO_FIELD } = {}) {
   const src = String(text || '').replace(/^\uFEFF/, '');
   if (!src.trim()) return { error: 'Choose a CSV file with at least one row.' };
   if (src.includes('\0')) return { error: 'That does not look like a CSV text file.' };
@@ -127,7 +127,7 @@ export function detectCsv(text) {
     const commonWidth = widths.sort((a, b) =>
       widths.filter((x) => x === b).length - widths.filter((x) => x === a).length)[0] || 1;
     const consistent = widths.filter((w) => w === commonWidth).length;
-    const bestHeader = Math.max(...rows.slice(0, 20).map(headerScore), 0);
+    const bestHeader = Math.max(...rows.slice(0, 20).map((r) => headerScore(r, aliasMap)), 0);
     const score = bestHeader * 20 + consistent * 2 + Math.min(commonWidth, 12)
       + (commonWidth > 1 ? 10 : 0);
     if (!best || score > best.score) best = { delimiter, rows: parsed.rows, score };
@@ -139,7 +139,7 @@ export function detectCsv(text) {
     .filter((r) => r.cells.some((c) => String(c).trim() !== ''));
   let headerAt = -1, bestScore = 0;
   for (let i = 0; i < Math.min(nonBlank.length, 20); i++) {
-    const score = headerScore(nonBlank[i].cells);
+    const score = headerScore(nonBlank[i].cells, aliasMap);
     if (score > bestScore) { bestScore = score; headerAt = i; }
   }
   const hasHeader = headerAt >= 0 && bestScore >= 6;
@@ -157,8 +157,8 @@ export function detectCsv(text) {
   if (headers.length > CSV_IMPORT_MAX_COLUMNS) {
     return { error: `This CSV has too many columns (maximum ${CSV_IMPORT_MAX_COLUMNS}).` };
   }
-  if (dataRows.length > CSV_IMPORT_MAX_ROWS) {
-    return { error: `This CSV has ${dataRows.length} rows. Import up to ${CSV_IMPORT_MAX_ROWS} rows at a time.` };
+  if (dataRows.length > maxRows) {
+    return { error: `This CSV has ${dataRows.length} rows. Import up to ${maxRows} rows at a time.` };
   }
   return { delimiter: best.delimiter, headers, dataRows, titleRows, hasHeader };
 }
@@ -368,7 +368,7 @@ function reconstructNetRow({ nets, amountPaise, type }) {
 export function normalizeCsvImport({
   csvText, columnMapping = null, memberMapping = {}, members = [],
   existingSignatures = new Set(), existingBalances = new Map(),
-  alreadyImported = false,
+  alreadyImported = false, defaults = null,
 } = {}) {
   const detected = detectCsv(csvText);
   if (detected.error) return { error: detected.error };
@@ -454,7 +454,7 @@ export function normalizeCsvImport({
   const seenSignatures = new Set();
   const unresolvedUsed = new Set();
   let duplicateCount = 0, skippedCount = 0, validSourceRows = 0;
-  let totalAmountPaise = 0, totalExpensePaise = 0;
+  let totalAmountPaise = 0, totalExpensePaise = 0, parsedAmountPaise = 0, parsedCount = 0;
   const dates = [];
   const sample = [];
   const addIssue = (row, severity, reason, description = '') => {
@@ -467,6 +467,7 @@ export function normalizeCsvImport({
   const acceptGenerated = (sourceRow, generated, description) => {
     let accepted = 0;
     for (const item of generated) {
+      parsedAmountPaise += item.amount_paise; parsedCount++;
       item.signature = item.kind === 'settlement'
         ? settlementImportSignature(item) : entryImportSignature(item);
       if (existingSignatures.has(item.signature) || seenSignatures.has(item.signature)) {
@@ -646,7 +647,13 @@ export function normalizeCsvImport({
       continue;
     }
 
-    const payerNames = splitNames(valueOf(row, 'paid_by') || valueOf(row, 'from'));
+    let payerNames = splitNames(valueOf(row, 'paid_by') || valueOf(row, 'from'));
+    if (!payerNames.length && defaults?.payer_id
+        && members.some((m) => m.id === defaults.payer_id)) {
+      payerNames = [members.find((m) => m.id === defaults.payer_id).name];
+      // Naam mapping se ghumne ke bajaye seedha id resolve hoga neeche.
+      suggestedMemberMapping[payerNames[0]] = defaults.payer_id;
+    }
     if (payerNames.length !== 1) {
       skippedCount++;
       addIssue(row.sourceRow, 'error', payerNames.length
@@ -667,6 +674,15 @@ export function normalizeCsvImport({
     let participantNames = splitNames(valueOf(row, 'participants') || valueOf(row, 'to'));
     if (!participantNames.length && spec.entries.length) participantNames = spec.entries.map((e) => e.name);
     let defaultAll = false;
+    let usedDefaultParticipants = false;
+    if (!participantNames.length && Array.isArray(defaults?.participant_ids)
+        && defaults.participant_ids.length) {
+      participantNames = defaults.participant_ids
+        .map((id) => members.find((m) => m.id === id))
+        .filter(Boolean)
+        .map((m) => { suggestedMemberMapping[m.name] = m.id; return m.name; });
+      usedDefaultParticipants = participantNames.length > 0;
+    }
     if (!participantNames.length) {
       participantNames = members.map((m) => m.name);
       defaultAll = true;
@@ -690,9 +706,10 @@ export function normalizeCsvImport({
       continue;
     }
     if (defaultAll) {
-      addIssue(row.sourceRow, 'warning', 'No participants in CSV, so this row is split equally among all list members', description);
+      addIssue(row.sourceRow, 'warning', 'No participants in file, so this row is split equally among all list members. Choose split members in the preview to change this.', description);
     }
 
+    const valueByMember = new Map();
     const rawSplitType = normalizeCsvName(valueOf(row, 'split_type'));
     const splitValuesHeader = 'split_values' in fieldIndex ? headers[fieldIndex.split_values] : '';
     let splitType = ['equal', 'shares', 'percent', 'exact'].includes(rawSplitType)
@@ -701,13 +718,24 @@ export function normalizeCsvImport({
       if (/percent/i.test(splitValuesHeader)) splitType = 'percent';
       else if (/exact|member shares/i.test(splitValuesHeader)) splitType = 'exact';
       else if (spec.entries.length || spec.aligned.length) splitType = 'shares';
-      else splitType = 'equal';
+      else if (usedDefaultParticipants
+          && ['shares', 'percent'].includes(defaults?.split_type)) {
+        splitType = defaults.split_type;
+        participants.forEach((part) => valueByMember.set(part.id,
+          splitType === 'percent' ? String(100 / participants.length) : '1'));
+      } else splitType = 'equal';
     }
     if (splitType !== 'equal' && !spec.entries.length && !spec.aligned.length) {
-      addIssue(row.sourceRow, 'warning', `No ${splitType} values were found, so this row was corrected to an equal split`, description);
-      splitType = 'equal';
+      if (usedDefaultParticipants
+          && ['shares', 'percent'].includes(defaults?.split_type)) {
+        splitType = defaults.split_type;
+        participants.forEach((part) => valueByMember.set(part.id,
+          splitType === 'percent' ? String(100 / participants.length) : '1'));
+      } else {
+        addIssue(row.sourceRow, 'warning', `No ${splitType} values were found, so this row was corrected to an equal split`, description);
+        splitType = 'equal';
+      }
     }
-    const valueByMember = new Map();
     let badValue = null;
     if (spec.entries.length) {
       for (const entry of spec.entries) {
@@ -800,6 +828,8 @@ export function normalizeCsvImport({
     duplicate_count: duplicateCount,
     skipped_count: skippedCount,
     total_amount_paise: totalAmountPaise,
+    parsed_count: parsedCount,
+    parsed_total_amount_paise: parsedAmountPaise,
     total_expense_paise: totalExpensePaise,
     date_from: dates.length ? [...dates].sort()[0] : null,
     date_to: dates.length ? [...dates].sort().at(-1) : null,
@@ -809,4 +839,350 @@ export function normalizeCsvImport({
     can_save: canSave,
     rows: ready,
   };
+}
+
+// ---------- Cashbook CSV import (ss-v1.12.71 local) ----------
+// Alag page/flow hai (Import Cashbook CSV), split import untouched.
+// Bada purana book (8,514 entries) ek file me aa sake isliye limits bade
+// hain; save server par chunked + resumable hai (routes-import.js).
+export const CASH_CSV_IMPORT_MAX_BYTES = 5_000_000;
+export const CASH_CSV_IMPORT_MAX_ROWS = 10_000;
+
+const CASH_FIELD_ALIASES = {
+  date: ['date', 'entry date', 'transaction date', 'txn date', 'day', 'dated'],
+  time: ['time', 'entry time', 'transaction time', 'txn time'],
+  type: ['type', 'transaction type', 'entry type', 'in out', 'in/out',
+    'cash in out', 'dr cr', 'credit debit'],
+  note: ['note', 'notes', 'description', 'desc', 'details', 'detail',
+    'particulars', 'remark', 'remarks', 'narration', 'title', 'name',
+    'entry', 'transaction'],
+  category: ['category', 'cat', 'group', 'head'],
+  amount: ['amount', 'total', 'total amount', 'amount inr', 'amount rs',
+    'value', 'net amount', 'sum', 'entry amount'],
+  cash_in: ['cash in', 'in', 'credit', 'credit amount', 'amount in',
+    'inflow', 'received', 'income', 'receipt', 'deposit', 'jama'],
+  cash_out: ['cash out', 'out', 'debit', 'debit amount', 'amount out',
+    'outflow', 'paid', 'expense', 'payment', 'withdrawal', 'kharch'],
+  mode: ['payment mode', 'mode', 'payment method', 'method', 'paid via',
+    'payment type', 'account type', 'cash online'],
+  currency: ['currency', 'curr', 'currency code'],
+  balance: ['balance', 'running balance', 'closing balance',
+    'balance amount', 'available balance'],
+};
+const CASH_ALIAS_TO_FIELD = new Map();
+for (const [field, aliases] of Object.entries(CASH_FIELD_ALIASES)) {
+  for (const alias of aliases) {
+    if (!CASH_ALIAS_TO_FIELD.has(alias)) CASH_ALIAS_TO_FIELD.set(alias, field);
+  }
+}
+export const CASH_CSV_IMPORT_FIELDS = [
+  'ignore', 'date', 'time', 'type', 'note', 'category', 'amount',
+  'cash_in', 'cash_out', 'mode', 'currency', 'balance',
+];
+
+export const cashImportSignature = (e) => JSON.stringify([
+  'cash', e.entry_date, e.type, e.amount_paise, e.mode,
+  normalizeCsvName(e.note || ''),
+]);
+
+function cashTypeFor(raw) {
+  const text = normalizeCsvName(raw);
+  if (!text) return null;
+  if (['in', 'cash in', 'credit', 'cr', 'income', 'received', 'receipt',
+    'deposit', 'jama', 'plus'].includes(text)) return 'in';
+  if (['out', 'cash out', 'debit', 'dr', 'expense', 'paid', 'payment',
+    'withdrawal', 'kharch', 'minus'].includes(text)) return 'out';
+  return undefined; // unknown value
+}
+function cashModeFor(raw) {
+  const text = normalizeCsvName(raw);
+  if (!text) return null;
+  if (text === 'cash' || text === 'offline') return 'cash';
+  if (['online', 'upi', 'bank', 'bank transfer', 'neft', 'imps', 'rtgs',
+    'card', 'credit card', 'debit card', 'cheque', 'check', 'wallet',
+    'paytm', 'phonepe', 'gpay', 'google pay', 'net banking', 'netbanking']
+    .includes(text)) return 'online';
+  if (/\b(upi|bank|online|card|cheque|wallet)\b/.test(text)) return 'online';
+  if (/\bcash\b/.test(text)) return 'cash';
+  return undefined;
+}
+// "10:30 AM" / "22:15" / "10:30:45" -> minutes-of-day, warna null.
+export function parseCsvTime(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  const m = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$/);
+  if (!m) return undefined;
+  let hour = +m[1];
+  const minute = +m[2], second = +(m[3] || 0);
+  if (minute > 59 || second > 59) return undefined;
+  if (m[4]) {
+    if (hour < 1 || hour > 12) return undefined;
+    if (/pm/i.test(m[4]) && hour !== 12) hour += 12;
+    if (/am/i.test(m[4]) && hour === 12) hour = 0;
+  } else if (hour > 23) return undefined;
+  return hour * 3600 + minute * 60 + second;
+}
+
+function autoCashColumnMapping(headers, hasHeader) {
+  const mapping = {};
+  const used = new Set();
+  headers.forEach((header, i) => {
+    const field = hasHeader ? CASH_ALIAS_TO_FIELD.get(headerKey(header)) : null;
+    if (field && !used.has(field)) { mapping[i] = field; used.add(field); }
+    else mapping[i] = 'ignore';
+  });
+  if (!hasHeader) {
+    // Aam headerless shape: Date, Note, Type, Amount, Mode.
+    ['date', 'note', 'type', 'amount', 'mode'].forEach((field, i) => {
+      if (i < headers.length) mapping[i] = field;
+    });
+  }
+  return mapping;
+}
+
+// Tabular rows -> cash entries. CSV aur (aage) PDF dono isi core ko feed
+// karenge, isliye detected table alag parameter hai.
+export function normalizeCashTable({
+  headers, dataRows, titleRows = [], hasHeader = true, delimiter = ',',
+  columnMapping = null, existingSignatureCounts = new Map(),
+  balanceBeforePaise = 0, cashBeforePaise = 0, onlineBeforePaise = 0,
+  alreadyImported = false, resumeImport = false, defaultMode = 'cash',
+} = {}) {
+  const autoMapping = autoCashColumnMapping(headers, hasHeader);
+  const mapping = {};
+  const usedFields = new Set();
+  const warnings = [];
+  headers.forEach((_, i) => {
+    let field = columnMapping?.[i] ?? columnMapping?.[String(i)] ?? autoMapping[i];
+    if (!CASH_CSV_IMPORT_FIELDS.includes(field)) field = 'ignore';
+    if (field !== 'ignore' && usedFields.has(field)) {
+      warnings.push(`Column “${headers[i]}” was ignored because another column already provides ${field.replaceAll('_', ' ')}.`);
+      field = 'ignore';
+    }
+    if (field !== 'ignore') usedFields.add(field);
+    mapping[i] = field;
+  });
+  const fieldIndex = {};
+  headers.forEach((_, i) => { if (mapping[i] !== 'ignore') fieldIndex[mapping[i]] = i; });
+  const format = ('cash_in' in fieldIndex || 'cash_out' in fieldIndex)
+    ? 'Cash In / Cash Out columns'
+    : hasHeader ? 'Generic cashbook CSV' : 'Generic cashbook CSV (no header row)';
+  if (!('date' in fieldIndex)) {
+    return { error: 'No date column was found. Choose the date column in Column mapping.', headers, mapping, format };
+  }
+  if (!('amount' in fieldIndex) && !('cash_in' in fieldIndex) && !('cash_out' in fieldIndex)) {
+    return { error: 'No amount column was found. Choose Amount, Cash In or Cash Out in Column mapping.', headers, mapping, format };
+  }
+  const valueOf = (row, field) =>
+    field in fieldIndex ? String(row.cells[fieldIndex[field]] ?? '') : '';
+
+  const issues = [];
+  const ready = [];
+  const seenCounts = new Map();
+  let duplicateCount = 0, skippedCount = 0;
+  let totalIn = 0, totalOut = 0, cashIn = 0, cashOut = 0;
+  let parsedIn = 0, parsedOut = 0, parsedCashIn = 0, parsedCashOut = 0;
+  let parsedOnlineIn = 0, parsedOnlineOut = 0, parsedCount = 0;
+  let onlineIn = 0, onlineOut = 0;
+  const dates = [];
+  const sample = [];
+  const addIssue = (row, severity, reason, description = '') => {
+    if (issues.length < 80) {
+      issues.push({ row, severity, reason, description: cleanCsvText(description, 100) });
+    }
+  };
+  for (const row of titleRows) {
+    addIssue(row.sourceRow, 'skipped', 'Title row before the CSV header was skipped');
+  }
+
+  for (const row of dataRows) {
+    const noteRaw = cleanCsvText(valueOf(row, 'note'), 300);
+    const categoryRaw = cleanCsvText(valueOf(row, 'category'), 80);
+    const note = cleanCsvText(
+      categoryRaw && noteRaw && normalizeCsvName(categoryRaw) !== normalizeCsvName(noteRaw)
+        ? `${categoryRaw} · ${noteRaw}` : (noteRaw || categoryRaw), 300);
+    const dateText = valueOf(row, 'date').trim();
+    const isSummary = /^(total|grand total|balance|closing balance|opening balance|summary)\b/i
+      .test(note) && !dateText;
+    if (isSummary) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'skipped', 'Summary/total row was skipped', note);
+      continue;
+    }
+    const currency = cleanCsvText(valueOf(row, 'currency'), 20).toUpperCase();
+    if (currency && !['INR', 'RS', 'RS.', '₹', 'RUPEE', 'RUPEES'].includes(currency)) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'error',
+        `Currency ${currency} is not supported. SabkaSplit imports INR only; this row was not converted.`, note);
+      continue;
+    }
+    const parsedDate = parseCsvDate(dateText);
+    if (parsedDate.error) {
+      skippedCount++; addIssue(row.sourceRow, 'error', parsedDate.error, note); continue;
+    }
+    // Time: alag column, ya date cell me "2026-01-05 10:30".
+    let timeSeconds = parseCsvTime(valueOf(row, 'time'));
+    if (timeSeconds === undefined) {
+      addIssue(row.sourceRow, 'warning', 'Time could not be read, so only the date was kept', note);
+      timeSeconds = null;
+    }
+    if (timeSeconds === null) {
+      const inDate = dateText.match(/(\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AaPp][Mm])?)\s*$/);
+      if (inDate) timeSeconds = parseCsvTime(inDate[1]) ?? null;
+    }
+
+    // Amount + type: teen shapes — alag Cash In/Out columns, Type+Amount,
+    // ya signed Amount (positive IN, negative OUT).
+    let type = null, amountPaise = null;
+    const inText = valueOf(row, 'cash_in').trim();
+    const outText = valueOf(row, 'cash_out').trim();
+    if (inText || outText) {
+      const inParsed = inText ? parseCsvAmount(inText) : { paise: 0 };
+      const outParsed = outText ? parseCsvAmount(outText) : { paise: 0 };
+      if (inParsed.error || outParsed.error) {
+        skippedCount++;
+        addIssue(row.sourceRow, 'error', (inParsed.error || outParsed.error), note);
+        continue;
+      }
+      const inAmt = Math.abs(inParsed.paise), outAmt = Math.abs(outParsed.paise);
+      if (inAmt && outAmt) {
+        skippedCount++;
+        addIssue(row.sourceRow, 'error',
+          'Both Cash In and Cash Out have amounts in this row. Split it into two rows.', note);
+        continue;
+      }
+      if (!inAmt && !outAmt) {
+        skippedCount++;
+        addIssue(row.sourceRow, 'skipped', 'Zero-amount row was skipped', note);
+        continue;
+      }
+      type = inAmt ? 'in' : 'out';
+      amountPaise = inAmt || outAmt;
+    } else {
+      const parsedAmount = parseCsvAmount(valueOf(row, 'amount'));
+      if (parsedAmount.error) {
+        skippedCount++; addIssue(row.sourceRow, 'error', parsedAmount.error, note); continue;
+      }
+      if (parsedAmount.paise === 0) {
+        skippedCount++;
+        addIssue(row.sourceRow, 'skipped', 'Zero-amount row was skipped', note);
+        continue;
+      }
+      const rawType = valueOf(row, 'type');
+      const fromType = cashTypeFor(rawType);
+      if (fromType === undefined) {
+        skippedCount++;
+        addIssue(row.sourceRow, 'error',
+          `Type “${cleanCsvText(rawType, 40)}” is not supported. Use IN/OUT or Credit/Debit.`, note);
+        continue;
+      }
+      if (fromType) {
+        type = fromType;
+        amountPaise = Math.abs(parsedAmount.paise);
+        if (parsedAmount.paise < 0) {
+          addIssue(row.sourceRow, 'warning',
+            `Negative amount was corrected using the Type column (${type.toUpperCase()})`, note);
+        }
+      } else {
+        type = parsedAmount.paise > 0 ? 'in' : 'out';
+        amountPaise = Math.abs(parsedAmount.paise);
+      }
+    }
+    if (amountPaise > 100_000_000_00) {
+      skippedCount++; addIssue(row.sourceRow, 'error', 'Amount is too large', note); continue;
+    }
+    const rawMode = valueOf(row, 'mode');
+    const parsedMode = cashModeFor(rawMode);
+    if (parsedMode === undefined) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'error',
+        `Payment mode “${cleanCsvText(rawMode, 40)}” is not supported. Use Cash, Online, UPI or Bank, or ignore that column.`, note);
+      continue;
+    }
+    const mode = parsedMode || (defaultMode === 'online' ? 'online' : 'cash');
+
+    const entry = {
+      type, amount_paise: amountPaise, mode, note,
+      entry_date: parsedDate.date, time_seconds: timeSeconds,
+      source_row: row.sourceRow,
+    };
+    entry.signature = cashImportSignature(entry);
+    parsedCount++;
+    if (type === 'in') { parsedIn += amountPaise; if (mode === 'cash') parsedCashIn += amountPaise; else parsedOnlineIn += amountPaise; }
+    else { parsedOut += amountPaise; if (mode === 'cash') parsedCashOut += amountPaise; else parsedOnlineOut += amountPaise; }
+    // Ek jaisi legit entries (roz ki chai ₹100) repeat ho sakti hain, isliye
+    // duplicate count-based hai: file ki n-th copy tabhi duplicate hai jab
+    // book me pehle se utni copies maujood hon.
+    const occurrence = (seenCounts.get(entry.signature) || 0) + 1;
+    seenCounts.set(entry.signature, occurrence);
+    entry.occurrence = occurrence;
+    if (occurrence <= (existingSignatureCounts.get(entry.signature) || 0)) {
+      duplicateCount++;
+      addIssue(row.sourceRow, 'duplicate',
+        'Duplicate row — an identical entry is already in this cashbook', note);
+      continue;
+    }
+    ready.push(entry);
+    dates.push(entry.entry_date);
+    if (type === 'in') { totalIn += amountPaise; if (mode === 'cash') cashIn += amountPaise; else onlineIn += amountPaise; }
+    else { totalOut += amountPaise; if (mode === 'cash') cashOut += amountPaise; else onlineOut += amountPaise; }
+    if (sample.length < 8) {
+      sample.push({
+        row: row.sourceRow, date: entry.entry_date, type, note, mode,
+        amount_paise: amountPaise,
+      });
+    }
+  }
+
+  const netPaise = totalIn - totalOut;
+  return {
+    format,
+    delimiter: delimiter === '\t' ? 'tab' : delimiter === ';' ? 'semicolon' : 'comma',
+    headers, mapping,
+    row_count: dataRows.length,
+    ready_count: ready.length,
+    duplicate_count: duplicateCount,
+    skipped_count: skippedCount,
+    total_in_paise: totalIn,
+    total_out_paise: totalOut,
+    parsed_count: parsedCount,
+    parsed_total_in_paise: parsedIn,
+    parsed_total_out_paise: parsedOut,
+    parsed_cash_in_paise: parsedCashIn,
+    parsed_cash_out_paise: parsedCashOut,
+    parsed_online_in_paise: parsedOnlineIn,
+    parsed_online_out_paise: parsedOnlineOut,
+    net_paise: netPaise,
+    cash_in_paise: cashIn, cash_out_paise: cashOut,
+    online_in_paise: onlineIn, online_out_paise: onlineOut,
+    balance_before_paise: balanceBeforePaise,
+    balance_after_paise: balanceBeforePaise + netPaise,
+    cash_before_paise: cashBeforePaise,
+    cash_after_paise: cashBeforePaise + cashIn - cashOut,
+    online_before_paise: onlineBeforePaise,
+    online_after_paise: onlineBeforePaise + onlineIn - onlineOut,
+    date_from: dates.length ? [...dates].sort()[0] : null,
+    date_to: dates.length ? [...dates].sort().at(-1) : null,
+    sample, issues, warnings,
+    already_imported: alreadyImported,
+    resume_import: resumeImport,
+    can_save: ready.length > 0 && !alreadyImported,
+    rows: ready,
+  };
+}
+
+export function normalizeCashCsvImport({
+  csvText, columnMapping = null, existingSignatureCounts = new Map(),
+  balanceBeforePaise = 0, cashBeforePaise = 0, onlineBeforePaise = 0,
+  alreadyImported = false, resumeImport = false, defaultMode = 'cash',
+} = {}) {
+  const detected = detectCsv(csvText, {
+    maxRows: CASH_CSV_IMPORT_MAX_ROWS, aliasMap: CASH_ALIAS_TO_FIELD,
+  });
+  if (detected.error) return { error: detected.error };
+  return normalizeCashTable({
+    ...detected, columnMapping, existingSignatureCounts,
+    balanceBeforePaise, cashBeforePaise, onlineBeforePaise,
+    alreadyImported, resumeImport, defaultMode,
+  });
 }

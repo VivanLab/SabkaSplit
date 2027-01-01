@@ -90,6 +90,7 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
         env.DB.prepare('DELETE FROM chat_clears WHERE list_id = ?').bind(bookId),
         env.DB.prepare('DELETE FROM cash_entry_photos WHERE list_id = ?').bind(bookId),
         env.DB.prepare('DELETE FROM cash_entries WHERE list_id = ?').bind(bookId),
+        env.DB.prepare('DELETE FROM import_batches WHERE list_id = ?').bind(bookId),
         env.DB.prepare('DELETE FROM history WHERE list_id = ?').bind(bookId),
         env.DB.prepare('DELETE FROM list_members WHERE list_id = ?').bind(bookId),
         env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(bookId),

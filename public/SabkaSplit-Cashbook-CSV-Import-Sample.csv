@@ -1,0 +1,5 @@
+Date,Time,Type,Note,Amount,Payment mode,Currency,Balance
+2026-01-05,10:30 AM,IN,Counter collection,5000.00,Cash,INR,5000.00
+2026-01-05,01:15 PM,OUT,Tea and snacks,250.00,Cash,INR,4750.00
+2026-01-06,09:00 AM,Credit,UPI collection,3200.00,UPI,INR,7950.00
+2026-01-06,06:45 PM,Debit,Medicine purchase,1800.00,Bank,INR,6150.00

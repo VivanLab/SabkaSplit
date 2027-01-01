@@ -6,7 +6,7 @@ import worker from '../src/worker.js';
 import { normalizeCsvImport, parseCsvAmount, parseCsvDate } from '../src/csv-import.js';
 import { readAppSource } from './source-bundle.js';
 
-const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql'];
+const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql'];
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
   for (const f of MIGRATIONS) db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
@@ -177,7 +177,7 @@ test('csv access and new list: member-only, accepted friends only, no fake users
 
 test('csv UI markers: Settings row, sample download, mapping, preview and undo', () => {
   const app = readAppSource();
-  for (const marker of ['Import CSV', 'Download sample CSV',
+  for (const marker of ['Import Split Data', 'Download sample Split CSV',
     '/SabkaSplit-CSV-Import-Sample.csv', 'SabkaSplit-CSV-Import-Sample.csv',
     'Column mapping', 'Member mapping', 'Preview before saving',
     'Confirm import', 'Undo import', 'Open list', 'Splitwise-style',
