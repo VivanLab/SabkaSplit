@@ -89,6 +89,6 @@ test('frontend offline queue: IndexedDB, auto-sync triggers, pending UI, no sile
     'Creating a list', 'Marking a payment',
   ]) assert.ok(app.includes(marker), 'missing marker: ' + marker);
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /ss-v1.12.72/);
+  assert.match(sw, /ss-v1.12.73/);
   assert.match(sw, /receipt\.js/);
 });

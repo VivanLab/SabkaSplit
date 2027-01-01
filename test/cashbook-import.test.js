@@ -9,7 +9,8 @@ import { readAppSource } from './source-bundle.js';
 
 const require = createRequire(import.meta.url);
 require('../public/pdf-import.js');
-const { parseKhatabookStatement, parseGenericPdfTable } = globalThis.__sabkaPdfImport;
+const { parseKhatabookStatement, parseGenericPdfTable, detectImportFileKind,
+  sanitizeImportText, pdfRowsToCsv, PDF_IMPORT_MAX_PAGES } = globalThis.__sabkaPdfImport;
 
 const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql'];
 function makeEnv() {
@@ -350,4 +351,140 @@ test('import UI markers: separate names, subtitles, samples, scanned message', (
   const sample = readFileSync(
     new URL('../public/SabkaSplit-Cashbook-CSV-Import-Sample.csv', import.meta.url), 'utf8');
   assert.match(sample, /^Date,Time,Type,Note,Amount,Payment mode,Currency,Balance/m);
+});
+
+
+test('import file detection: PDF magic wins over iOS name/MIME, CSV fallback', async () => {
+  const fake = (name, type, head) => ({ name, type,
+    slice: () => ({ arrayBuffer: async () =>
+      new TextEncoder().encode(head).buffer }) });
+  assert.equal(await detectImportFileKind(
+    fake('statement.csv', '', '%PDF-1.4\nbinary')), 'pdf',
+    'PDF renamed .csv bhi PDF parser me jayega');
+  assert.equal(await detectImportFileKind(
+    fake('STATEMENT.PDF', 'application/octet-stream', '%PDF-1.7')), 'pdf');
+  assert.equal(await detectImportFileKind(
+    fake('statement', '', '%PDF-1.4')), 'pdf', 'bina extension PDF');
+  assert.equal(await detectImportFileKind(
+    fake('statement', 'application/pdf', 'not checked')), 'pdf');
+  assert.equal(await detectImportFileKind(
+    fake('statement.PDF', 'application/octet-stream', 'junk')), 'pdf');
+  assert.equal(await detectImportFileKind(
+    fake('entries', '', 'Date,Type,Note,Amount\n2026-01-01,IN,Sale,100')), 'csv',
+    'bina extension CSV');
+  assert.equal(await detectImportFileKind(
+    fake('entries.csv', 'application/octet-stream', 'Date,Amount\n2026-01-01,100')), 'csv');
+  assert.equal(await detectImportFileKind(
+    fake('photo.jpg', 'image/jpeg', '\xff\xd8\xff\x00binary')), '');
+  assert.equal(sanitizeImportText('tea\0\u0007 stall'), 'tea  stall');
+  assert.equal(PDF_IMPORT_MAX_PAGES, 1000);
+});
+
+test('import server: NUL in PDF note cleaned, raw PDF and renamed file handled', async () => {
+  const withNul = normalizeCashCsvImport({ csvText: [
+    'Date,Time,Type,Note,Amount,Payment mode',
+    '2026-01-05,10:00AM,OUT,tea\0 stall,100,Cash',
+  ].join('\n') });
+  assert.equal(withNul.ready_count, 1, 'ek NUL par poori file reject nahi');
+  assert.equal(withNul.rows[0].note, 'tea stall');
+  const rawPdf = normalizeCashCsvImport({ csvText: '%PDF-1.4\nbinary\0data' });
+  assert.match(rawPdf.error, /This is a PDF file/);
+
+  const csv = 'Date,Time,Type,Note,Amount,Payment mode\n'
+    + '2026-03-01,10:00AM,IN,Collection,500,Cash';
+  const renamed = await call('/api/import/cashbook-csv/preview', { method: 'POST',
+    cookie: A.cookie, body: { file_name: 'statement', source: 'pdf',
+      csv_text: csv, pdf_summary: { entry_count: 1, total_in_paise: 50000,
+        total_out_paise: 0, cash_in_paise: 50000, cash_out_paise: 0,
+        online_in_paise: 0, online_out_paise: 0 },
+      target: { mode: 'existing', list_id: bookId } } });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.data));
+  assert.equal(renamed.data.preview.ready_count, 1);
+});
+
+test('pdf full-year synthetic: 365 days, 8395 entries, many pages reconcile', () => {
+  const entriesPerDay = 23;
+  const all = [];
+  let totalIn = 0, totalOut = 0, cashIn = 0, cashOut = 0;
+  let onlineIn = 0, onlineOut = 0, runningCash = 100000;
+  const days = [];
+  for (let d = 0; d < 365; d++) {
+    const date = new Date(Date.UTC(2022, 0, 1 + d));
+    const label = `${String(date.getUTCDate()).padStart(2, '0')} `
+      + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][date.getUTCMonth()];
+    const day = { label, entries: [], inPaise: 0, outPaise: 0 };
+    for (let i = 0; i < entriesPerDay; i++) {
+      const type = i % 3 === 0 ? 'in' : 'out';
+      const mode = i % 10 === 0 ? 'online' : 'cash';
+      const amount = (100 + ((d + i) % 40)) * 100;
+      const entry = { type, mode, amount, note: `entry ${d}-${i}` };
+      day.entries.push(entry); all.push(entry);
+      if (type === 'in') { day.inPaise += amount; totalIn += amount; }
+      else { day.outPaise += amount; totalOut += amount; }
+      if (mode === 'cash') {
+        runningCash += type === 'in' ? amount : -amount;
+        if (type === 'in') cashIn += amount; else cashOut += amount;
+      } else if (type === 'in') onlineIn += amount;
+      else onlineOut += amount;
+    }
+    day.daily = day.inPaise - day.outPaise;
+    day.totalBalance = runningCash;
+    days.push(day);
+  }
+  const rsText = (paise) => `₹${(paise / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: 2 })}`;
+  const lines = [
+    [['Test Shop', 60, 70]],
+    [['Cashbook Statement', 230, 130]],
+    [['01 Jan 2022 - 31 Dec 2022 (Date Range)', 180, 230]],
+    [['Total IN (+)', 60, 70], ['Total OUT (-)', 230, 80], ['Net Balance', 400, 80]],
+    [[rsText(totalIn), 60, 80], [rsText(totalOut), 230, 80],
+      [`${rsText(Math.abs(totalIn - totalOut))} Cr`, 400, 90]],
+    [[`Cash : ${rsText(cashIn)}`, 60, 120], [`Cash : ${rsText(cashOut)}`, 230, 120],
+      [`Total balance on 31 Dec '21: ${rsText(100000)}`, 400, 170]],
+    [[`Online : ${rsText(onlineIn)}`, 60, 130],
+      [`Online : ${rsText(onlineOut)}`, 230, 130],
+      [`Total balance on 31 Dec '22: ${rsText(runningCash)}`, 400, 170]],
+    [['Date', 30, 35], ['Total IN', 170, 55], ['Total OUT', 280, 60],
+      ['Daily Balance', 380, 80], ['Total Balance', 490, 80]],
+  ];
+  for (const day of days) {
+    lines.push([[day.label, 30, 50]]);
+    lines.push([[rsText(day.inPaise), 170, 70], [rsText(day.outPaise), 280, 70],
+      [rsText(day.daily), 390, 70], [rsText(day.totalBalance), 500, 80]]);
+    lines.push([[`${entriesPerDay} Entries`, 30, 55]]);
+    day.entries.forEach((entry, i) => {
+      lines.push([[`${String(9 + (i % 10)).padStart(2, '0')}:00AM`, 30, 55]]);
+      const amountLine = [[rsText(entry.amount),
+        entry.type === 'in' ? 170 : 280, 60]];
+      if (entry.mode === 'online') amountLine.unshift(['ONLINE', 38, 35]);
+      lines.push(amountLine);
+      lines.push([[entry.note, 30, 80]]);
+    });
+  }
+  const pages = [];
+  for (let i = 0; i < lines.length; i += 45) {
+    pages.push({ width: 596, height: 842,
+      items: lines.slice(i, i + 45).flatMap((parts, j) =>
+        lineItems(30 + j * 16, parts)) });
+  }
+  assert.ok(pages.length > 300, `full-year pages ${pages.length} > old 300 limit`);
+  const started = Date.now();
+  const parsed = parseKhatabookStatement(pages);
+  assert.ok(parsed);
+  assert.equal(parsed.entries.length, 8395);
+  assert.deepEqual(parsed.warnings, []);
+  assert.equal(parsed.summary.total_in_paise, totalIn);
+  assert.equal(parsed.summary.total_out_paise, totalOut);
+  assert.equal(parsed.summary.cash_in_paise, cashIn);
+  assert.equal(parsed.summary.online_out_paise, onlineOut);
+  assert.equal(parsed.summary.closing_cash_paise, runningCash);
+  const csvText = pdfRowsToCsv(['Date', 'Time', 'Type', 'Note', 'Amount', 'Payment mode'],
+    parsed.entries.map((e) => [e.date, e.time, e.type.toUpperCase(), e.note,
+      (e.amount_paise / 100).toFixed(2), e.mode === 'online' ? 'Online' : 'Cash']));
+  const preview = normalizeCashCsvImport({ csvText });
+  assert.equal(preview.ready_count, 8395);
+  assert.equal(preview.total_in_paise, totalIn);
+  assert.equal(preview.total_out_paise, totalOut);
+  assert.ok(Date.now() - started < 10000, 'full-year parse phone par atakna nahi chahiye');
 });

@@ -60,9 +60,9 @@ async function resolveTarget(env, me, target) {
 async function buildPreview(env, me, body) {
   const fileName = cleanFileName(body.file_name);
   const source = body.source === 'pdf' ? 'pdf' : 'csv';
-  if (source === 'pdf' ? !/\.pdf$/i.test(fileName) : !/\.csv$/i.test(fileName)) {
-    return { error: source === 'pdf' ? 'Choose one .pdf file only' : 'Choose one .csv file only' };
-  }
+  // File naam par bharosa nahi: iOS naam/MIME badal sakta hai, browser
+  // %PDF magic se source tay karke bhejta hai. Server csv_text ko khud
+  // validate karta hai (raw PDF text yahan reject hota hai).
   const csvText = typeof body.csv_text === 'string' ? body.csv_text : '';
   if (!csvText) return { error: 'Choose a CSV or PDF file first' };
   if (new TextEncoder().encode(csvText).length > CSV_IMPORT_MAX_BYTES) {
@@ -194,9 +194,9 @@ async function resolveCashTarget(env, me, target) {
 async function buildCashPreview(env, me, body) {
   const fileName = cleanFileName(body.file_name);
   const source = body.source === 'pdf' ? 'pdf' : 'csv';
-  if (source === 'pdf' ? !/\.pdf$/i.test(fileName) : !/\.csv$/i.test(fileName)) {
-    return { error: source === 'pdf' ? 'Choose one .pdf file only' : 'Choose one .csv file only' };
-  }
+  // File naam par bharosa nahi: iOS naam/MIME badal sakta hai, browser
+  // %PDF magic se source tay karke bhejta hai. Server csv_text ko khud
+  // validate karta hai (raw PDF text yahan reject hota hai).
   const csvText = typeof body.csv_text === 'string' ? body.csv_text : '';
   if (!csvText) return { error: 'Choose a CSV or PDF file first' };
   if (new TextEncoder().encode(csvText).length > CASH_CSV_IMPORT_MAX_BYTES) {

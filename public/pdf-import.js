@@ -8,6 +8,35 @@ const PDFJS_CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.mi
 const PDFJS_WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
 const PDF_MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7,
   aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const PDF_IMPORT_MAX_PAGES = 1000;
+
+// iOS Files kabhi MIME blank/octet-stream deta hai aur naam bhi badla ho
+// sakta hai. Asli pehchan file ke pehle bytes hain: %PDF magic hamesha
+// naam/MIME se upar. CSV bhi naam ke bina chalega agar text CSV jaisa hai.
+const sanitizeImportText = (value) => String(value ?? '')
+  .replace(/\0/g, '')
+  .replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
+async function detectImportFileKind(file) {
+  let head = '';
+  try {
+    const bytes = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
+    head = [...bytes].map((b) => String.fromCharCode(b)).join('');
+  } catch { /* naam/MIME fallback neeche hai */ }
+  if (/%PDF-\d/.test(head)) return 'pdf';
+  const name = String(file?.name || '').trim().toLowerCase();
+  const type = String(file?.type || '').trim().toLowerCase();
+  if (name.endsWith('.pdf') || type === 'application/pdf'
+      || type === 'application/x-pdf') return 'pdf';
+  if (name.endsWith('.csv') || type === 'text/csv'
+      || type === 'application/csv' || type === 'text/x-csv') return 'csv';
+  // Naam/MIME dono gum hon to text head dekho: comma/semicolon/tab wali
+  // printable lines CSV hain, binary nahi.
+  if (head && !head.includes('\0')) {
+    const printable = [...head].filter((c) => c >= ' ' || '\n\r\t'.includes(c)).length;
+    if (printable / head.length > 0.95 && /[,;\t]/.test(head)) return 'csv';
+  }
+  return '';
+}
 
 function pdfAmountPaise(text) {
   const m = String(text || '').replace(/₹/g, '').trim()
@@ -27,7 +56,7 @@ function pdfPagesToLines(pages) {
   const lines = [];
   pages.forEach((page, pageIndex) => {
     const items = [...(page.items || [])]
-      .filter((it) => String(it.str || '').trim() !== '')
+      .filter((it) => sanitizeImportText(it.str).trim() !== '')
       .sort((a, b) => a.y - b.y || a.x - b.x);
     let current = null;
     for (const item of items) {
@@ -40,7 +69,7 @@ function pdfPagesToLines(pages) {
   });
   for (const line of lines) {
     line.items.sort((a, b) => a.x - b.x);
-    line.text = line.items.map((it) => String(it.str).trim()).join(' ')
+    line.text = line.items.map((it) => sanitizeImportText(it.str).trim()).join(' ')
       .replace(/\s+/g, ' ').trim();
   }
   return lines;
@@ -102,7 +131,7 @@ function parseKhatabookStatement(pages) {
   });
   const bookName = (lines[0]?.items || [])
     .filter((it) => it.x < (lines[0].width || 596) * 0.6)
-    .map((it) => String(it.str).trim()).join(' ').trim();
+    .map((it) => sanitizeImportText(it.str).trim()).join(' ').trim();
 
   const entries = [];
   const days = [];
@@ -184,7 +213,7 @@ function parseKhatabookStatement(pages) {
           note: pendingEntry.note || '' };
         const noteOnLine = line.items
           .filter((it) => it.x < (line.width || 596) * 0.205 && it.str !== 'ONLINE')
-          .map((it) => String(it.str).trim()).join(' ');
+          .map((it) => sanitizeImportText(it.str).trim()).join(' ');
         if (noteOnLine) {
           lastEntry.note = `${lastEntry.note} ${noteOnLine}`.trim();
         }
@@ -254,10 +283,10 @@ function pdfHeaderGroups(line) {
   for (const item of line.items) {
     const last = groups[groups.length - 1];
     if (last && item.x - last.right < 16) {
-      last.text += ` ${String(item.str).trim()}`;
+      last.text += ` ${sanitizeImportText(item.str).trim()}`;
       last.right = item.x + (item.width || 0);
     } else {
-      groups.push({ text: String(item.str).trim(), left: item.x,
+      groups.push({ text: sanitizeImportText(item.str).trim(), left: item.x,
         right: item.x + (item.width || 0) });
     }
   }
@@ -300,7 +329,7 @@ function parseGenericPdfTable(pages) {
       const center = item.x + (item.width || 0) / 2;
       let col = boundaries.findIndex((b) => center < b);
       if (col === -1) col = header.length - 1;
-      cells[col] = `${cells[col]} ${String(item.str).trim()}`.trim();
+      cells[col] = `${cells[col]} ${sanitizeImportText(item.str).trim()}`.trim();
     }
     const hasDate = /\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(text);
     const hasAmount = /-?[\d,]+\.\d{2}/.test(text);
@@ -319,13 +348,13 @@ function parseGenericPdfTable(pages) {
 }
 
 const pdfCsvCell = (value) => {
-  const text = String(value ?? '');
+  const text = sanitizeImportText(value);
   return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 };
 const pdfRowsToCsv = (headers, rows) =>
   [headers, ...rows].map((r) => r.map(pdfCsvCell).join(',')).join('\n');
 
-async function extractPdfPages(file) {
+async function extractPdfPages(file, onProgress) {
   if (!window.pdfjsLib) {
     await new Promise((resolve, reject) => {
       const script = document.createElement('script');
@@ -339,21 +368,33 @@ async function extractPdfPages(file) {
   window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
   const data = await file.arrayBuffer();
   const pdf = await window.pdfjsLib.getDocument({ data }).promise;
-  if (pdf.numPages > 300) {
-    throw new Error('This PDF has too many pages. Import a shorter date range (maximum 300 pages).');
+  if (pdf.numPages > PDF_IMPORT_MAX_PAGES) {
+    const total = pdf.numPages;
+    await pdf.destroy?.();
+    throw new Error(`This PDF has ${total} pages. Import up to ${PDF_IMPORT_MAX_PAGES} pages at a time — export a shorter date range and import it in parts.`);
   }
   const pages = [];
   let textChars = 0;
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 1 });
-    const content = await page.getTextContent();
-    const items = content.items.map((it) => ({
-      str: it.str, x: it.transform[4], y: viewport.height - it.transform[5],
-      width: it.width || 0,
-    }));
-    textChars += items.reduce((s, it) => s + String(it.str).trim().length, 0);
-    pages.push({ width: viewport.width, height: viewport.height, items });
+  try {
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale: 1 });
+      const content = await page.getTextContent();
+      const items = content.items.map((it) => ({
+        str: sanitizeImportText(it.str), x: it.transform[4],
+        y: viewport.height - it.transform[5], width: it.width || 0,
+      }));
+      textChars += items.reduce((s, it) => s + String(it.str).trim().length, 0);
+      pages.push({ width: viewport.width, height: viewport.height, items });
+      page.cleanup?.();
+      if (onProgress && (p === 1 || p % 10 === 0 || p === pdf.numPages)) {
+        onProgress(p, pdf.numPages);
+      }
+      // Bade full-year PDF par phone UI freeze na ho.
+      if (p % 10 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  } finally {
+    await pdf.destroy?.();
   }
   if (textChars < 50) {
     throw new Error('This looks like a scanned or photo PDF with no readable text. Scanned PDFs cannot be imported reliably — please use the original text PDF or a CSV export.');
@@ -361,8 +402,8 @@ async function extractPdfPages(file) {
   return pages;
 }
 
-async function parseCashbookPdfFile(file) {
-  const pages = await extractPdfPages(file);
+async function parseCashbookPdfFile(file, onProgress) {
+  const pages = await extractPdfPages(file, onProgress);
   const statement = parseKhatabookStatement(pages);
   if (statement) {
     const rows = statement.entries.map((e) => [e.date, e.time,
@@ -385,8 +426,8 @@ async function parseCashbookPdfFile(file) {
   };
 }
 
-async function parseSplitPdfFile(file) {
-  const pages = await extractPdfPages(file);
+async function parseSplitPdfFile(file, onProgress) {
+  const pages = await extractPdfPages(file, onProgress);
   const table = parseGenericPdfTable(pages);
   if (!table) {
     throw new Error('No readable table was found in this PDF. Try a split statement PDF or a CSV export.');
@@ -401,4 +442,5 @@ async function parseSplitPdfFile(file) {
 
 // Tests ke liye (browser me harmless).
 globalThis.__sabkaPdfImport = { parseKhatabookStatement, parseGenericPdfTable,
-  pdfPagesToLines, pdfAmountPaise, pdfRowsToCsv };
+  pdfPagesToLines, pdfAmountPaise, pdfRowsToCsv, detectImportFileKind,
+  sanitizeImportText, PDF_IMPORT_MAX_PAGES };

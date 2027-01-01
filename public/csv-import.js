@@ -15,7 +15,7 @@ function csvImportState() {
       mode: state.lists?.length ? 'existing' : 'new',
       listId: state.lists?.[0]?.id || '', newName: '', friendIds: [],
       fileName: '', csvText: '', preview: null, columnMapping: null,
-      memberMapping: {}, busy: false, error: '', success: null,
+      memberMapping: {}, busy: false, progress: '', error: '', success: null,
       source: 'csv', pdfSummary: null, pdfWarnings: [],
       defaultPayerId: '', defaultParticipantIds: null, defaultSplitType: 'equal',
       batches: null, batchesLoading: false,
@@ -285,10 +285,10 @@ function csvImportHtml() {
     <div class="datehead">2 · Upload CSV or PDF</div>
     <div class="card account-sub-card">
       <label for="csv-file">CSV or PDF file</label>
-      <input id="csv-file" type="file" accept=".csv,text/csv,.pdf,application/pdf">
+      <input id="csv-file" type="file" accept=".csv,.pdf,text/csv,application/pdf,text/plain,application/octet-stream">
       ${s.fileName ? `<p class="muted">Selected: <b>${esc(s.fileName)}</b></p>` : ''}
       <button type="button" class="btn secondary csv-preview-btn" id="csv-preview" ${s.csvText && !s.busy ? '' : 'disabled'}>
-        ${s.busy ? 'Checking file…' : 'Preview import'}
+        ${s.busy ? esc(s.progress || 'Checking file…') : 'Preview import'}
       </button>
       ${s.error ? `<p class="csv-alert" role="alert">${esc(s.error)}</p>` : ''}
     </div>
@@ -332,37 +332,34 @@ function bindCsvImport() {
     s.error = ''; s.success = null; s.preview = null;
     s.columnMapping = null; s.memberMapping = {};
     s.pdfSummary = null; s.pdfWarnings = []; s.defaultsTried = false;
-    const isPdf = /\.pdf$/i.test(chosen.name);
-    if (!isPdf && !/\.csv$/i.test(chosen.name)) {
-      s.error = 'Choose one .csv or .pdf file only.';
-      render(); return;
-    }
-    if (!isPdf && chosen.size > 1_000_000) {
-      s.error = 'CSV file is too large. Import a file up to 1 MB and 500 rows at a time.';
-      render(); return;
-    }
-    if (isPdf && chosen.size > 20_000_000) {
-      s.error = 'PDF file is too large. Import a PDF up to 20 MB at a time.';
-      render(); return;
-    }
-    s.fileName = chosen.name;
-    s.source = isPdf ? 'pdf' : 'csv';
-    s.busy = true; render();
+    s.fileName = chosen.name; s.csvText = '';
+    s.busy = true; s.progress = 'Checking file…'; render();
     try {
-      if (isPdf) {
-        const parsed = await parseSplitPdfFile(chosen);
+      const kind = await detectImportFileKind(chosen);
+      if (!kind) throw new Error('Choose one CSV or PDF file only.');
+      if (kind === 'csv' && chosen.size > 1_000_000) {
+        throw new Error('CSV file is too large. Import a file up to 1 MB and 500 rows at a time.');
+      }
+      if (kind === 'pdf' && chosen.size > 20_000_000) {
+        throw new Error('PDF file is too large. Import a PDF up to 20 MB at a time.');
+      }
+      s.source = kind;
+      if (kind === 'pdf') {
+        const parsed = await parseSplitPdfFile(chosen, (page, total) => {
+          s.progress = `Reading PDF page ${page} of ${total}…`; render();
+        });
         s.csvText = parsed.csvText;
         s.pdfSummary = parsed.summary;
         s.pdfWarnings = parsed.warnings || [];
       } else {
-        s.csvText = await chosen.text();
+        s.csvText = sanitizeImportText(await chosen.text());
       }
     } catch (e) {
       s.csvText = '';
       s.error = e.message || 'Could not read this file.';
-      s.busy = false; render(); return;
+      s.busy = false; s.progress = ''; render(); return;
     }
-    s.busy = false;
+    s.busy = false; s.progress = '';
     render();
     previewCsvImport();
   };
@@ -430,7 +427,7 @@ function cashCsvImportState() {
       mode: 'existing', bookId: '', newName: '', opening: '', friendIds: [],
       fileName: '', csvText: '', source: 'csv', pdfSummary: null,
       pdfWarnings: [], usePdfOpening: true, preview: null,
-      columnMapping: null, busy: false, error: '', success: null,
+      columnMapping: null, busy: false, progress: '', error: '', success: null,
       batches: null, batchesLoading: false, booksLoaded: false, defaultMode: 'cash',
     };
   }
@@ -686,10 +683,10 @@ function cashCsvImportHtml() {
     <div class="datehead">2 · Upload CSV or PDF</div>
     <div class="card account-sub-card">
       <label for="cash-csv-file">CSV or PDF file</label>
-      <input id="cash-csv-file" type="file" accept=".csv,text/csv,.pdf,application/pdf">
+      <input id="cash-csv-file" type="file" accept=".csv,.pdf,text/csv,application/pdf,text/plain,application/octet-stream">
       ${s.fileName ? `<p class="muted">Selected: <b>${esc(s.fileName)}</b></p>` : ''}
       <button type="button" class="btn secondary csv-preview-btn" id="cash-csv-preview" ${s.csvText && !s.busy ? '' : 'disabled'}>
-        ${s.busy ? 'Checking file…' : 'Preview import'}
+        ${s.busy ? esc(s.progress || 'Checking file…') : 'Preview import'}
       </button>
       ${s.error ? `<p class="csv-alert" role="alert">${esc(s.error)}</p>` : ''}
     </div>
@@ -733,25 +730,22 @@ function bindCashCsvImport() {
     if (!chosen) return;
     s.error = ''; s.success = null; s.preview = null;
     s.columnMapping = null; s.pdfSummary = null; s.pdfWarnings = [];
-    const isPdf = /\.pdf$/i.test(chosen.name);
-    if (!isPdf && !/\.csv$/i.test(chosen.name)) {
-      s.error = 'Choose one .csv or .pdf file only.';
-      render(); return;
-    }
-    if (!isPdf && chosen.size > 5_000_000) {
-      s.error = 'CSV file is too large. Import a file up to 5 MB and 10,000 rows at a time.';
-      render(); return;
-    }
-    if (isPdf && chosen.size > 20_000_000) {
-      s.error = 'PDF file is too large. Import a PDF up to 20 MB at a time.';
-      render(); return;
-    }
-    s.fileName = chosen.name;
-    s.source = isPdf ? 'pdf' : 'csv';
-    s.busy = true; render();
+    s.fileName = chosen.name; s.csvText = '';
+    s.busy = true; s.progress = 'Checking file…'; render();
     try {
-      if (isPdf) {
-        const parsed = await parseCashbookPdfFile(chosen);
+      const kind = await detectImportFileKind(chosen);
+      if (!kind) throw new Error('Choose one CSV or PDF file only.');
+      if (kind === 'csv' && chosen.size > 5_000_000) {
+        throw new Error('CSV file is too large. Import a file up to 5 MB and 10,000 rows at a time.');
+      }
+      if (kind === 'pdf' && chosen.size > 20_000_000) {
+        throw new Error('PDF file is too large. Import a PDF up to 20 MB at a time.');
+      }
+      s.source = kind;
+      if (kind === 'pdf') {
+        const parsed = await parseCashbookPdfFile(chosen, (page, total) => {
+          s.progress = `Reading PDF page ${page} of ${total}…`; render();
+        });
         s.csvText = parsed.csvText;
         s.pdfSummary = parsed.summary;
         s.pdfWarnings = parsed.warnings || [];
@@ -759,14 +753,14 @@ function bindCashCsvImport() {
           s.newName = parsed.summary.book_name;
         }
       } else {
-        s.csvText = await chosen.text();
+        s.csvText = sanitizeImportText(await chosen.text());
       }
     } catch (e) {
       s.csvText = '';
       s.error = e.message || 'Could not read this file.';
-      s.busy = false; render(); return;
+      s.busy = false; s.progress = ''; render(); return;
     }
-    s.busy = false;
+    s.busy = false; s.progress = '';
     render();
     previewCashCsvImport();
   };

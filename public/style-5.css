@@ -632,7 +632,7 @@ body .addbar{bottom:calc(98px + env(safe-area-inset-bottom))}
 body #toast{bottom:calc(106px + env(safe-area-inset-bottom))}
 body .cash-inout-bar,body .cash-report-download-bar{bottom:calc(90px + env(safe-area-inset-bottom))}
 
-/* ss-v1.12.72 local: report top chevron = range sheet, date row expand
+/* ss-v1.12.73 local: report top chevron = range sheet, date row expand
    entries (entry tap = edit), main default sirf aaj ki entries. */
 body .cash-day-range-meta{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:11px;
   padding:8px 11px;background:var(--field);border-radius:10px}
@@ -701,7 +701,7 @@ html[data-theme="dark"] body .cash-day-eq.net b{color:#8fc2ff}
   html:not([data-theme="light"]) body .cash-day-eq.net b{color:#8fc2ff}
 }
 
-/* ss-v1.12.72 Cashbook report day page: reference jaisa alag page */
+/* ss-v1.12.73 Cashbook report day page: reference jaisa alag page */
 .cash-daypage-sticky{top:0;background:var(--bg);padding:calc(6px + env(safe-area-inset-top)) 2px 8px}
 .cash-daypage-head{display:grid;grid-template-columns:40px 1fr 40px;align-items:center;gap:6px}
 .cash-daypage-head h1{margin:0;text-align:center;font-size:17px;font-weight:500;color:var(--ink);overflow-wrap:break-word}

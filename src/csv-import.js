@@ -114,9 +114,15 @@ function headerScore(row, aliasMap = ALIAS_TO_FIELD) {
 }
 
 export function detectCsv(text, { maxRows = CSV_IMPORT_MAX_ROWS, aliasMap = ALIAS_TO_FIELD } = {}) {
-  const src = String(text || '').replace(/^\uFEFF/, '');
-  if (!src.trim()) return { error: 'Choose a CSV file with at least one row.' };
-  if (src.includes('\0')) return { error: 'That does not look like a CSV text file.' };
+  const raw = String(text || '').replace(/^\uFEFF/, '');
+  if (!raw.trim()) return { error: 'Choose a CSV file with at least one row.' };
+  if (/%PDF-\d/.test(raw.slice(0, 1024))) {
+    return { error: 'This is a PDF file. Please choose it again so the PDF reader can open it.' };
+  }
+  // PDF text layer se kabhi NUL/control glyph note me aa jata hai; us ek
+  // character par poori file reject nahi hogi, saaf karke aage badho.
+  const src = raw.replace(/\0/g, '')
+    .replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
   let best = null;
   for (const delimiter of [',', ';', '\t']) {
     const parsed = parseDelimitedCsv(src, delimiter);
