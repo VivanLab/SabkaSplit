@@ -12,7 +12,7 @@ export const STYLE_FILES = ['style.css','style-2.css','style-3.css','style-4.css
 export const WORKER_FILES = [
   'worker.js', 'config.js', 'core.js', 'users.js', 'chat.js', 'books.js',
   'push.js', 'settlements.js', 'routes-auth.js', 'routes-account.js', 'routes-social.js',
-  'routes-cashbook.js', 'routes-lists.js', 'routes-import.js', 'csv-import.js',
+  'routes-cashbook.js', 'routes-lists.js', 'routes-import.js', 'csv-import.js', 'csv-import-auto.js',
   'money.js', 'webpush.js',
 ];
 

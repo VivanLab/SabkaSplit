@@ -379,3 +379,9 @@ html[data-theme="dark"] .csv-alert{background:#3A2A18;color:#FFD9B3;border-color
   .csv-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .csv-success-actions{grid-template-columns:1fr}
 }
+/* ss-v1.12.74 local: auto-matched import mapping stays collapsed. */
+.csv-mapping-details{margin:14px 0}
+.csv-mapping-details>summary{cursor:pointer;list-style:none;padding:12px 2px;font-weight:600;color:var(--ink)}
+.csv-mapping-details>summary::-webkit-details-marker{display:none}
+.csv-mapping-details>summary::after{content:'›';float:right;color:var(--muted);font-size:20px;line-height:1}
+.csv-mapping-details[open]>summary::after{transform:rotate(90deg)}

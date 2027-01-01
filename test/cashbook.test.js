@@ -8,7 +8,7 @@ import { readAppSource } from './source-bundle.js';
 
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql']) {
+  for (const f of ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql','0024_import_opening_balance.sql']) {
     db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
   }
   const wrap = (sql, params = []) => ({
@@ -435,7 +435,7 @@ test('cashbook speed: page-wise entries, server search/date, report aggregates',
   assert.match(app, /api\\\/cashbooks/, 'cashbook GET cacheable');
 });
 
-test('cashbook font smaller + line height lower (ss-v1.12.73 local)', () => {
+test('cashbook font smaller + line height lower (ss-v1.12.74 local)', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   // Main: entry rows 54px -> 46px, tighter gaps/padding, smaller fonts.
   assert.match(css, /body \.cash-entries\{gap:3px\}/);
@@ -558,7 +558,7 @@ test('cashbook report presets: year ranges, boundaries, selected compact sheet, 
   assert.match(text, /Rs\. 12,34,567\.89/, 'PDF long-range amount not cut');
 });
 
-test('ss-v1.12.73 report top sheet + separate day page/edit + main today-only', async () => {
+test('ss-v1.12.74 report top sheet + separate day page/edit + main today-only', async () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   // Report top chevron: range sheet, purani Opening/Closing/Entries strip nahi.
@@ -618,7 +618,7 @@ test('ss-v1.12.73 report top sheet + separate day page/edit + main today-only', 
     { method: 'DELETE', cookie: A.cookie, body: {} });
 });
 
-test('ss-v1.12.73 sheet colours light tint + dark graphite, WCAG AA', () => {
+test('ss-v1.12.74 sheet colours light tint + dark graphite, WCAG AA', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   assert.match(css, /html\[data-theme="light"\] body \.cash-day-eq\.in\{background:#e7f4ec;color:#0f5c2e\}/,
     'forced light par pale green, phone dark media override nahi');
@@ -649,7 +649,7 @@ test('ss-v1.12.73 sheet colours light tint + dark graphite, WCAG AA', () => {
     assert.ok(ratio(fg, bg) >= 4.5, `${fg} on ${bg} = ${ratio(fg, bg).toFixed(2)} AA`);
 });
 
-test('ss-v1.12.73 cash entry row default Cash in/out label hata, custom note rehta hai', () => {
+test('ss-v1.12.74 cash entry row default Cash in/out label hata, custom note rehta hai', () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   const src = readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8');
@@ -693,7 +693,7 @@ test('ss-v1.12.73 cash entry row default Cash in/out label hata, custom note reh
     'no-note row compact, blank gap nahi');
 });
 
-test('ss-v1.12.73 day page: back/range/scroll, summary sheet, add preset, pending', () => {
+test('ss-v1.12.74 day page: back/range/scroll, summary sheet, add preset, pending', () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   assert.match(app, /state\.cashReportScrollY = appScrollY\(\)/, 'report scroll save');
@@ -716,7 +716,7 @@ test('ss-v1.12.73 day page: back/range/scroll, summary sheet, add preset, pendin
   assert.match(css, /\.cash-daypage-addbar\{grid-template-columns:1fr\}/);
 });
 
-test('ss-v1.12.73 day entries: 205 entries pagination, empty day, member-only', async () => {
+test('ss-v1.12.74 day entries: 205 entries pagination, empty day, member-only', async () => {
   const created = await call('/api/cashbooks', { method: 'POST', cookie: A.cookie,
     body: { name: 'Many Entries Book', opening_balance_paise: 0 } });
   const manyId = created.data.cashbook.id;
@@ -745,7 +745,7 @@ test('ss-v1.12.73 day entries: 205 entries pagination, empty day, member-only', 
     { cookie: C.cookie })).status, 403, 'day entries member-only');
 });
 
-test('ss-v1.12.73 optimistic cash save: instant local, background sync, no reload', () => {
+test('ss-v1.12.74 optimistic cash save: instant local, background sync, no reload', () => {
   const app = readAppSource();
   // Save: queue + sheet band + render pehle, network baad me; double-tap guard.
   assert.match(app, /if \(saving\) return; \/\/ double tap = ek hi entry/);
@@ -799,7 +799,7 @@ test('ss-v1.12.73 optimistic cash save: instant local, background sync, no reloa
   assert.equal(day.running_balance_paise, 1700, 'future entry as-of me nahi');
 });
 
-test('ss-v1.12.73 cash entry delete: day-page 789 IN, totals, repeat idempotent', async () => {
+test('ss-v1.12.74 cash entry delete: day-page 789 IN, totals, repeat idempotent', async () => {
   const app = readAppSource();
   // Root cause regression: frontend me server-side uid() helper hai hi nahi;
   // delete/edit queue item banate waqt ReferenceError se chupchaap rukta tha.

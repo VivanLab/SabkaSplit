@@ -3,7 +3,9 @@
 // mapping, correction, duplicate checks and saving are validated by server.
 const CSV_FIELD_LABELS = {
   ignore: 'Ignore column', date: 'Date', description: 'Description',
-  category: 'Category', amount: 'Amount', currency: 'Currency',
+  category: 'Category', amount: 'Amount', amount_in: 'Money in amount',
+  amount_out: 'Money out amount', balance: 'Balance (check only)',
+  currency: 'Currency',
   paid_by: 'Paid by', participants: 'Participants', split_type: 'Split type',
   split_values: 'Split values (shares / percent / exact)', type: 'Type',
   from: 'From (settlement)', to: 'To (settlement)',
@@ -15,7 +17,8 @@ function csvImportState() {
       mode: state.lists?.length ? 'existing' : 'new',
       listId: state.lists?.[0]?.id || '', newName: '', friendIds: [],
       fileName: '', csvText: '', preview: null, columnMapping: null,
-      memberMapping: {}, busy: false, progress: '', error: '', success: null,
+      memberMapping: {}, busy: false, saving: false, progress: '', error: '', success: null,
+      previewError: null,
       source: 'csv', pdfSummary: null, pdfWarnings: [],
       defaultPayerId: '', defaultParticipantIds: null, defaultSplitType: 'equal',
       batches: null, batchesLoading: false,
@@ -71,9 +74,10 @@ async function previewCsvImport() {
     s.memberMapping = { ...data.preview.member_mapping };
     // File me payer/participants nahi hain to preview ke members se default
     // bhar kar ek baar dobara preview — user neeche badal sakta hai.
+    s.previewError = null;
     if (!s.defaultsTried && data.preview.members?.length
-        && data.preview.issues?.some((i) =>
-          /Paid by member is missing|No participants/.test(i.reason))) {
+        && (data.preview.needs_defaults?.payer
+          || data.preview.needs_defaults?.participants)) {
       s.defaultsTried = true;
       if (!s.defaultPayerId) s.defaultPayerId = data.preview.members[0].id;
       if (!s.defaultParticipantIds) {
@@ -84,6 +88,8 @@ async function previewCsvImport() {
     }
   } catch (e) {
     s.preview = null;
+    s.previewError = e.data?.preview || null;
+    if (s.previewError?.mapping) s.columnMapping = s.previewError.mapping;
     s.error = e.message || 'Could not preview this CSV file.';
   }
   s.busy = false;
@@ -94,7 +100,7 @@ async function saveCsvImport(btn) {
   if (!s.preview?.can_save || s.busy) return;
   const restore = setButtonBusy(btn, 'Importing…');
   if (!restore) return;
-  s.busy = true; s.error = '';
+  s.busy = true; s.saving = true; s.error = ''; render();
   try {
     const data = await api('/api/import/csv', { method: 'POST',
       timeoutMs: 180000, body: {
@@ -114,7 +120,7 @@ async function saveCsvImport(btn) {
   } catch (e) {
     s.error = e.message || 'Could not import this CSV file.';
   }
-  s.busy = false;
+  s.busy = false; s.saving = false;
   restore();
   render();
   loadCsvImportExtras();
@@ -173,20 +179,29 @@ function csvImportHtml() {
         <span><b>${esc(f.name)}</b><small>@${esc(f.username || '')}</small></span></label>`).join('')}</div>`
       : '<p class="muted">No friends yet. You can import rows for yourself only, or add friends first from Safe Chat.</p>'}
       <p class="muted">The list is created only when you confirm the import.</p>`}`;
-  const mappingHtml = p ? `
-    <div class="datehead">Column mapping</div>
+  const mp = p || s.previewError;
+  const mappingNeedsCheck = Boolean(s.previewError
+    || p?.mapping_meta?.confidence === 'review');
+  const mappingHtml = mp && !s.saving ? `
+    <details class="csv-mapping-details" ${mappingNeedsCheck ? 'open' : ''}>
+    <summary>Column mapping ${mappingNeedsCheck
+      ? '— please check' : '— matched automatically'}</summary>
     <div class="card account-sub-card">
-      <p class="muted">SabkaSplit matched these columns automatically. Change any wrong match and the preview will refresh.</p>
-      ${p.headers.map((header, i) => `
+      <p class="muted">${mappingNeedsCheck
+        ? 'Some columns could not be matched confidently. Choose the correct columns and the preview will refresh.'
+        : 'SabkaSplit matched these columns automatically. Open this only if a column looks wrong.'}</p>
+      ${mp.headers.map((header, i) => `
         <div class="csv-map-row">
           <span><b>${esc(header)}</b><small>CSV column ${i + 1}</small></span>
           <select class="csv-select" data-csv-column="${i}" aria-label="Mapping for ${esc(header)}">
             ${Object.entries(CSV_FIELD_LABELS).map(([value, label]) =>
-              `<option value="${value}" ${p.mapping[i] === value ? 'selected' : ''}>${label}</option>`).join('')}
+              `<option value="${value}" ${mp.mapping[i] === value ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
         </div>`).join('')}
-    </div>
-    <div class="datehead">Member mapping</div>
+    </div></details>
+    ${p ? `<details class="csv-mapping-details" ${p.unresolved_names.length ? 'open' : ''}>
+    <summary>Member mapping ${p.unresolved_names.length
+      ? '— please check' : '— matched automatically'}</summary>
     <div class="card account-sub-card">
       ${p.csv_names.length ? p.csv_names.map((name) => `
         <div class="csv-map-row">
@@ -199,7 +214,8 @@ function csvImportHtml() {
         </div>`).join('')
       : '<p class="muted">No member names were found in this CSV.</p>'}
       <p class="muted">Unmatched names block saving until you match them or choose “Skip rows with this name”.</p>
-    </div>
+    </div></details>
+    ${p.needs_defaults?.payer || p.needs_defaults?.participants ? `
     <div class="datehead">If Paid by / Participants are missing</div>
     <div class="card account-sub-card">
       <p class="muted">Some PDFs and CSVs do not say who paid or who shared. Choose here — these defaults are used only for rows missing that information.</p>
@@ -218,7 +234,7 @@ function csvImportHtml() {
         <option value="shares" ${s.defaultSplitType === 'shares' ? 'selected' : ''}>Shares (1 share each)</option>
         <option value="percent" ${s.defaultSplitType === 'percent' ? 'selected' : ''}>Percent (equal percent)</option>
       </select>
-    </div>` : '';
+    </div>` : ''}` : ''}` : '';
   const previewHtml = p ? `
     <div class="datehead">Preview before saving</div>
     <div class="card account-sub-card csv-preview-card">
@@ -236,17 +252,19 @@ function csvImportHtml() {
         <span>Delimiter</span><b>${esc(p.delimiter)}</b>
       </div>
       ${p.already_imported ? '<p class="csv-alert">This exact file was already imported into this list. Saving again will not duplicate it.</p>' : ''}
-      ${s.pdfWarnings.map((w) => `<p class="csv-alert">${esc(w)}</p>`).join('')}
+      ${[...new Set([...(s.pdfWarnings || []), ...(p.warnings || [])])]
+        .slice(0, 4).map((w) => `<p class="csv-alert">${esc(w)}</p>`).join('')}
       ${p.pdf_check && !p.pdf_check.ok ? p.pdf_check.mismatches.map((m) => `<p class="csv-alert">${esc(m.label)}: PDF says ${rs(m.expected_paise)}, parsed ${rs(m.actual_paise)}. Saving is blocked.</p>`).join('') : ''}
       ${p.unresolved_used_names.length ? `<p class="csv-alert">Match these members before saving: ${esc(p.unresolved_used_names.join(', '))}</p>` : ''}
       <div class="csv-balance-head"><b>Member balances after import</b><small>Positive means the member should receive money.</small></div>
       ${p.balances_after.map((b) => `<div class="csv-balance-row"><span>${esc(b.name)}</span><b class="${b.net_paise < 0 ? 'csv-negative' : ''}">${csvSigned(b.net_paise)}</b><small>${b.change_paise ? `change ${csvSigned(b.change_paise)}` : 'no change'}</small></div>`).join('')}
-      ${p.sample.length ? `<div class="csv-balance-head"><b>Corrected sample rows</b></div>
+      ${s.saving ? '<p class="csv-alert">Saving the actual file entries once… Preview sample is hidden and is not saved separately.</p>' : ''}
+      ${!s.saving && p.sample.length ? `<div class="csv-balance-head"><b>Sample entries</b><small>Preview only — not saved separately</small></div>
         ${p.sample.map((row) => `<div class="csv-sample-row"><span><b>${esc(row.description)}</b><small>${esc(row.date)} · ${esc(row.type)} · Paid by ${esc(row.paid_by || '—')} · ${esc(row.participants.join(', '))}</small></span><b>${rs(row.amount_paise)}</b></div>`).join('')}` : ''}
-      ${p.issues.length ? `<div class="csv-balance-head"><b>Duplicates, skipped rows and corrections</b></div>
+      ${!s.saving && p.issues.length ? `<div class="csv-balance-head"><b>Duplicates, skipped rows and corrections</b></div>
         ${p.issues.map((issue) => `<div class="csv-issue-row"><span class="csv-issue-kind">${esc(issue.severity)}</span><span><b>Row ${issue.row}${issue.description ? ` · ${esc(issue.description)}` : ''}</b><small>${esc(issue.reason)}</small></span></div>`).join('')}` : ''}
       <button type="button" class="btn csv-confirm" id="csv-confirm" ${p.can_save && !s.busy ? '' : 'disabled'}>
-        Confirm import · ${p.ready_count} ${p.ready_count === 1 ? 'row' : 'rows'}
+        ${s.saving ? 'Saving entries…' : `Confirm import · ${p.ready_count} ${p.ready_count === 1 ? 'row' : 'rows'}`}
       </button>
       <p class="muted">Nothing is saved until you tap Confirm import. Duplicate and skipped rows are not saved.</p>
     </div>` : '';
@@ -331,7 +349,7 @@ function bindCsvImport() {
     if (!chosen) return;
     s.error = ''; s.success = null; s.preview = null;
     s.columnMapping = null; s.memberMapping = {};
-    s.pdfSummary = null; s.pdfWarnings = []; s.defaultsTried = false;
+    s.pdfSummary = null; s.pdfWarnings = []; s.defaultsTried = false; s.previewError = null;
     s.fileName = chosen.name; s.csvText = '';
     s.busy = true; s.progress = 'Checking file…'; render();
     try {
@@ -419,15 +437,16 @@ const CASH_CSV_FIELD_LABELS = {
   note: 'Note / Description', category: 'Category', amount: 'Amount',
   cash_in: 'Cash In amount', cash_out: 'Cash Out amount',
   mode: 'Payment mode (Cash / Online)', currency: 'Currency',
-  balance: 'Balance (ignored)',
+  balance: 'Balance (check only)',
 };
 function cashCsvImportState() {
   if (!state.cashCsvImport) {
     state.cashCsvImport = {
       mode: 'existing', bookId: '', newName: '', opening: '', friendIds: [],
       fileName: '', csvText: '', source: 'csv', pdfSummary: null,
-      pdfWarnings: [], usePdfOpening: true, preview: null,
-      columnMapping: null, busy: false, progress: '', error: '', success: null,
+      pdfWarnings: [], usePdfOpening: true, preview: null, previewError: null,
+      openingAction: null,
+      columnMapping: null, busy: false, saving: false, progress: '', error: '', success: null,
       batches: null, batchesLoading: false, booksLoaded: false, defaultMode: 'cash',
     };
   }
@@ -441,9 +460,11 @@ function cashCsvImportState() {
 }
 function cashCsvTarget(s) {
   if (s.mode === 'existing') return { mode: 'existing', list_id: s.bookId };
-  const openingPaise = s.source === 'pdf' && s.usePdfOpening
-      && Number.isInteger(s.pdfSummary?.opening_balance_paise)
+  const fileOpening = Number.isInteger(s.pdfSummary?.opening_balance_paise)
     ? s.pdfSummary.opening_balance_paise
+    : s.preview?.opening_choice?.file_opening_paise;
+  const openingPaise = s.usePdfOpening && Number.isInteger(fileOpening)
+    ? fileOpening
     : Math.round((parseFloat(String(s.opening).replaceAll(',', '')) || 0) * 100);
   return { mode: 'new', name: s.newName.trim(),
     opening_balance_paise: openingPaise, friend_ids: s.friendIds };
@@ -487,11 +508,18 @@ async function previewCashCsvImport() {
         pdf_summary: s.source === 'pdf' ? s.pdfSummary : undefined,
         target: cashCsvTarget(s), column_mapping: s.columnMapping,
         default_mode: s.defaultMode || 'cash',
+        opening_action: s.openingAction || undefined,
       } });
     s.preview = data.preview;
+    s.previewError = null;
     s.columnMapping = data.preview.mapping;
+    if (!s.openingAction && data.preview.opening_choice?.selected_action) {
+      s.openingAction = data.preview.opening_choice.selected_action;
+    }
   } catch (e) {
     s.preview = null;
+    s.previewError = e.data?.preview || null;
+    if (s.previewError?.mapping) s.columnMapping = s.previewError.mapping;
     s.error = e.message || 'Could not preview this file.';
   }
   s.busy = false;
@@ -502,7 +530,7 @@ async function saveCashCsvImport(btn) {
   if (!s.preview?.can_save || s.busy) return;
   const restore = setButtonBusy(btn, 'Importing…');
   if (!restore) return;
-  s.busy = true; s.error = '';
+  s.busy = true; s.saving = true; s.error = ''; render();
   try {
     const data = await api('/api/import/cashbook-csv', {
       method: 'POST', timeoutMs: 180000, body: {
@@ -511,6 +539,7 @@ async function saveCashCsvImport(btn) {
         pdf_summary: s.source === 'pdf' ? s.pdfSummary : undefined,
         target: cashCsvTarget(s), column_mapping: s.columnMapping,
         default_mode: s.defaultMode || 'cash',
+        opening_action: s.openingAction || undefined,
       } });
     s.success = data;
     s.preview = null;
@@ -522,7 +551,7 @@ async function saveCashCsvImport(btn) {
       || 'Import did not finish. Upload the same file again to resume safely.';
     s.batches = null;
   }
-  s.busy = false;
+  s.busy = false; s.saving = false;
   restore();
   render();
   loadCashCsvImportExtras();
@@ -572,15 +601,19 @@ function cashCsvImportHtml() {
       <select id="cash-csv-book" class="csv-select">
         ${books.map((b) => `<option value="${esc(b.id)}" ${b.id === s.bookId ? 'selected' : ''}>📒 ${esc(b.name)}</option>`).join('')}
       </select>
-      <p class="muted">Entries will be added to this cashbook. Its opening balance will not be changed.</p>`
+      <p class="muted">Entries will be added to this cashbook. Opening balance changes only if you choose it in the preview for an empty cashbook.</p>`
     : `
       <label for="cash-csv-new-name">New cashbook name</label>
       <input id="cash-csv-new-name" value="${esc(s.newName)}" maxlength="80" placeholder="e.g. Shop cashbook imported">
-      ${s.source === 'pdf' && Number.isInteger(s.pdfSummary?.opening_balance_paise) ? `
+      ${Number.isInteger(s.pdfSummary?.opening_balance_paise)
+          || Number.isInteger(s.preview?.opening_choice?.file_opening_paise) ? `
       <label class="csv-friend-row"><input type="checkbox" id="cash-csv-use-pdf-opening" ${s.usePdfOpening ? 'checked' : ''}>
-        <span><b>Use PDF starting balance as opening balance</b>
-        <small>${rs(s.pdfSummary.opening_balance_paise)} (cash balance before the PDF period)</small></span></label>` : ''}
-      ${s.source === 'pdf' && s.usePdfOpening && Number.isInteger(s.pdfSummary?.opening_balance_paise) ? ''
+        <span><b>Use file starting balance as opening balance</b>
+        <small>${csvSigned(Number.isInteger(s.pdfSummary?.opening_balance_paise)
+          ? s.pdfSummary.opening_balance_paise
+          : s.preview.opening_choice.file_opening_paise)} before the file period · Total Balance = ${esc(s.pdfSummary?.balance_formula_label || s.preview.opening_choice.balance_formula_label || 'Cash + Online')}</small></span></label>` : ''}
+      ${s.usePdfOpening && (Number.isInteger(s.pdfSummary?.opening_balance_paise)
+          || Number.isInteger(s.preview?.opening_choice?.file_opening_paise)) ? ''
         : `<label for="cash-csv-opening">Opening balance (₹)</label>
       <input id="cash-csv-opening" inputmode="decimal" value="${esc(s.opening)}" placeholder="0">`}
       <div class="csv-friend-head"><b>Add friends to this cashbook</b><small>Optional. Imported entries will show you as the person who added them.</small></div>
@@ -589,19 +622,28 @@ function cashCsvImportHtml() {
         <span><b>${esc(f.name)}</b><small>@${esc(f.username || '')}</small></span></label>`).join('')}</div>`
       : '<p class="muted">No friends yet. You can import into your own cashbook and invite people later.</p>'}
       <p class="muted">The cashbook is created only when you confirm the import.</p>`}`;
-  const mappingHtml = p && s.source === 'csv' ? `
-    <div class="datehead">Column mapping</div>
+  const mp = p || s.previewError;
+  const exactStatement = s.source === 'pdf'
+    && Number.isInteger(s.pdfSummary?.entry_count);
+  const mappingNeedsCheck = Boolean(s.previewError
+    || p?.mapping_meta?.confidence === 'review');
+  const mappingHtml = mp && !exactStatement && !s.saving ? `
+    <details class="csv-mapping-details" ${mappingNeedsCheck ? 'open' : ''}>
+    <summary>Column mapping ${mappingNeedsCheck
+      ? '— please check' : '— matched automatically'}</summary>
     <div class="card account-sub-card">
-      <p class="muted">SabkaSplit matched these columns automatically. Change any wrong match and the preview will refresh. Balance columns are ignored safely.</p>
-      ${p.headers.map((header, i) => `
+      <p class="muted">${mappingNeedsCheck
+        ? 'Some columns could not be matched confidently. Choose the correct columns and the preview will refresh.'
+        : 'SabkaSplit matched these columns automatically, including the Balance column check. Open this only if a column looks wrong.'}</p>
+      ${mp.headers.map((header, i) => `
         <div class="csv-map-row">
           <span><b>${esc(header)}</b><small>CSV column ${i + 1}</small></span>
           <select class="csv-select" data-cash-csv-column="${i}" aria-label="Mapping for ${esc(header)}">
             ${Object.entries(CASH_CSV_FIELD_LABELS).map(([value, label]) =>
-              `<option value="${value}" ${p.mapping[i] === value ? 'selected' : ''}>${label}</option>`).join('')}
+              `<option value="${value}" ${mp.mapping[i] === value ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
         </div>`).join('')}
-    </div>` : '';
+    </div></details>` : '';
   const pdfCheckHtml = p?.pdf_check ? `
       <div class="csv-balance-head"><b>PDF totals check</b>
       <small>${p.pdf_check.ok
@@ -626,21 +668,30 @@ function cashCsvImportHtml() {
         <span>Net</span><b>${csvSigned(p.net_paise)}</b>
         <span>Cash IN / OUT</span><b>${rs(p.cash_in_paise)} / ${rs(p.cash_out_paise)}</b>
         <span>Online IN / OUT</span><b>${rs(p.online_in_paise)} / ${rs(p.online_out_paise)}</b>
-        <span>Balance before import</span><b>${rs(p.balance_before_paise)}</b>
-        <span>Balance after import</span><b>${rs(p.balance_after_paise)}</b>
-        <span>Cash in hand after</span><b>${rs(p.cash_after_paise)}</b>
-        <span>Online balance after</span><b>${rs(p.online_after_paise)}</b>
+        <span>Total balance before import</span><b>${csvSigned(p.balance_before_paise)}</b>
+        <span>Total balance after import</span><b>${csvSigned(p.balance_after_paise)}</b>
+        <span>Cash before → after</span><b>${csvSigned(p.cash_before_paise)} → ${csvSigned(p.cash_after_paise)}</b>
+        <span>Online before → after</span><b>${csvSigned(p.online_before_paise)} → ${csvSigned(p.online_after_paise)}</b>
       </div>
-      ${s.pdfWarnings.map((w) => `<p class="csv-alert">${esc(w)}</p>`).join('')}
+      ${p.opening_choice ? `<div class="csv-balance-head"><b>Opening balance check</b>
+        <small>File opening ${csvSigned(p.opening_choice.file_opening_paise)} · Total Balance = ${esc(p.opening_choice.balance_formula_label)}${Number.isInteger(p.opening_choice.file_closing_paise) ? ` · File closing ${csvSigned(p.opening_choice.file_closing_paise)}` : ''}${p.opening_choice.row_count ? ` · Matched ${p.opening_choice.matched_rows}/${p.opening_choice.row_count}` : ''}</small></div>
+        ${p.opening_choice.can_set_opening ? `
+        <label class="csv-friend-row"><input type="radio" name="cash-opening-action" data-cash-opening-action="set_file" ${p.opening_choice.selected_action === 'set_file' ? 'checked' : ''}>
+          <span><b>Set opening to file opening</b><small>Recommended for this empty cashbook. Undo will restore the previous opening.</small></span></label>
+        <label class="csv-friend-row"><input type="radio" name="cash-opening-action" data-cash-opening-action="keep" ${p.opening_choice.selected_action === 'keep' ? 'checked' : ''}>
+          <span><b>Import entries only</b><small>Keep current opening ${csvSigned(p.opening_choice.current_opening_paise)}.</small></span></label>` : ''}` : ''}
+      ${[...new Set([...(s.pdfWarnings || []), ...(p.warnings || [])])]
+        .slice(0, 4).map((w) => `<p class="csv-alert">${esc(w)}</p>`).join('')}
       ${pdfCheckHtml}
       ${p.already_imported ? '<p class="csv-alert">This exact file was already imported into this cashbook. Saving again will not duplicate it.</p>' : ''}
       ${p.resume_import ? '<p class="csv-alert">A previous import of this file did not finish. Confirming will resume it safely without duplicates.</p>' : ''}
-      ${p.sample.length ? `<div class="csv-balance-head"><b>Sample entries</b></div>
+      ${s.saving ? '<p class="csv-alert">Saving the actual file entries once… Preview sample is hidden and is not saved separately.</p>' : ''}
+      ${!s.saving && p.sample.length ? `<div class="csv-balance-head"><b>Sample entries</b><small>Preview only — not saved separately</small></div>
         ${p.sample.map((row) => `<div class="csv-sample-row"><span><b>${esc(row.note || (row.type === 'in' ? 'Cash in' : 'Cash out'))}</b><small>${esc(row.date)} · ${row.type.toUpperCase()} · ${esc(row.mode)}</small></span><b>${rs(row.amount_paise)}</b></div>`).join('')}` : ''}
-      ${p.issues.length ? `<div class="csv-balance-head"><b>Duplicates, skipped rows and corrections</b></div>
+      ${!s.saving && p.issues.length ? `<div class="csv-balance-head"><b>Duplicates, skipped rows and corrections</b></div>
         ${p.issues.map((issue) => `<div class="csv-issue-row"><span class="csv-issue-kind">${esc(issue.severity)}</span><span><b>Row ${issue.row}${issue.description ? ` · ${esc(issue.description)}` : ''}</b><small>${esc(issue.reason)}</small></span></div>`).join('')}` : ''}
       <button type="button" class="btn csv-confirm" id="cash-csv-confirm" ${p.can_save && !s.busy ? '' : 'disabled'}>
-        Confirm import · ${p.ready_count} ${p.ready_count === 1 ? 'entry' : 'entries'}
+        ${s.saving ? 'Saving entries…' : `Confirm import · ${p.ready_count} ${p.ready_count === 1 ? 'entry' : 'entries'}`}
       </button>
       <p class="muted">Nothing is saved until you tap Confirm import. Duplicate and skipped rows are not saved. You can undo the whole import afterwards while entries are untouched.</p>
     </div>` : '';
@@ -695,7 +746,7 @@ function cashCsvImportHtml() {
 function bindCashCsvImport() {
   const s = cashCsvImportState();
   loadCashCsvImportExtras();
-  const refresh = () => { s.preview = null; s.success = null; s.columnMapping = null;
+  const refresh = () => { s.preview = null; s.previewError = null; s.success = null; s.columnMapping = null; s.openingAction = null;
     if (s.csvText) previewCashCsvImport(); else render(); };
   document.querySelectorAll('[data-cash-csv-mode]').forEach((btn) => {
     btn.onclick = () => { s.mode = btn.dataset.cashCsvMode; refresh(); };
@@ -729,7 +780,7 @@ function bindCashCsvImport() {
     const chosen = file.files?.[0];
     if (!chosen) return;
     s.error = ''; s.success = null; s.preview = null;
-    s.columnMapping = null; s.pdfSummary = null; s.pdfWarnings = [];
+    s.columnMapping = null; s.pdfSummary = null; s.pdfWarnings = []; s.previewError = null; s.openingAction = null;
     s.fileName = chosen.name; s.csvText = '';
     s.busy = true; s.progress = 'Checking file…'; render();
     try {
@@ -749,6 +800,9 @@ function bindCashCsvImport() {
         s.csvText = parsed.csvText;
         s.pdfSummary = parsed.summary;
         s.pdfWarnings = parsed.warnings || [];
+        if (parsed.summary?.suggested_default_mode) {
+          s.defaultMode = parsed.summary.suggested_default_mode;
+        }
         if (s.mode === 'new' && !s.newName && parsed.summary?.book_name) {
           s.newName = parsed.summary.book_name;
         }
@@ -769,6 +823,12 @@ function bindCashCsvImport() {
   document.querySelectorAll('[data-cash-csv-column]').forEach((select) => {
     select.onchange = () => {
       s.columnMapping = { ...(s.columnMapping || {}), [select.dataset.cashCsvColumn]: select.value };
+      previewCashCsvImport();
+    };
+  });
+  document.querySelectorAll('[data-cash-opening-action]').forEach((radio) => {
+    radio.onchange = () => {
+      s.openingAction = radio.dataset.cashOpeningAction;
       previewCashCsvImport();
     };
   });

@@ -6,7 +6,7 @@ import worker from '../src/worker.js';
 import { normalizeCsvImport, parseCsvAmount, parseCsvDate } from '../src/csv-import.js';
 import { readAppSource } from './source-bundle.js';
 
-const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql'];
+const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql','0024_import_opening_balance.sql'];
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
   for (const f of MIGRATIONS) db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
@@ -187,4 +187,32 @@ test('csv UI markers: Settings row, sample download, mapping, preview and undo',
   const sample = readFileSync(new URL('../public/SabkaSplit-CSV-Import-Sample.csv', import.meta.url), 'utf8');
   assert.match(sample, /^Date,Type,Description,Category,Amount,Currency,Paid by,Participants,Split type,Split values,From,To/m);
   assert.match(sample, /Settlement,Settlement payment/);
+});
+
+test('ss-v1.12.74 split auto columns: fuzzy, money-out, headerless, ambiguous', () => {
+  const members = [{ id: 'a', name: 'Ashish' }, { id: 'm', name: 'Manoj' }];
+  const fuzzy = normalizeCsvImport({ csvText: [
+    'Txn Dt,Narration,Withdrawal Amt,Paid By Name,Split Among',
+    '01/01/2022,Dinner,900,Ashish,Ashish; Manoj',
+  ].join('\n'), members });
+  assert.deepEqual(fuzzy.mapping, { 0: 'date', 1: 'description',
+    2: 'amount_out', 3: 'paid_by', 4: 'participants' });
+  assert.equal(fuzzy.mapping_meta.confidence, 'high');
+  assert.equal(fuzzy.ready_count, 1);
+  assert.equal(fuzzy.needs_defaults.payer, false);
+
+  const headerless = normalizeCsvImport({ csvText: [
+    '2026-01-01,Tea,100,Ashish,Ashish; Manoj',
+    '2026-01-02,Food,200,Manoj,Ashish; Manoj',
+  ].join('\n'), members });
+  assert.deepEqual(headerless.mapping, { 0: 'date', 1: 'description',
+    2: 'amount', 3: 'paid_by', 4: 'participants' });
+  assert.equal(headerless.ready_count, 2);
+
+  const ambiguous = normalizeCsvImport({ csvText: [
+    'Date,Description,Amount,Total,Paid by,Participants',
+    '2026-01-01,Tea,100,100,Ashish,Ashish; Manoj',
+  ].join('\n'), members });
+  assert.equal(ambiguous.mapping_meta.confidence, 'review',
+    'do amount jaise columns hon to mapping khulegi');
 });

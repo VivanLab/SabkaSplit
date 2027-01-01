@@ -97,12 +97,17 @@ def main() -> int:
             }
     # Worker ab chhote ES modules me hai; src ke saare .js upload hote hain
     # taaki naya module judne par deploy script chup-chaap purana na reh jaye.
-    mods = {
-        n: base64.b64encode(
-            gzip.compress(open(os.path.join(ROOT, "src", n), "rb").read(), 9)
-        ).decode()
-        for n in sorted(os.listdir(os.path.join(ROOT, "src"))) if n.endswith(".js")
-    }
+    # Worker modules GitHub raw se fetch hote hain (hash verify ke saath):
+    # saare modules ek connector argv me bhejna limit se bahar ho gaya hai,
+    # isliye deploy se pehle GitHub push zaroori hai (large assets jaisa hi).
+    mods = {}
+    for n in sorted(os.listdir(os.path.join(ROOT, "src"))):
+        if n.endswith(".js"):
+            data = open(os.path.join(ROOT, "src", n), "rb").read()
+            mods[n] = {
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "url": "https://raw.githubusercontent.com/VivanLab/SabkaSplit/main/src/" + n,
+            }
 
     # Phase 1: manifest only.
     phase1 = """
@@ -177,7 +182,12 @@ async () => {
       run_worker_first:true}}};
   const form=new FormData();
   form.append('metadata',new Blob([JSON.stringify(metadata)],{type:'application/json'}));
-  for(const [name,gz] of Object.entries(MODS)){const raw=await gunzip(gz);
+  for(const [name,m] of Object.entries(MODS)){const r=await fetch(m.url);
+    if(!r.ok)return{stage:'fetch-module',status:r.status,file:name};
+    const raw=new Uint8Array(await r.arrayBuffer());
+    const digest=await crypto.subtle.digest('SHA-256',raw);
+    const hex=[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
+    if(hex!==m.sha256)return{stage:'module-hash-mismatch',file:name};
     form.append(name,new Blob([raw],{type:'application/javascript+module'}),name);}
   const put=await cloudflare.request({method:'PUT',
     path:`/accounts/${accountId}/workers/scripts/travel-khata`,body:form});

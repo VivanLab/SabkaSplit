@@ -1,8 +1,9 @@
-// SabkaSplit CSV import: safe parsing, column/member mapping and
-// normalisation. The server is authoritative — the browser only reads the
-// chosen .csv as text and shows this preview; save re-runs the same checks.
-// Money stays integer paise and split maths reuses src/money.js untouched.
+// Import parsing/mapping; server authoritative, money integer paise.
 import { CATEGORIES, computeBalances, computeSplits, suggestCategory } from './money.js';
+import { autoMappingFor as autoMappingWithDeps, cashModeFor, cashTypeFor,
+  groupImportIssues, headerScore as headerScoreWithDeps, parseCsvTime }
+  from './csv-import-auto.js';
+export { groupImportIssues, parseCsvTime };
 
 export const CSV_IMPORT_MAX_BYTES = 1_000_000;
 export const CSV_IMPORT_MAX_ROWS = 500;
@@ -10,12 +11,22 @@ export const CSV_IMPORT_MAX_COLUMNS = 64;
 export const CSV_SKIP_MEMBER = '__skip__';
 
 const FIELD_ALIASES = {
-  date: ['date', 'entry date', 'transaction date', 'txn date', 'day', 'dated'],
+  date: ['date', 'entry date', 'transaction date', 'txn date', 'txn dt',
+    'transaction dt', 'value date', 'posting date', 'day', 'dated'],
   description: ['description', 'desc', 'title', 'expense', 'item', 'particulars',
-    'details', 'detail', 'note', 'notes', 'name', 'expense name', 'transaction'],
+    'details', 'detail', 'note', 'notes', 'name', 'expense name', 'transaction',
+    'narration', 'remarks', 'remark', 'memo'],
   category: ['category', 'cat', 'expense category', 'group'],
-  amount: ['amount', 'cost', 'total', 'total amount', 'amount inr', 'amount rs',
-    'amount (rs)', 'amount (inr)', 'price', 'value', 'expense amount', 'sum'],
+  amount: ['amount', 'amt', 'cost', 'total', 'total amount', 'amount inr',
+    'amount rs', 'amount (rs)', 'amount (inr)', 'price', 'value',
+    'expense amount', 'sum', 'txn amount', 'transaction amount'],
+  amount_in: ['amount in', 'cash in', 'credit', 'credit amount', 'deposit',
+    'deposit amt', 'deposit amount', 'money in', 'received amount'],
+  amount_out: ['amount out', 'cash out', 'debit', 'debit amount',
+    'withdrawal', 'withdrawal amt', 'withdrawal amount', 'money out',
+    'paid amount'],
+  balance: ['balance', 'running balance', 'closing balance',
+    'available balance', 'balance amount'],
   currency: ['currency', 'curr', 'currency code'],
   paid_by: ['paid by', 'payer', 'paidby', 'who paid', 'spender', 'paid',
     'received by', 'paid by name'],
@@ -35,9 +46,9 @@ for (const [field, aliases] of Object.entries(FIELD_ALIASES)) {
   for (const alias of aliases) if (!ALIAS_TO_FIELD.has(alias)) ALIAS_TO_FIELD.set(alias, field);
 }
 export const CSV_IMPORT_FIELDS = [
-  'ignore', 'date', 'description', 'category', 'amount', 'currency', 'paid_by',
-  'participants', 'split_type', 'split_values', 'type', 'from', 'to',
-  'member_balance',
+  'ignore', 'date', 'description', 'category', 'amount', 'amount_in',
+  'amount_out', 'balance', 'currency', 'paid_by', 'participants',
+  'split_type', 'split_values', 'type', 'from', 'to', 'member_balance',
 ];
 
 const CATEGORY_ALIASES = new Map(Object.entries({
@@ -75,6 +86,8 @@ export function cleanCsvText(value, max = 200) {
 
 const headerKey = (value) => normalizeCsvName(
   String(value || '').replace(/\((?:inr|rs\.?|₹)\)/gi, ' '));
+const headerScore = (row, aliasMap = ALIAS_TO_FIELD) =>
+  headerScoreWithDeps(row, aliasMap, { headerKey });
 
 export function parseDelimitedCsv(text, delimiter) {
   const rows = [];
@@ -101,16 +114,6 @@ export function parseDelimitedCsv(text, delimiter) {
   if (quoted) return { error: 'The CSV has an unfinished quoted field. Please check the file and try again.' };
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
   return { rows };
-}
-
-function headerScore(row, aliasMap = ALIAS_TO_FIELD) {
-  let score = 0;
-  const seen = new Set();
-  for (const cell of row) {
-    const field = aliasMap.get(headerKey(cell));
-    if (field && !seen.has(field)) { score += field === 'amount' || field === 'date' ? 4 : 3; seen.add(field); }
-  }
-  return score;
 }
 
 export function detectCsv(text, { maxRows = CSV_IMPORT_MAX_ROWS, aliasMap = ALIAS_TO_FIELD } = {}) {
@@ -145,7 +148,16 @@ export function detectCsv(text, { maxRows = CSV_IMPORT_MAX_ROWS, aliasMap = ALIA
     .filter((r) => r.cells.some((c) => String(c).trim() !== ''));
   let headerAt = -1, bestScore = 0;
   for (let i = 0; i < Math.min(nonBlank.length, 20); i++) {
-    const score = headerScore(nonBlank[i].cells, aliasMap);
+    const cells = nonBlank[i].cells;
+    const hasDateOrAmount = cells.some((c) => {
+      const v = String(c).trim();
+      return v && (!parseCsvDate(v).error || !parseCsvAmount(v).error);
+    });
+    // Headerless data row me date/amount hota hai. Sirf IN/OUT/Cash jaisi
+    // values par header reject nahi hoga, kyunki Cash In / Debit / Credit
+    // asal header bhi hote hain.
+    if (hasDateOrAmount) continue;
+    const score = headerScore(cells, aliasMap);
     if (score > bestScore) { bestScore = score; headerAt = i; }
   }
   const hasHeader = headerAt >= 0 && bestScore >= 6;
@@ -257,32 +269,45 @@ function parseValueSpec(value) {
   return { entries: [], aligned };
 }
 
-function autoColumnMapping(headers, hasHeader) {
-  const mapping = {};
-  const used = new Set();
-  headers.forEach((header, i) => {
-    const field = hasHeader ? ALIAS_TO_FIELD.get(headerKey(header)) : null;
-    if (field && !used.has(field)) { mapping[i] = field; used.add(field); }
-    else mapping[i] = 'ignore';
-  });
-  if (!hasHeader) {
-    // Common headerless shape: Date, Description, Amount, Paid by, Participants.
-    ['date', 'description', 'amount', 'paid_by', 'participants'].forEach((field, i) => {
-      if (i < headers.length) mapping[i] = field;
-    });
-    return mapping;
-  }
-  const fields = new Set(Object.values(mapping));
-  const unmapped = headers.map((h, i) => i).filter((i) => mapping[i] === 'ignore');
-  // Splitwise-style: core columns first, then one net-balance column per
-  // member. Only auto-choose this when at least two member columns remain.
-  if (fields.has('date') && fields.has('description') && fields.has('amount')
-      && unmapped.length >= 2) {
-    for (const i of unmapped) mapping[i] = 'member_balance';
-  }
-  return mapping;
+function autoDeps() {
+  return { headerKey, normalizeName: normalizeCsvName,
+    parseDate: parseCsvDate, parseAmount: parseCsvAmount,
+    parseTime: parseCsvTime, typeFor: cashTypeFor, modeFor: cashModeFor };
 }
-
+const autoMappingFor = (opts) => autoMappingWithDeps(opts);
+function autoColumnMapping(headers, hasHeader, dataRows = []) {
+  const result = autoMappingFor({ headers, dataRows, hasHeader,
+    aliasMap: ALIAS_TO_FIELD, deps: autoDeps(),
+    fields: CSV_IMPORT_FIELDS.filter((f) => f !== 'ignore'
+      && f !== 'member_balance'),
+    required: ['date'] });
+  const { mapping } = result;
+  const fields = new Set(Object.values(mapping));
+  if (!fields.has('amount') && !fields.has('amount_in')
+      && !fields.has('amount_out')) {
+    result.meta.confidence = 'review';
+    result.meta.missing_fields.push('amount');
+    result.meta.ambiguous_fields.push('amount');
+  }
+  const unmapped = headers.map((h, i) => i)
+    .filter((i) => mapping[i] === 'ignore');
+  // Splitwise-style: core columns first, then one net-balance column per
+  // member. Sirf numeric unmapped columns; Balance column member nahi hai.
+  if (hasHeader && fields.has('date') && fields.has('description')
+      && fields.has('amount') && unmapped.length >= 2) {
+    const numeric = unmapped.filter((i) => {
+      const values = dataRows.slice(0, 250)
+        .map((r) => String(r.cells[i] ?? '').trim()).filter(Boolean);
+      return values.length
+        && values.filter((v) => !parseCsvAmount(v).error).length
+          / values.length >= 0.6;
+    });
+    if (numeric.length >= 2 && numeric.length === unmapped.length) {
+      for (const i of numeric) mapping[i] = 'member_balance';
+    }
+  }
+  return result;
+}
 function categoryFor(rawCategory, description) {
   const raw = cleanCsvText(rawCategory, 80);
   if (raw) {
@@ -379,7 +404,8 @@ export function normalizeCsvImport({
   const detected = detectCsv(csvText);
   if (detected.error) return { error: detected.error };
   const { headers, dataRows, titleRows, hasHeader, delimiter } = detected;
-  const autoMapping = autoColumnMapping(headers, hasHeader);
+  const auto = autoColumnMapping(headers, hasHeader, dataRows);
+  const autoMapping = auto.mapping;
   const mapping = {};
   const usedFields = new Set();
   const warnings = [];
@@ -387,7 +413,10 @@ export function normalizeCsvImport({
     let field = columnMapping?.[i] ?? columnMapping?.[String(i)] ?? autoMapping[i];
     if (!CSV_IMPORT_FIELDS.includes(field)) field = 'ignore';
     if (field !== 'ignore' && field !== 'member_balance' && usedFields.has(field)) {
-      warnings.push(`Column “${headers[i]}” was ignored because another column already provides ${field.replaceAll('_', ' ')}.`);
+      const label = field.replaceAll('_', ' ');
+      if (!warnings.some((w) => w.includes(`already provides ${label}`))) {
+        warnings.push(`Extra ${label} columns were ignored because one column already provides ${label}.`);
+      }
       field = 'ignore';
     }
     if (field !== 'ignore' && field !== 'member_balance') usedFields.add(field);
@@ -400,11 +429,12 @@ export function normalizeCsvImport({
   const format = memberBalanceCols.length >= 2
     ? 'Splitwise-style member balances'
     : hasHeader ? 'Generic CSV' : 'Generic CSV (no header row)';
-  if (!('amount' in fieldIndex)) {
-    return { error: 'No amount column was found. Choose the amount column in Column mapping.', headers, mapping, format };
+  if (!('amount' in fieldIndex) && !('amount_in' in fieldIndex)
+      && !('amount_out' in fieldIndex)) {
+    return { error: 'Columns could not be matched automatically. Choose the amount column below.', headers, mapping, format, mapping_meta: auto.meta };
   }
   if (!('date' in fieldIndex)) {
-    return { error: 'No date column was found. Choose the date column in Column mapping.', headers, mapping, format };
+    return { error: 'Columns could not be matched automatically. Choose the date column below.', headers, mapping, format, mapping_meta: auto.meta };
   }
 
   const memberById = new Map(members.map((m) => [m.id, m]));
@@ -464,7 +494,7 @@ export function normalizeCsvImport({
   const dates = [];
   const sample = [];
   const addIssue = (row, severity, reason, description = '') => {
-    if (issues.length < 80) issues.push({ row, severity, reason, description: cleanCsvText(description, 100) });
+    if (issues.length < 2000) issues.push({ row, severity, reason, description: cleanCsvText(description, 100) });
   };
   for (const row of titleRows) {
     addIssue(row.sourceRow, 'skipped', 'Title row before the CSV header was skipped');
@@ -510,7 +540,10 @@ export function normalizeCsvImport({
     const descriptionRaw = valueOf(row, 'description');
     const description = cleanCsvText(descriptionRaw, 200);
     const rawCategory = valueOf(row, 'category');
-    const amountText = valueOf(row, 'amount');
+    const amountInText = valueOf(row, 'amount_in').trim();
+    const amountOutText = valueOf(row, 'amount_out').trim();
+    const amountText = valueOf(row, 'amount').trim()
+      || amountInText || amountOutText;
     const dateText = valueOf(row, 'date');
     const isSummary = /^(total|grand total|balance|closing balance|opening balance|summary)\b/i
       .test(description) && (!dateText.trim() || !valueOf(row, 'paid_by').trim());
@@ -536,7 +569,17 @@ export function normalizeCsvImport({
     if (parsedAmount.paise === 0) {
       skippedCount++; addIssue(row.sourceRow, 'skipped', 'Zero-amount row was skipped', description); continue;
     }
-    const type = typeFor(valueOf(row, 'type'), rawCategory, description);
+    let type = typeFor(valueOf(row, 'type'), rawCategory, description);
+    if (amountInText && amountOutText
+        && parseCsvAmount(amountInText).paise
+        && parseCsvAmount(amountOutText).paise) {
+      skippedCount++;
+      addIssue(row.sourceRow, 'error',
+        'Both money-in and money-out columns have amounts in this row. Split it into two rows.', description);
+      continue;
+    }
+    if (!valueOf(row, 'type').trim() && amountInText && !amountOutText) type = 'income';
+    if (!valueOf(row, 'type').trim() && amountOutText && !amountInText) type = 'expense';
     if (!type) {
       skippedCount++;
       addIssue(row.sourceRow, 'error', `Type “${cleanCsvText(valueOf(row, 'type'), 40)}” is not supported`, description);
@@ -840,7 +883,14 @@ export function normalizeCsvImport({
     date_from: dates.length ? [...dates].sort()[0] : null,
     date_to: dates.length ? [...dates].sort().at(-1) : null,
     balances_after: balancesAfter,
-    sample, issues, warnings,
+    sample, issues: groupImportIssues(issues), warnings,
+    mapping_meta: auto.meta,
+    needs_defaults: {
+      payer: !('paid_by' in fieldIndex) && !('from' in fieldIndex)
+        && memberBalanceCols.length < 2,
+      participants: !('participants' in fieldIndex) && !('to' in fieldIndex)
+        && !('split_values' in fieldIndex) && memberBalanceCols.length < 2,
+    },
     already_imported: alreadyImported,
     can_save: canSave,
     rows: ready,
@@ -855,7 +905,8 @@ export const CASH_CSV_IMPORT_MAX_BYTES = 5_000_000;
 export const CASH_CSV_IMPORT_MAX_ROWS = 10_000;
 
 const CASH_FIELD_ALIASES = {
-  date: ['date', 'entry date', 'transaction date', 'txn date', 'day', 'dated'],
+  date: ['date', 'entry date', 'transaction date', 'txn date', 'txn dt',
+    'transaction dt', 'value date', 'posting date', 'day', 'dated'],
   time: ['time', 'entry time', 'transaction time', 'txn time'],
   type: ['type', 'transaction type', 'entry type', 'in out', 'in/out',
     'cash in out', 'dr cr', 'credit debit'],
@@ -863,17 +914,20 @@ const CASH_FIELD_ALIASES = {
     'particulars', 'remark', 'remarks', 'narration', 'title', 'name',
     'entry', 'transaction'],
   category: ['category', 'cat', 'group', 'head'],
-  amount: ['amount', 'total', 'total amount', 'amount inr', 'amount rs',
-    'value', 'net amount', 'sum', 'entry amount'],
-  cash_in: ['cash in', 'in', 'credit', 'credit amount', 'amount in',
-    'inflow', 'received', 'income', 'receipt', 'deposit', 'jama'],
-  cash_out: ['cash out', 'out', 'debit', 'debit amount', 'amount out',
-    'outflow', 'paid', 'expense', 'payment', 'withdrawal', 'kharch'],
+  amount: ['amount', 'amt', 'total', 'total amount', 'amount inr',
+    'amount rs', 'value', 'net amount', 'sum', 'entry amount',
+    'txn amount', 'transaction amount'],
+  cash_in: ['cash in', 'in', 'credit', 'credit amount', 'credit amt',
+    'amount in', 'inflow', 'received', 'income', 'receipt', 'deposit',
+    'deposit amt', 'deposit amount', 'money in', 'jama'],
+  cash_out: ['cash out', 'out', 'debit', 'debit amount', 'debit amt',
+    'amount out', 'outflow', 'paid', 'expense', 'payment', 'withdrawal',
+    'withdrawal amt', 'withdrawal amount', 'money out', 'kharch'],
   mode: ['payment mode', 'mode', 'payment method', 'method', 'paid via',
     'payment type', 'account type', 'cash online'],
   currency: ['currency', 'curr', 'currency code'],
   balance: ['balance', 'running balance', 'closing balance',
-    'balance amount', 'available balance'],
+    'balance amount', 'available balance', 'closing bal', 'bal'],
 };
 const CASH_ALIAS_TO_FIELD = new Map();
 for (const [field, aliases] of Object.entries(CASH_FIELD_ALIASES)) {
@@ -891,61 +945,20 @@ export const cashImportSignature = (e) => JSON.stringify([
   normalizeCsvName(e.note || ''),
 ]);
 
-function cashTypeFor(raw) {
-  const text = normalizeCsvName(raw);
-  if (!text) return null;
-  if (['in', 'cash in', 'credit', 'cr', 'income', 'received', 'receipt',
-    'deposit', 'jama', 'plus'].includes(text)) return 'in';
-  if (['out', 'cash out', 'debit', 'dr', 'expense', 'paid', 'payment',
-    'withdrawal', 'kharch', 'minus'].includes(text)) return 'out';
-  return undefined; // unknown value
-}
-function cashModeFor(raw) {
-  const text = normalizeCsvName(raw);
-  if (!text) return null;
-  if (text === 'cash' || text === 'offline') return 'cash';
-  if (['online', 'upi', 'bank', 'bank transfer', 'neft', 'imps', 'rtgs',
-    'card', 'credit card', 'debit card', 'cheque', 'check', 'wallet',
-    'paytm', 'phonepe', 'gpay', 'google pay', 'net banking', 'netbanking']
-    .includes(text)) return 'online';
-  if (/\b(upi|bank|online|card|cheque|wallet)\b/.test(text)) return 'online';
-  if (/\bcash\b/.test(text)) return 'cash';
-  return undefined;
-}
-// "10:30 AM" / "22:15" / "10:30:45" -> minutes-of-day, warna null.
-export function parseCsvTime(value) {
-  const text = String(value ?? '').trim();
-  if (!text) return null;
-  const m = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$/);
-  if (!m) return undefined;
-  let hour = +m[1];
-  const minute = +m[2], second = +(m[3] || 0);
-  if (minute > 59 || second > 59) return undefined;
-  if (m[4]) {
-    if (hour < 1 || hour > 12) return undefined;
-    if (/pm/i.test(m[4]) && hour !== 12) hour += 12;
-    if (/am/i.test(m[4]) && hour === 12) hour = 0;
-  } else if (hour > 23) return undefined;
-  return hour * 3600 + minute * 60 + second;
-}
-
-function autoCashColumnMapping(headers, hasHeader) {
-  const mapping = {};
-  const used = new Set();
-  headers.forEach((header, i) => {
-    const field = hasHeader ? CASH_ALIAS_TO_FIELD.get(headerKey(header)) : null;
-    if (field && !used.has(field)) { mapping[i] = field; used.add(field); }
-    else mapping[i] = 'ignore';
-  });
-  if (!hasHeader) {
-    // Aam headerless shape: Date, Note, Type, Amount, Mode.
-    ['date', 'note', 'type', 'amount', 'mode'].forEach((field, i) => {
-      if (i < headers.length) mapping[i] = field;
-    });
+function autoCashColumnMapping(headers, hasHeader, dataRows = []) {
+  const result = autoMappingFor({ headers, dataRows, hasHeader,
+    aliasMap: CASH_ALIAS_TO_FIELD, deps: autoDeps(),
+    fields: CASH_CSV_IMPORT_FIELDS.filter((f) => f !== 'ignore'),
+    required: ['date'] });
+  const fields = new Set(Object.values(result.mapping));
+  if (!fields.has('amount') && !fields.has('cash_in')
+      && !fields.has('cash_out')) {
+    result.meta.confidence = 'review';
+    result.meta.missing_fields.push('amount');
+    result.meta.ambiguous_fields.push('amount');
   }
-  return mapping;
+  return result;
 }
-
 // Tabular rows -> cash entries. CSV aur (aage) PDF dono isi core ko feed
 // karenge, isliye detected table alag parameter hai.
 export function normalizeCashTable({
@@ -954,7 +967,8 @@ export function normalizeCashTable({
   balanceBeforePaise = 0, cashBeforePaise = 0, onlineBeforePaise = 0,
   alreadyImported = false, resumeImport = false, defaultMode = 'cash',
 } = {}) {
-  const autoMapping = autoCashColumnMapping(headers, hasHeader);
+  const auto = autoCashColumnMapping(headers, hasHeader, dataRows);
+  const autoMapping = auto.mapping;
   const mapping = {};
   const usedFields = new Set();
   const warnings = [];
@@ -962,7 +976,10 @@ export function normalizeCashTable({
     let field = columnMapping?.[i] ?? columnMapping?.[String(i)] ?? autoMapping[i];
     if (!CASH_CSV_IMPORT_FIELDS.includes(field)) field = 'ignore';
     if (field !== 'ignore' && usedFields.has(field)) {
-      warnings.push(`Column “${headers[i]}” was ignored because another column already provides ${field.replaceAll('_', ' ')}.`);
+      const label = field.replaceAll('_', ' ');
+      if (!warnings.some((w) => w.includes(`already provides ${label}`))) {
+        warnings.push(`Extra ${label} columns were ignored because one column already provides ${label}.`);
+      }
       field = 'ignore';
     }
     if (field !== 'ignore') usedFields.add(field);
@@ -974,10 +991,10 @@ export function normalizeCashTable({
     ? 'Cash In / Cash Out columns'
     : hasHeader ? 'Generic cashbook CSV' : 'Generic cashbook CSV (no header row)';
   if (!('date' in fieldIndex)) {
-    return { error: 'No date column was found. Choose the date column in Column mapping.', headers, mapping, format };
+    return { error: 'Columns could not be matched automatically. Choose the date column below.', headers, mapping, format, mapping_meta: auto.meta };
   }
   if (!('amount' in fieldIndex) && !('cash_in' in fieldIndex) && !('cash_out' in fieldIndex)) {
-    return { error: 'No amount column was found. Choose Amount, Cash In or Cash Out in Column mapping.', headers, mapping, format };
+    return { error: 'Columns could not be matched automatically. Choose Amount, Cash In or Cash Out below.', headers, mapping, format, mapping_meta: auto.meta };
   }
   const valueOf = (row, field) =>
     field in fieldIndex ? String(row.cells[fieldIndex[field]] ?? '') : '';
@@ -992,8 +1009,10 @@ export function normalizeCashTable({
   let onlineIn = 0, onlineOut = 0;
   const dates = [];
   const sample = [];
+  const balanceObservations = [];
+  let explicitOpeningPaise = null;
   const addIssue = (row, severity, reason, description = '') => {
-    if (issues.length < 80) {
+    if (issues.length < 2000) {
       issues.push({ row, severity, reason, description: cleanCsvText(description, 100) });
     }
   };
@@ -1011,6 +1030,14 @@ export function normalizeCashTable({
     const isSummary = /^(total|grand total|balance|closing balance|opening balance|summary)\b/i
       .test(note) && !dateText;
     if (isSummary) {
+      if (/opening balance/i.test(note)) {
+        const openingText = valueOf(row, 'balance').trim()
+          || valueOf(row, 'amount').trim() || valueOf(row, 'cash_in').trim();
+        const openingParsed = openingText ? parseCsvAmount(openingText) : null;
+        if (openingParsed && !openingParsed.error) {
+          explicitOpeningPaise = openingParsed.paise;
+        }
+      }
       skippedCount++;
       addIssue(row.sourceRow, 'skipped', 'Summary/total row was skipped', note);
       continue;
@@ -1116,6 +1143,18 @@ export function normalizeCashTable({
     parsedCount++;
     if (type === 'in') { parsedIn += amountPaise; if (mode === 'cash') parsedCashIn += amountPaise; else parsedOnlineIn += amountPaise; }
     else { parsedOut += amountPaise; if (mode === 'cash') parsedCashOut += amountPaise; else parsedOnlineOut += amountPaise; }
+    if ('balance' in fieldIndex && valueOf(row, 'balance').trim()) {
+      const balanceParsed = parseCsvAmount(valueOf(row, 'balance'));
+      if (!balanceParsed.error) {
+        balanceObservations.push({
+          balance_paise: balanceParsed.paise,
+          cash_net_paise: parsedCashIn - parsedCashOut,
+          online_net_paise: parsedOnlineIn - parsedOnlineOut,
+          total_net_paise: parsedIn - parsedOut,
+          row: row.sourceRow,
+        });
+      }
+    }
     // Ek jaisi legit entries (roz ki chai ₹100) repeat ho sakti hain, isliye
     // duplicate count-based hai: file ki n-th copy tabhi duplicate hai jab
     // book me pehle se utni copies maujood hon.
@@ -1141,6 +1180,45 @@ export function normalizeCashTable({
   }
 
   const netPaise = totalIn - totalOut;
+  let fileBalanceCheck = null;
+  if (balanceObservations.length) {
+    const candidates = [
+      ['total', 'Cash + Online', 'total_net_paise'],
+      ['cash', 'Cash only', 'cash_net_paise'],
+      ['online', 'Online only', 'online_net_paise'],
+    ].map(([name, label, key], order) => {
+      const counts = new Map();
+      for (const obs of balanceObservations) {
+        const offset = obs.balance_paise - obs[key];
+        counts.set(offset, (counts.get(offset) || 0) + 1);
+      }
+      const [opening, matched] = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1]
+          || (explicitOpeningPaise !== null && a[0] === explicitOpeningPaise ? -1 : 0)
+          || (explicitOpeningPaise !== null && b[0] === explicitOpeningPaise ? 1 : 0))[0];
+      return { name, label, order, opening, matched };
+    }).sort((a, b) => b.matched - a.matched || a.order - b.order);
+    const best = candidates[0];
+    fileBalanceCheck = {
+      opening_balance_paise: best.opening,
+      closing_balance_paise: balanceObservations.at(-1).balance_paise,
+      balance_formula: best.name,
+      balance_formula_label: best.label,
+      matched_rows: best.matched,
+      row_count: balanceObservations.length,
+    };
+    if (best.matched < balanceObservations.length) {
+      warnings.push(`Balance column (${best.label}) matched on ${best.matched} `
+        + `of ${balanceObservations.length} rows; the rest differ.`);
+    }
+  } else if (explicitOpeningPaise !== null) {
+    fileBalanceCheck = {
+      opening_balance_paise: explicitOpeningPaise,
+      closing_balance_paise: explicitOpeningPaise + parsedIn - parsedOut,
+      balance_formula: 'total', balance_formula_label: 'Cash + Online',
+      matched_rows: 0, row_count: 0,
+    };
+  }
   return {
     format,
     delimiter: delimiter === '\t' ? 'tab' : delimiter === ';' ? 'semicolon' : 'comma',
@@ -1169,7 +1247,9 @@ export function normalizeCashTable({
     online_after_paise: onlineBeforePaise + onlineIn - onlineOut,
     date_from: dates.length ? [...dates].sort()[0] : null,
     date_to: dates.length ? [...dates].sort().at(-1) : null,
-    sample, issues, warnings,
+    sample, issues: groupImportIssues(issues), warnings,
+    mapping_meta: auto.meta,
+    file_balance_check: fileBalanceCheck,
     already_imported: alreadyImported,
     resume_import: resumeImport,
     can_save: ready.length > 0 && !alreadyImported,

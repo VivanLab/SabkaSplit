@@ -12,7 +12,7 @@ require('../public/pdf-import.js');
 const { parseKhatabookStatement, parseGenericPdfTable, detectImportFileKind,
   sanitizeImportText, pdfRowsToCsv, PDF_IMPORT_MAX_PAGES } = globalThis.__sabkaPdfImport;
 
-const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql'];
+const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql','0024_import_opening_balance.sql'];
 function makeEnv() {
   const db = new DatabaseSync(':memory:');
   for (const f of MIGRATIONS) db.exec(readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'));
@@ -342,7 +342,7 @@ test('import UI markers: separate names, subtitles, samples, scanned message', (
     'Download sample Split CSV', 'Download sample Cashbook CSV',
     '/SabkaSplit-Cashbook-CSV-Import-Sample.csv',
     'Scanned or photo PDFs cannot be read reliably',
-    'Use PDF starting balance as opening balance',
+    'Use file starting balance as opening balance',
     'If Paid by / Participants are missing',
     'Recent cashbook imports', 'maximum 10,000 rows',
     'pdfjs-dist@3.11.174']) {
@@ -487,4 +487,149 @@ test('pdf full-year synthetic: 365 days, 8395 entries, many pages reconcile', ()
   assert.equal(preview.total_in_paise, totalIn);
   assert.equal(preview.total_out_paise, totalOut);
   assert.ok(Date.now() - started < 10000, 'full-year parse phone par atakna nahi chahiye');
+});
+
+test('ss-v1.12.74 pdf auto-adapt: opening offset + Cash+Online Total Balance', () => {
+  const rsText = (paise) => `₹${(paise / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: 2 })}`;
+  const opening = 4331800; // ₹43,318 offset, screenshot jaisa case
+  const days = [
+    { label: '01 Jan', date: '2022-01-01', inPaise: 100000, outPaise: 30000,
+      entries: [
+        { time: '10:00AM', type: 'in', mode: 'cash', amount: 100000, note: 'sale' },
+        { time: '11:00AM', type: 'out', mode: 'online', amount: 30000, note: 'upi rent' },
+      ] },
+    { label: '02 Jan', date: '2022-01-02', inPaise: 0, outPaise: 30000,
+      entries: [
+        { time: '10:00AM', type: 'out', mode: 'cash', amount: 20000, note: 'tea' },
+        { time: '11:00AM', type: 'out', mode: 'online', amount: 10000, note: 'bank fee' },
+      ] },
+    { label: '03 Jan', date: '2022-01-03', inPaise: 50000, outPaise: 0,
+      entries: [
+        { time: '10:00AM', type: 'in', mode: 'cash', amount: 50000, note: 'fees' },
+      ] },
+  ];
+  let running = opening;
+  const lines = [
+    [['Test Shop', 60, 70]],
+    [['Cashbook Statement', 230, 130]],
+    [['01 Jan 2022 - 03 Jan 2022 (Date Range)', 180, 230]],
+    [['Total IN (+)', 60, 70], ['Total OUT (-)', 230, 80], ['Net Balance', 400, 80]],
+    [[rsText(150000), 60, 80], [rsText(60000), 230, 80], [`${rsText(90000)} Cr`, 400, 90]],
+    [[`Cash : ${rsText(150000)}`, 60, 120], [`Cash : ${rsText(20000)}`, 230, 120],
+      [`Total balance on 31 Dec '21: ${rsText(0)}`, 400, 170]],
+    [[`Online : ${rsText(0)}`, 60, 130], [`Online : ${rsText(40000)}`, 230, 130],
+      [`Total balance on 03 Jan '22: ${rsText(opening + 90000)}`, 400, 170]],
+    [['Date', 30, 35], ['Total IN', 170, 55], ['Total OUT', 280, 60],
+      ['Daily Balance', 380, 80], ['Total Balance', 490, 80]],
+  ];
+  for (const day of days) {
+    running += day.inPaise - day.outPaise;
+    lines.push([[day.label, 30, 50]]);
+    lines.push([[rsText(day.inPaise), 170, 70], [rsText(day.outPaise), 280, 70],
+      [rsText(day.inPaise - day.outPaise), 390, 70], [rsText(running), 500, 80]]);
+    lines.push([[`${day.entries.length} Entries`, 30, 55]]);
+    for (const entry of day.entries) {
+      lines.push([[entry.time, 30, 55]]);
+      const amountLine = [[rsText(entry.amount),
+        entry.type === 'in' ? 170 : 280, 60]];
+      if (entry.mode === 'online') amountLine.unshift(['ONLINE', 38, 35]);
+      lines.push(amountLine);
+      lines.push([[entry.note, 30, 80]]);
+    }
+  }
+  const parsed = parseKhatabookStatement([{ width: 596, height: 842,
+    items: lines.flatMap((parts, i) => lineItems(30 + i * 16, parts)) }]);
+  assert.ok(parsed);
+  assert.equal(parsed.summary.balance_formula, 'total');
+  assert.equal(parsed.summary.balance_formula_label, 'Cash + Online');
+  assert.equal(parsed.summary.opening_balance_paise, opening,
+    'summary opening galat ho to daily column se offset infer');
+  assert.equal(parsed.summary.closing_balance_paise, opening + 90000);
+  assert.equal(parsed.summary.balance_matched_days, 3);
+  assert.ok(parsed.warnings.length <= 2, 'warnings flood nahi');
+  assert.match(parsed.warnings.join(' '), /different opening offsets/);
+});
+
+test('ss-v1.12.74 generic columns auto-map + balance opening inference', () => {
+  const cash = normalizeCashCsvImport({ csvText: [
+    'Txn Dt,Narration,Withdrawal Amt,Deposit Amt,Closing Balance',
+    '01/01/2022,Sale,,1000,44318',
+    '02/01/2022,UPI rent,200,,44118',
+    '03/01/2022,Fees,,500,44618',
+  ].join('\n'), defaultMode: 'online' });
+  assert.deepEqual(cash.mapping, { 0: 'date', 1: 'note', 2: 'cash_out',
+    3: 'cash_in', 4: 'balance' });
+  assert.equal(cash.mapping_meta.confidence, 'high');
+  assert.equal(cash.file_balance_check.opening_balance_paise, 4331800);
+  assert.equal(cash.file_balance_check.balance_formula, 'total');
+  assert.equal(cash.online_after_paise, 130000);
+
+  const headerless = normalizeCashCsvImport({ csvText: [
+    '100,2026-01-01,Tea sale,IN,Cash',
+    '50,2026-01-02,Rent,OUT,Online',
+  ].join('\n') });
+  assert.deepEqual(headerless.mapping, { 0: 'amount', 1: 'date', 2: 'note',
+    3: 'type', 4: 'mode' });
+  assert.equal(headerless.ready_count, 2);
+
+  const manyDuplicates = normalizeCashCsvImport({
+    csvText: ['Date,Type,Note,Amount,Payment mode',
+      ...Array.from({ length: 30 }, () => '2026-01-05,OUT,Tea,100,Cash')].join('\n'),
+    existingSignatureCounts: new Map(),
+  });
+  assert.equal(manyDuplicates.ready_count, 30);
+});
+
+test('ss-v1.12.74 existing empty book opening choice, signed online, undo restore', async () => {
+  const created = await call('/api/cashbooks', { method: 'POST', cookie: A.cookie,
+    body: { name: 'Opening Choice Book', opening_balance_paise: 0 } });
+  const emptyBookId = created.data.cashbook.id;
+  const csv = [
+    'Txn Dt,Narration,Withdrawal Amt,Deposit Amt,Closing Balance',
+    '01/01/2022,Sale,,1000,44318',
+    '02/01/2022,UPI rent,314122,,-269804',
+  ].join('\n');
+  const payload = { file_name: '2022.csv', csv_text: csv,
+    default_mode: 'online',
+    target: { mode: 'existing', list_id: emptyBookId } };
+  const preview = await call('/api/import/cashbook-csv/preview',
+    { method: 'POST', cookie: A.cookie, body: payload });
+  assert.equal(preview.status, 200, JSON.stringify(preview.data));
+  const p = preview.data.preview;
+  assert.equal(p.opening_choice.file_opening_paise, 4331800);
+  assert.equal(p.opening_choice.can_set_opening, true);
+  assert.equal(p.opening_choice.selected_action, 'set_file');
+  assert.equal(p.online_after_paise, 100000 - 31412200,
+    'online balance signed, plus me nahi dikhega');
+  assert.equal(p.balance_before_paise, 4331800);
+
+  const saved = await call('/api/import/cashbook-csv', { method: 'POST',
+    cookie: A.cookie, body: { ...payload, confirm: true,
+      opening_action: 'set_file' } });
+  assert.equal(saved.status, 201, JSON.stringify(saved.data));
+  let detail = await call(`/api/cashbooks/${emptyBookId}?today=2022-01-03`,
+    { cookie: A.cookie });
+  assert.equal(detail.data.cashbook.opening_balance_paise, 4331800);
+  assert.equal(detail.data.summary.online_balance_paise, 100000 - 31412200);
+
+  const undo = await call(`/api/import/csv/${saved.data.batch_id}/undo`,
+    { method: 'POST', cookie: A.cookie, body: {} });
+  assert.equal(undo.status, 200, JSON.stringify(undo.data));
+  detail = await call(`/api/cashbooks/${emptyBookId}?today=2022-01-03`,
+    { cookie: A.cookie });
+  assert.equal(detail.data.cashbook.opening_balance_paise, 0,
+    'undo purana opening wapas kare');
+  assert.equal(detail.data.summary.entry_count, 0);
+});
+
+test('ss-v1.12.74 sample preview-only + saving hides sample markers', () => {
+  const app = readAppSource();
+  for (const marker of ['Sample entries', 'Preview only — not saved separately',
+    'Saving the actual file entries once',
+    'Column mapping', 'matched automatically',
+    'Opening balance check', 'Set opening to file opening',
+    'Online before → after', 's.saving']) {
+    assert.ok(app.includes(marker), marker);
+  }
 });

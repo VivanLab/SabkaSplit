@@ -82,8 +82,10 @@ const pdfIsFooter = (text) =>
 // ---- Khatabook-style detailed cashbook statement (exact format) ----
 // Columns: Date | Total IN | Total OUT | Daily Balance | Total Balance.
 // Date group "01 Dec / 2 Entries", entry time + note, amount IN ya OUT
-// column me, ONLINE label = online, bina label = cash. Total Balance
-// column sirf CASH balance hai (online usme nahi judta).
+// column me, ONLINE label = online, bina label = cash. Total Balance ka
+// formula PDF khud batata hai: kuch statements me sirf cash, kuch me
+// cash+online. Isliye opening offset guess nahi hota — har din ke
+// Total Balance se formula + opening dono auto-detect hote hain.
 function parseKhatabookStatement(pages) {
   const lines = pdfPagesToLines(pages);
   const fullText = lines.map((l) => l.text).join('\n');
@@ -236,27 +238,106 @@ function parseKhatabookStatement(pages) {
     }
   }
   if (!entries.length && !days.length) return null;
-  // Daily + running-cash reconciliation (warnings; server totals block karega)
-  let runningCash = opening;
-  for (const day of days) {
-    const dayEntries = entries.filter((e) => e.date === day.date);
-    if (day.entry_count !== null && day.entry_count !== dayEntries.length) {
-      warnings.push(`${day.date}: PDF says ${day.entry_count} entries, parsed ${dayEntries.length}.`);
-    }
-    const dayIn = dayEntries.filter((e) => e.type === 'in')
-      .reduce((s, e) => s + e.amount_paise, 0);
-    const dayOut = dayEntries.filter((e) => e.type === 'out')
-      .reduce((s, e) => s + e.amount_paise, 0);
-    if (dayIn !== day.total_in_paise || dayOut !== day.total_out_paise) {
-      warnings.push(`${day.date}: daily IN/OUT does not match the PDF day total.`);
-    }
-    if (runningCash !== null) {
-      runningCash += dayEntries.filter((e) => e.mode === 'cash')
-        .reduce((s, e) => s + (e.type === 'in' ? e.amount_paise : -e.amount_paise), 0);
-      if (runningCash !== day.total_balance_paise) {
-        warnings.push(`${day.date}: running cash balance does not match the PDF Total Balance column.`);
+  // Daily + running reconciliation. Pehle har din ke cash/online/total net
+  // nikalo, phir Total Balance column ka formula auto-detect karo:
+  // opening offset = Total Balance - us din tak ka cumulative net.
+  // Sahi formula par offset har din ek jaisa rahega, chahe PDF period se
+  // pehle ka opening balance kuch bhi ho. Isi se 2022 jaise purane PDF
+  // (opening offset alag / Total Balance = cash+online) bina saikdon
+  // warnings ke reconcile hote hain.
+  const byDate = new Map();
+  for (const e of entries) {
+    if (!byDate.has(e.date)) byDate.set(e.date, []);
+    byDate.get(e.date).push(e);
+  }
+  const netOf = (list, mode) => list
+    .filter((e) => !mode || e.mode === mode)
+    .reduce((sum, e) => sum + (e.type === 'in' ? e.amount_paise : -e.amount_paise), 0);
+  const dayFacts = days.map((day) => {
+    const dayEntries = byDate.get(day.date) || [];
+    return { day, count: dayEntries.length,
+      inPaise: dayEntries.filter((e) => e.type === 'in')
+        .reduce((sum, e) => sum + e.amount_paise, 0),
+      outPaise: dayEntries.filter((e) => e.type === 'out')
+        .reduce((sum, e) => sum + e.amount_paise, 0),
+      cashNet: netOf(dayEntries, 'cash'),
+      onlineNet: netOf(dayEntries, 'online'),
+      totalNet: netOf(dayEntries, null) };
+  });
+  const grouped = (label, bad) => {
+    if (!bad.length) return;
+    const examples = bad.slice(0, 3).map((d) => d.day.date).join(', ');
+    warnings.push(`${label}: ${bad.length} of ${days.length} days`
+      + `${bad.length > 3 ? ` (for example ${examples})` : ` (${examples})`}.`);
+  };
+  grouped('Entry count does not match the PDF',
+    dayFacts.filter((d) => d.day.entry_count !== null
+      && d.day.entry_count !== d.count));
+  grouped('Daily IN/OUT does not match the PDF day total',
+    dayFacts.filter((d) => d.inPaise !== d.day.total_in_paise
+      || d.outPaise !== d.day.total_out_paise));
+  // Daily Balance column ka matlab bhi auto-detect (total / cash / online).
+  const dailyCandidates = [
+    ['total', (d) => d.totalNet], ['cash', (d) => d.cashNet],
+    ['online', (d) => d.onlineNet],
+  ].map(([name, pick]) => ({ name,
+    // Kuch statements Daily Balance bina minus sign ke (absolute) dete hain.
+    matched: dayFacts.filter((d) => d.day.daily_balance_paise !== null
+      && Math.abs(pick(d)) === Math.abs(d.day.daily_balance_paise)).length,
+    total: dayFacts.filter((d) => d.day.daily_balance_paise !== null).length }))
+    .sort((a, b) => b.matched - a.matched);
+  const dailyFormula = dailyCandidates[0]?.total ? dailyCandidates[0].name : 'total';
+  if (dailyCandidates[0]?.total
+      && dailyCandidates[0].matched < dailyCandidates[0].total) {
+    warnings.push(`Daily Balance matched the ${dailyFormula} net on `
+      + `${dailyCandidates[0].matched} of ${dailyCandidates[0].total} days.`);
+  }
+  const balanceCandidates = [
+    ['cash', 'Cash only', (d) => d.cashNet],
+    ['total', 'Cash + Online', (d) => d.totalNet],
+    ['online', 'Online only', (d) => d.onlineNet],
+  ].map(([name, label, pick], order) => {
+    let cumulative = 0;
+    const offsets = [];
+    for (const d of dayFacts) {
+      cumulative += pick(d);
+      if (d.day.total_balance_paise !== null) {
+        offsets.push({ date: d.day.date,
+          offset: d.day.total_balance_paise - cumulative });
       }
     }
+    const counts = new Map();
+    for (const o of offsets) counts.set(o.offset, (counts.get(o.offset) || 0) + 1);
+    const [bestOffset = null, matched = 0] = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1]
+        || (opening !== null && a[0] === opening ? -1 : 0)
+        || (opening !== null && b[0] === opening ? 1 : 0))[0] || [];
+    return { name, label, order, offsets, opening: bestOffset, matched,
+      total: offsets.length,
+      summaryOpeningMatches: opening !== null && bestOffset === opening };
+  }).sort((a, b) => b.matched - a.matched
+    || Number(b.summaryOpeningMatches) - Number(a.summaryOpeningMatches)
+    || a.order - b.order);
+  const balance = balanceCandidates[0];
+  const inferredOpening = balance?.total ? balance.opening : opening;
+  const lastDayBalance = [...days].reverse()
+    .find((d) => d.total_balance_paise !== null)?.total_balance_paise ?? null;
+  const inferredClosing = lastDayBalance ?? closing;
+  if (balance?.total && balance.matched < balance.total) {
+    const bad = balance.offsets.filter((o) => o.offset !== balance.opening);
+    warnings.push(`Total Balance (${balance.label}) matched on `
+      + `${balance.matched} of ${balance.total} days; `
+      + `${bad.length} day${bad.length === 1 ? '' : 's'} differ`
+      + `${bad.length ? ` (for example ${bad.slice(0, 3).map((o) => o.date).join(', ')})` : ''}.`);
+  }
+  if (opening !== null && inferredOpening !== null && opening !== inferredOpening) {
+    warnings.push('PDF summary starting balance and the daily Total Balance '
+      + 'column use different opening offsets; the daily column was used '
+      + 'because it reconciles day by day.');
+  }
+  if (closing !== null && inferredClosing !== null && closing !== inferredClosing) {
+    warnings.push('PDF summary closing balance differs from the last daily '
+      + 'Total Balance; the daily column was used.');
   }
   return {
     format: 'Cashbook statement PDF',
@@ -267,7 +348,15 @@ function parseKhatabookStatement(pages) {
       total_in_paise: totalIn, total_out_paise: totalOut,
       cash_in_paise: cashIn, cash_out_paise: cashOut,
       online_in_paise: onlineIn, online_out_paise: onlineOut,
-      opening_balance_paise: opening, closing_cash_paise: closing,
+      opening_balance_paise: inferredOpening,
+      summary_opening_balance_paise: opening,
+      closing_balance_paise: inferredClosing,
+      closing_cash_paise: balance?.name === 'cash' ? inferredClosing : null,
+      balance_formula: balance?.total ? balance.name : 'cash',
+      balance_formula_label: balance?.total ? balance.label : 'Cash only',
+      balance_matched_days: balance?.matched ?? 0,
+      balance_day_count: balance?.total ?? 0,
+      daily_balance_formula: dailyFormula,
     },
   };
 }
@@ -277,7 +366,8 @@ const PDF_HEADER_WORDS = ['date', 'description', 'details', 'particulars',
   'note', 'narration', 'amount', 'total', 'in', 'out', 'credit', 'debit',
   'balance', 'paid', 'participants', 'category', 'type', 'mode', 'currency',
   'shares', 'percent', 'exact', 'from', 'to', 'member', 'name', 'cost',
-  'expense', 'split', 'remark', 'time'];
+  'expense', 'split', 'remark', 'time', 'withdrawal', 'deposit', 'closing',
+  'opening', 'narration', 'particulars', 'txn', 'amt', 'by', 'among'];
 function pdfHeaderGroups(line) {
   const groups = [];
   for (const item of line.items) {
@@ -305,7 +395,7 @@ function parseGenericPdfTable(pages) {
       (w) => new RegExp(`\\b${w}\\b`, 'i').test(g.text))).length;
     const looksHeader = groups.length >= 3 && score >= 3
       && /\bdate\b/i.test(text)
-      && /\b(amount|total|in|out|credit|debit|cost)\b/i.test(text)
+      && /\b(amount|total|in|out|credit|debit|cost|withdrawal|deposit)\b/i.test(text)
       && !/\d{1,2}[-/]\d{1,2}[-/]\d{2,4}/.test(text);
     if (looksHeader) {
       if (!header || text !== headerText) {
@@ -419,10 +509,13 @@ async function parseCashbookPdfFile(file, onProgress) {
   if (!table) {
     throw new Error('No readable table was found in this PDF. Try a cashbook statement PDF or a CSV export.');
   }
+  const bankLike = /\b(debit|credit|withdrawal|deposit|narration|closing balance)\b/i
+    .test(table.headers.join(' '));
   return {
     csvText: pdfRowsToCsv(table.headers, table.rows),
-    summary: null,
-    warnings: ['Generic PDF table detected. Check the column mapping and preview totals carefully before confirming.'],
+    summary: bankLike ? { suggested_default_mode: 'online' } : null,
+    warnings: ['Columns were matched automatically from the PDF table. '
+      + 'Open Column mapping only if a column looks wrong.'],
   };
 }
 
@@ -436,7 +529,8 @@ async function parseSplitPdfFile(file, onProgress) {
     csvText: pdfRowsToCsv(table.headers, table.rows),
     summary: table.grand_total_paise !== null
       ? { total_amount_paise: Math.abs(table.grand_total_paise) } : null,
-    warnings: ['Generic PDF table detected. Check the column mapping, member mapping and preview totals carefully before confirming.'],
+    warnings: ['Columns were matched automatically from the PDF table. '
+      + 'Open Column mapping only if a column looks wrong.'],
   };
 }
 

@@ -1,6 +1,7 @@
-// CSV import API (Settings -> Import Split CSV / Import Cashbook CSV). Preview and save both parse and
-// validate on the server; save is one D1 batch and idempotent by file hash
-// + per-row hash. No other-app login, scraping, Excel/JSON/PDF handling.
+// Import API (Settings -> Import Split Data / Import Cashbook Data).
+// Preview and save both parse and validate on the server; save is
+// idempotent by file hash + per-row hash. PDF browser me padha jata hai,
+// server sirf converted rows + printed totals validate karta hai.
 import { INVITE_TTL_MS, bad, json, now, randomToken, rateLimit, sha256Hex, uid } from './core.js';
 import { computeBalances } from './money.js';
 import { listEntries, listMembers, requireMember } from './users.js';
@@ -207,7 +208,7 @@ async function buildCashPreview(env, me, body) {
   const fileHash = await sha256Hex(csvText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
   let existingBatch = null;
   const signatureCounts = new Map();
-  let cashBefore = 0, onlineBefore = 0;
+  let cashBefore = 0, onlineBefore = 0, existingEntryCount = 0;
   if (target.mode === 'existing') {
     existingBatch = await env.DB.prepare(
       `SELECT * FROM import_batches WHERE list_id = ? AND file_hash = ?
@@ -224,6 +225,7 @@ async function buildCashPreview(env, me, body) {
       // hain; save INSERT OR IGNORE se unhe duplicate nahi karega.
       if (existingBatch?.status === 'importing'
           && e.import_batch_id === existingBatch.id) continue;
+      existingEntryCount++;
       const sig = cashImportSignature(e);
       signatureCounts.set(sig, (signatureCounts.get(sig) || 0) + 1);
       const signed = e.type === 'in' ? Number(e.amount_paise) : -Number(e.amount_paise);
@@ -262,7 +264,15 @@ async function buildCashPreview(env, me, body) {
       online_in_paise: int(sum.online_in_paise),
       online_out_paise: int(sum.online_out_paise),
       opening_balance_paise: int(sum.opening_balance_paise),
+      closing_balance_paise: int(sum.closing_balance_paise)
+        ?? int(sum.closing_cash_paise),
       closing_cash_paise: int(sum.closing_cash_paise),
+      balance_formula: ['cash', 'total', 'online'].includes(sum.balance_formula)
+        ? sum.balance_formula : 'cash',
+      balance_formula_label: typeof sum.balance_formula_label === 'string'
+        ? sum.balance_formula_label.slice(0, 40) : 'Cash only',
+      balance_matched_days: int(sum.balance_matched_days),
+      balance_day_count: int(sum.balance_day_count),
     };
     const mismatches = [];
     const check = (label, expected, actual) => {
@@ -280,23 +290,80 @@ async function buildCashPreview(env, me, body) {
       mismatches.push({ label: 'Entry count', expected_paise: summary.entry_count,
         actual_paise: preview.parsed_count, count: true });
     }
-    if (summary.opening_balance_paise !== null && summary.closing_cash_paise !== null) {
-      check('Closing cash balance', summary.closing_cash_paise,
-        summary.opening_balance_paise + preview.parsed_cash_in_paise - preview.parsed_cash_out_paise);
+    if (summary.opening_balance_paise !== null
+        && summary.closing_balance_paise !== null) {
+      const formulaNet = summary.balance_formula === 'total'
+        ? preview.parsed_total_in_paise - preview.parsed_total_out_paise
+        : summary.balance_formula === 'online'
+          ? preview.parsed_online_in_paise - preview.parsed_online_out_paise
+          : preview.parsed_cash_in_paise - preview.parsed_cash_out_paise;
+      check(`Closing balance (${summary.balance_formula_label})`,
+        summary.closing_balance_paise,
+        summary.opening_balance_paise + formulaNet);
     }
     if (preview.skipped_count > 0) {
       mismatches.push({ label: 'Skipped rows in PDF', expected_paise: 0,
         actual_paise: preview.skipped_count, count: true });
     }
-    const warnings = [];
-    if (summary.opening_balance_paise !== null
-        && summary.opening_balance_paise !== preview.balance_before_paise) {
-      warnings.push(target.mode === 'existing'
-        ? 'PDF starting balance does not match this cashbook balance before import. Opening balance will not be changed; check for missing or duplicate entries.'
-        : 'New cashbook opening balance is different from the PDF starting balance.');
-    }
-    pdfCheck = { ok: mismatches.length === 0, mismatches, warnings, summary };
+    pdfCheck = { ok: mismatches.length === 0, mismatches, warnings: [], summary };
     if (!pdfCheck.ok) preview.can_save = false;
+  }
+  // File/PDF opening ek hi jagah: statement PDF summary ya generic
+  // Balance column se inferred opening. Existing book ka opening kabhi
+  // chup-chaap nahi badlega; empty book me ek saaf choice milegi.
+  const fileCheck = pdfCheck?.summary?.opening_balance_paise !== null
+      && pdfCheck?.summary?.opening_balance_paise !== undefined
+    ? { opening_balance_paise: pdfCheck.summary.opening_balance_paise,
+        closing_balance_paise: pdfCheck.summary.closing_balance_paise,
+        balance_formula: pdfCheck.summary.balance_formula,
+        balance_formula_label: pdfCheck.summary.balance_formula_label,
+        matched_rows: pdfCheck.summary.balance_matched_days,
+        row_count: pdfCheck.summary.balance_day_count }
+    : preview.file_balance_check || null;
+  const currentOpening = target.mode === 'existing'
+    ? Number(target.list.opening_balance_paise || 0)
+    : target.opening_balance_paise;
+  const bookEmpty = target.mode === 'existing' && existingEntryCount === 0;
+  const resumeOpeningAlreadySet = existingBatch?.status === 'importing'
+    && Number.isInteger(existingBatch.opening_after_paise)
+    && currentOpening === existingBatch.opening_after_paise;
+  const canSetOpening = Boolean(fileCheck && target.mode === 'existing'
+    && (bookEmpty || resumeOpeningAlreadySet));
+  const defaultAction = canSetOpening && currentOpening === 0
+    && fileCheck.opening_balance_paise !== 0 ? 'set_file' : 'keep';
+  const requestedAction = body.opening_action === 'set_file'
+    || body.opening_action === 'keep' ? body.opening_action : null;
+  const selectedAction = canSetOpening
+    ? (requestedAction || defaultAction) : 'keep';
+  preview.opening_choice = fileCheck ? {
+    file_opening_paise: fileCheck.opening_balance_paise,
+    file_closing_paise: fileCheck.closing_balance_paise ?? null,
+    balance_formula: fileCheck.balance_formula || 'total',
+    balance_formula_label: fileCheck.balance_formula_label || 'Cash + Online',
+    matched_rows: fileCheck.matched_rows ?? null,
+    row_count: fileCheck.row_count ?? null,
+    current_opening_paise: currentOpening,
+    book_empty: bookEmpty,
+    can_set_opening: canSetOpening,
+    default_action: defaultAction,
+    selected_action: selectedAction,
+  } : null;
+  if (selectedAction === 'set_file' && fileCheck
+      && !resumeOpeningAlreadySet) {
+    const delta = fileCheck.opening_balance_paise - currentOpening;
+    preview.balance_before_paise += delta;
+    preview.cash_before_paise += delta;
+    preview.balance_after_paise += delta;
+    preview.cash_after_paise += delta;
+  }
+  if (fileCheck && target.mode === 'existing'
+      && fileCheck.opening_balance_paise !== currentOpening
+      && selectedAction !== 'set_file') {
+    const warning = bookEmpty
+      ? 'File opening balance is different from this empty cashbook. Choose below whether to keep the current opening or set it to the file opening.'
+      : 'File opening balance is different, so only the entries will be imported and this cashbook opening will stay unchanged.';
+    if (pdfCheck) pdfCheck.warnings.push(warning);
+    else preview.warnings = [...(preview.warnings || []), warning];
   }
   return { target, fileName, fileHash, existingBatch, preview, source, pdfCheck };
 }
@@ -322,7 +389,12 @@ export async function handleImportRoutes({ env, url, path, method, body, me }) {
       return bad('Too many CSV previews. Try again in an hour.', 429);
     }
     const built = await buildPreview(env, me, body);
-    if (built.error) return bad(built.error, built.status || 400);
+    if (built.error) {
+      return json({ error: built.error, preview: built.headers ? {
+        headers: built.headers, mapping: built.mapping, format: built.format,
+        mapping_meta: built.mapping_meta || null,
+      } : null }, built.status || 400);
+    }
     return json({ preview: publicPreview(built) });
   }
 
@@ -449,7 +521,12 @@ export async function handleImportRoutes({ env, url, path, method, body, me }) {
       return bad('Too many CSV previews. Try again in an hour.', 429);
     }
     const built = await buildCashPreview(env, me, body);
-    if (built.error) return bad(built.error, built.status || 400);
+    if (built.error) {
+      return json({ error: built.error, preview: built.headers ? {
+        headers: built.headers, mapping: built.mapping, format: built.format,
+        mapping_meta: built.mapping_meta || null,
+      } : null }, built.status || 400);
+    }
     return json({ preview: publicCashPreview(built) });
   }
 
@@ -505,15 +582,28 @@ export async function handleImportRoutes({ env, url, path, method, body, me }) {
             .bind(listId, f.id, 'member', t)),
         );
       }
+      const openingChoice = preview.opening_choice;
+      const setFileOpening = target.mode === 'existing'
+        && openingChoice?.selected_action === 'set_file'
+        && openingChoice.can_set_opening;
+      if (setFileOpening && !resume) {
+        first.push(env.DB.prepare(
+          'UPDATE lists SET opening_balance_paise = ? WHERE id = ?')
+          .bind(openingChoice.file_opening_paise, listId));
+      }
       if (!resume) {
         first.push(env.DB.prepare(
           `INSERT INTO import_batches
              (id, list_id, user_id, file_name, file_hash, source_format, row_count,
-              imported_count, duplicate_count, skipped_count, created_at, kind, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'cashbook', 'importing')`)
+              imported_count, duplicate_count, skipped_count, created_at, kind, status,
+              opening_before_paise, opening_after_paise)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'cashbook', 'importing', ?, ?)`)
           .bind(batchId, listId, me.id, fileName, fileHash,
             built.source === 'pdf' ? 'Cashbook PDF statement' : preview.format,
-            preview.row_count, preview.duplicate_count, preview.skipped_count, t));
+            preview.row_count, preview.duplicate_count, preview.skipped_count, t,
+            setFileOpening ? openingChoice.current_opening_paise : null,
+            setFileOpening ? openingChoice.file_opening_paise
+              : target.mode === 'new' ? target.opening_balance_paise : null));
       }
       if (first.length) await env.DB.batch(first);
       // Entries chunked: D1 batch limit se safe, aur beech me fail ho to
@@ -601,7 +691,7 @@ export async function handleImportRoutes({ env, url, path, method, body, me }) {
       return bad('Too many undo attempts. Try again in an hour.', 429);
     }
     const batch = await env.DB.prepare(
-      `SELECT b.*, l.name AS list_name, l.owner_id FROM import_batches b
+      `SELECT b.*, l.name AS list_name, l.owner_id, l.opening_balance_paise AS current_opening_paise FROM import_batches b
        JOIN lists l ON l.id = b.list_id WHERE b.id = ?`)
       .bind(undoMatch[1]).first();
     if (!batch) return bad('Import not found', 404);
@@ -621,8 +711,17 @@ export async function handleImportRoutes({ env, url, path, method, body, me }) {
       if (changed) {
         return bad('This import cannot be undone because an imported cashbook entry was edited or deleted after import. Edit the cashbook manually instead.', 409);
       }
+      if (Number.isInteger(batch.opening_before_paise)
+          && Number(batch.current_opening_paise || 0)
+            !== Number(batch.opening_after_paise)) {
+        return bad('This import cannot be undone because the cashbook opening balance was changed after import. Edit the cashbook manually instead.', 409);
+      }
       const t = now();
       await env.DB.batch([
+        ...(Number.isInteger(batch.opening_before_paise)
+          ? [env.DB.prepare(
+              'UPDATE lists SET opening_balance_paise = ? WHERE id = ?')
+              .bind(batch.opening_before_paise, batch.list_id)] : []),
         env.DB.prepare(
           `UPDATE cash_entries SET deleted_at = ?, import_row_hash = NULL
            WHERE import_batch_id = ? AND deleted_at IS NULL`).bind(t, batch.id),
