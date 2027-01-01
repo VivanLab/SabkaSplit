@@ -57,16 +57,16 @@ test('footer: content/scan/toast footer ke peeche nahi chhupte, version markers'
   assert.match(css, /\.addbar \.scanbtn\{[^}]*width:52px;height:52px;min-height:52px/);
   assert.match(css, /#toast\{bottom:calc\(112px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /html\[data-theme="dark"\] \.bottombar\.floating-nav/);
-  // ss-v1.12.74: footer 6px neeche, neeche opaque filler (rows nahi dikhte)
+  // ss-v1.12.75: footer 6px neeche, neeche opaque filler (rows nahi dikhte)
   assert.match(css, /body \.bottombar\.floating-nav\{bottom:calc\(4px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /body \.bottombar\.floating-nav::before\{[^}]*top:calc\(100% - 18px\)[^}]*bottom:calc\(-4px - env\(safe-area-inset-bottom\)\)[^}]*background:var\(--bg\)[^}]*z-index:-1/);
   assert.match(css, /body:not\(\.auth-mode\) #app>\.wrap\{padding-bottom:calc\(112px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /body \.addbar\{bottom:calc\(98px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /body \.cash-inout-bar,body \.cash-report-download-bar\{bottom:calc\(90px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
-  assert.ok(app.includes("VERSION = 'ss-v1.12.74'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.74'"));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.74'));
-  assert.ok(index.includes('/style.css?v=ss-v1.12.74'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.74'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.75'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.75'"));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.75'));
+  assert.ok(index.includes('/style.css?v=ss-v1.12.75'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.75'"));
 });

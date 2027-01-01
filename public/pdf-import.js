@@ -135,7 +135,7 @@ function parseKhatabookStatement(pages) {
     .filter((it) => it.x < (lines[0].width || 596) * 0.6)
     .map((it) => sanitizeImportText(it.str).trim()).join(' ').trim();
 
-  const entries = [];
+  let entries = [];
   const days = [];
   let currentDay = null;
   let lastEntry = null;
@@ -154,7 +154,7 @@ function parseKhatabookStatement(pages) {
         date: dateFor(dayMatch[1], dayMatch[2]),
         total_in_paise: amounts[0], total_out_paise: amounts[1],
         daily_balance_paise: amounts[2], total_balance_paise: amounts[3],
-        entry_count: null,
+        entry_count: null, segment_index: days.length, entries: [],
       };
       days.push(currentDay);
       lastEntry = null; pendingEntry = null;
@@ -165,7 +165,7 @@ function parseKhatabookStatement(pages) {
       currentDay = { date: dateFor(dayMatch[1], dayMatch[2]),
         total_in_paise: null, total_out_paise: null,
         daily_balance_paise: null, total_balance_paise: null,
-        entry_count: null };
+        entry_count: null, segment_index: days.length, entries: [] };
       days.push(currentDay);
       lastEntry = null; pendingEntry = null;
       continue;
@@ -182,11 +182,17 @@ function parseKhatabookStatement(pages) {
       currentDay.entry_count = Number(countMatch[1]);
       continue;
     }
+    // ONLINE label kabhi amount wali line par, kabhi time ke baad akeli
+    // line par, kabhi amount ke baad akeli line par aata hai (2022 PDF).
+    // Note me likha chhota 'online' mode nahi hai — sirf exact label.
+    const hasOnlineLabel = line.items.some((it) =>
+      sanitizeImportText(it.str).trim() === 'ONLINE'
+      && it.x < (line.width || 596) * 0.205);
     const timeMatch = text.match(/^(\d{1,2}:\d{2}(?:AM|PM))\b/i);
     if (timeMatch && currentDay) {
       pendingEntry = { date: currentDay.date,
         time: timeMatch[1].toUpperCase(),
-        mode: line.items.some((it) => it.str === 'ONLINE') ? 'online' : 'cash', note: '' };
+        mode: hasOnlineLabel ? 'online' : 'cash', note: '' };
       lastEntry = null;
       // Amount usi line par bhi ho sakta hai.
       const amountItem = line.items.find((it) => /₹/.test(it.str));
@@ -196,7 +202,7 @@ function parseKhatabookStatement(pages) {
           / (line.width || 596);
         lastEntry = { ...pendingEntry, type: centerFrac < 0.383 ? 'in' : 'out',
           note: '', amount_paise: Math.abs(amount) };
-        entries.push(lastEntry);
+        entries.push(lastEntry); currentDay.entries.push(lastEntry);
         pendingEntry = null;
       }
       continue;
@@ -210,19 +216,19 @@ function parseKhatabookStatement(pages) {
         lastEntry = { ...pendingEntry,
           type: centerFrac < 0.383 ? 'in' : 'out', note: '',
           amount_paise: Math.abs(amount),
-          mode: line.items.some((it) => it.str === 'ONLINE')
-            ? 'online' : pendingEntry.mode,
+          mode: hasOnlineLabel ? 'online' : pendingEntry.mode,
           note: pendingEntry.note || '' };
         const noteOnLine = line.items
-          .filter((it) => it.x < (line.width || 596) * 0.205 && it.str !== 'ONLINE')
+          .filter((it) => it.x < (line.width || 596) * 0.205 && sanitizeImportText(it.str).trim() !== 'ONLINE')
           .map((it) => sanitizeImportText(it.str).trim()).join(' ');
         if (noteOnLine) {
           lastEntry.note = `${lastEntry.note} ${noteOnLine}`.trim();
         }
-        entries.push(lastEntry);
+        entries.push(lastEntry); currentDay.entries.push(lastEntry);
         pendingEntry = null;
         continue;
       }
+      if (text === 'ONLINE') { pendingEntry.mode = 'online'; continue; }
       // Note amount se pehle wrap ho sakta hai — pending rakho.
       if (line.items.every((it) => it.x < (line.width || 596) * 0.205)) {
         pendingEntry.note = joinPdfNote(pendingEntry.note || '', text);
@@ -231,13 +237,226 @@ function parseKhatabookStatement(pages) {
       warnings.push(`Entry at ${pendingEntry.time} on ${pendingEntry.date} has no readable amount and was skipped.`);
       pendingEntry = null;
     }
+    // Amount ke baad akeli ONLINE line pichhli entry ka mode hai, note nahi.
+    if (lastEntry && text === 'ONLINE') { lastEntry.mode = 'online'; continue; }
     // Note line: sirf date column me text, pichhli entry ka note.
     if (lastEntry && line.items.every((it) => it.x < (line.width || 596) * 0.205)
         && !/^\d+ Entr/i.test(text)) {
-      lastEntry.note = joinPdfNote(lastEntry.note, text);
+      if (hasOnlineLabel) lastEntry.mode = 'online';
+      const noteText = line.items
+        .filter((it) => sanitizeImportText(it.str).trim() !== 'ONLINE')
+        .map((it) => sanitizeImportText(it.str).trim()).join(' ');
+      if (noteText) lastEntry.note = joinPdfNote(lastEntry.note, noteText);
     }
   }
   if (!entries.length && !days.length) return null;
+
+  // Page break par ek hi date ka group dobara aa sakta hai (2022 PDF me
+  // 366 groups / 365 dates, Aug 15 segment Aug 16 ke baad repeat). Pehle
+  // same-date segments merge karo; repeated segment/entries sirf tab hatao
+  // jab PDF day header (entry count + IN/OUT totals) referee ke roop me
+  // excess dikhaye — legit identical entries (do baar chai) bachengi.
+  let duplicateEntriesRemoved = 0;
+  let transferredEntries = 0;
+  entries.forEach((e, i) => { e._order = i; });
+  let maxDateBefore = '';
+  for (const segment of days) {
+    segment.out_of_order = Boolean(maxDateBefore && segment.date < maxDateBefore);
+    if (segment.date > maxDateBefore) maxDateBefore = segment.date;
+  }
+  const entryKey = (e) => [e.time || '', e.type, e.mode, e.amount_paise,
+    String(e.note || '').trim().toLowerCase().replace(/\s+/g, ' ')].join('|');
+  const entrySums = (list) => ({
+    count: list.length,
+    inPaise: list.filter((e) => e.type === 'in')
+      .reduce((sum, e) => sum + e.amount_paise, 0),
+    outPaise: list.filter((e) => e.type === 'out')
+      .reduce((sum, e) => sum + e.amount_paise, 0),
+  });
+  const findEntrySubset = (candidates, targetCount, targetIn, targetOut) => {
+    if (targetIn < 0 || targetOut < 0) return null;
+    if (targetCount !== null && targetCount <= 0) return null;
+    if (!targetIn && !targetOut) return null;
+    // DP: state count|in|out -> {prev, entry}; candidates baad wale pehle
+    // taaki repeated page segment ki copy hate, asal entry bache.
+    const ordered = [...candidates].sort((a, b) => b._order - a._order);
+    const states = new Map([['0|0|0', null]]);
+    for (const entry of ordered) {
+      const additions = [];
+      for (const key of states.keys()) {
+        const [count, inPaise, outPaise] = key.split('|').map(Number);
+        const nextCount = count + 1;
+        const nextIn = inPaise + (entry.type === 'in' ? entry.amount_paise : 0);
+        const nextOut = outPaise + (entry.type === 'out' ? entry.amount_paise : 0);
+        if (targetCount !== null && nextCount > targetCount) continue;
+        if (nextIn > targetIn || nextOut > targetOut) continue;
+        const nextKey = `${nextCount}|${nextIn}|${nextOut}`;
+        if (!states.has(nextKey)) additions.push([nextKey, { prev: key, entry }]);
+      }
+      for (const [key, value] of additions) states.set(key, value);
+      if (states.size > 200000) break;
+    }
+    let foundKey = null;
+    for (const key of states.keys()) {
+      const [count, inPaise, outPaise] = key.split('|').map(Number);
+      if (inPaise === targetIn && outPaise === targetOut && count > 0
+          && (targetCount === null || count === targetCount)) {
+        foundKey = key; break;
+      }
+    }
+    if (!foundKey) return null;
+    const subset = [];
+    for (let key = foundKey; states.get(key); key = states.get(key).prev) {
+      subset.push(states.get(key).entry);
+    }
+    return subset;
+  };
+  const segmentsByDate = new Map();
+  for (const segment of days) {
+    if (!segmentsByDate.has(segment.date)) segmentsByDate.set(segment.date, []);
+    segmentsByDate.get(segment.date).push(segment);
+  }
+  const mergedDays = [];
+  for (const [date, segments] of segmentsByDate) {
+    const completeHeaders = segments.filter((seg) => seg.total_in_paise !== null);
+    const headerCounts = new Map();
+    for (const seg of completeHeaders) {
+      const tuple = [seg.total_in_paise, seg.total_out_paise,
+        seg.daily_balance_paise, seg.total_balance_paise].join('|');
+      headerCounts.set(tuple, (headerCounts.get(tuple) || 0) + 1);
+    }
+    const canonical = [...completeHeaders].sort((a, b) => {
+      const tuple = (seg) => [seg.total_in_paise, seg.total_out_paise,
+        seg.daily_balance_paise, seg.total_balance_paise].join('|');
+      return (headerCounts.get(tuple(b)) - headerCounts.get(tuple(a)))
+        || Number(b.entry_count !== null) - Number(a.entry_count !== null)
+        || a.segment_index - b.segment_index;
+    })[0] || segments[0];
+    const countValues = segments.map((seg) => seg.entry_count)
+      .filter((value) => value !== null);
+    const entryCount = canonical.entry_count
+      ?? (countValues.length ? Math.max(...countValues) : null);
+    const rawEntries = segments.flatMap((seg) => seg.entries);
+    const rawSums = entrySums(rawEntries);
+    const refereeExcess = canonical.total_in_paise === null ? null : {
+      count: entryCount === null ? null : rawSums.count - entryCount,
+      inPaise: rawSums.inPaise - canonical.total_in_paise,
+      outPaise: rawSums.outPaise - canonical.total_out_paise,
+    };
+    const hasExcess = refereeExcess && ((refereeExcess.count ?? 0) > 0
+      || refereeExcess.inPaise > 0 || refereeExcess.outPaise > 0);
+    let kept = [];
+    for (const segment of segments) {
+      let segmentEntries = [...segment.entries];
+      if (kept.length && segmentEntries.length
+          && (hasExcess || segment.out_of_order)) {
+        const keptKeys = kept.map(entryKey);
+        const segmentKeys = segmentEntries.map(entryKey);
+        const contiguousAt = keptKeys.findIndex((_, start) =>
+          segmentKeys.every((key, i) => keptKeys[start + i] === key));
+        if (contiguousAt >= 0) {
+          duplicateEntriesRemoved += segmentEntries.length;
+          segmentEntries = [];
+        } else {
+          const maxOverlap = Math.min(kept.length, segmentEntries.length);
+          for (let overlap = maxOverlap; overlap >= 1; overlap--) {
+            const suffix = keptKeys.slice(-overlap);
+            if (suffix.every((key, i) => segmentKeys[i] === key)) {
+              duplicateEntriesRemoved += overlap;
+              segmentEntries = segmentEntries.slice(overlap);
+              break;
+            }
+          }
+        }
+      }
+      kept.push(...segmentEntries);
+    }
+    mergedDays.push({
+      date,
+      total_in_paise: canonical.total_in_paise,
+      total_out_paise: canonical.total_out_paise,
+      daily_balance_paise: canonical.daily_balance_paise,
+      total_balance_paise: canonical.total_balance_paise,
+      entry_count: entryCount,
+      segments, entries: kept,
+    });
+  }
+  mergedDays.sort((a, b) => a.date.localeCompare(b.date));
+  const dayExcessDeficit = (day) => {
+    if (day.total_in_paise === null) return null;
+    const sums = entrySums(day.entries);
+    return {
+      count: day.entry_count === null ? null : sums.count - day.entry_count,
+      inPaise: sums.inPaise - day.total_in_paise,
+      outPaise: sums.outPaise - day.total_out_paise,
+    };
+  };
+  // Out-of-order repeated segment ki entries kabhi padosi din ki hoti hain
+  // (Aug 15 header ke neeche Aug 16 ki entries). Sirf exact referee deficit
+  // match par transfer karo, warna kuch invent/move nahi hota.
+  for (let i = 0; i < mergedDays.length; i++) {
+    const day = mergedDays[i];
+    const excess = dayExcessDeficit(day);
+    if (!excess || ((excess.count ?? 0) <= 0
+        && excess.inPaise <= 0 && excess.outPaise <= 0)) continue;
+    const anomalous = day.segments.filter((seg) => seg.out_of_order)
+      .flatMap((seg) => seg.entries)
+      .filter((entry) => day.entries.includes(entry));
+    if (!anomalous.length) continue;
+    for (const neighbour of [mergedDays[i - 1], mergedDays[i + 1]]) {
+      if (!neighbour) continue;
+      const neighbourDiff = dayExcessDeficit(neighbour);
+      if (!neighbourDiff) continue;
+      const deficitCount = neighbourDiff.count === null
+        ? null : -neighbourDiff.count;
+      const subset = findEntrySubset(anomalous, deficitCount,
+        -neighbourDiff.inPaise, -neighbourDiff.outPaise);
+      if (!subset) continue;
+      if (excess.count !== null && subset.length > excess.count) continue;
+      for (const entry of subset) {
+        entry.date = neighbour.date;
+        day.entries = day.entries.filter((e) => e !== entry);
+        neighbour.entries.push(entry);
+      }
+      transferredEntries += subset.length;
+      break;
+    }
+  }
+  // Referee excess ke barabar exact duplicate copies hatao. Candidate sirf
+  // woh occurrence hai jiski exact key pehle aa chuki ho; subset ka count
+  // aur IN/OUT excess dono match hone chahiye.
+  for (const day of mergedDays) {
+    const excess = dayExcessDeficit(day);
+    if (!excess || excess.inPaise < 0 || excess.outPaise < 0) continue;
+    if ((excess.count ?? 0) <= 0 && !excess.inPaise && !excess.outPaise) continue;
+    const seen = new Set();
+    const duplicateCopies = [];
+    for (const entry of [...day.entries].sort((a, b) => a._order - b._order)) {
+      const key = entryKey(entry);
+      if (seen.has(key)) duplicateCopies.push(entry);
+      else seen.add(key);
+    }
+    const subset = findEntrySubset(duplicateCopies,
+      excess.count !== null && excess.count > 0 ? excess.count : null,
+      excess.inPaise, excess.outPaise);
+    if (subset) {
+      const remove = new Set(subset);
+      day.entries = day.entries.filter((entry) => !remove.has(entry));
+      duplicateEntriesRemoved += subset.length;
+    }
+  }
+  entries = mergedDays.flatMap((day) => day.entries)
+    .sort((a, b) => a.date.localeCompare(b.date) || a._order - b._order);
+  for (const entry of entries) delete entry._order;
+  const segmentCount = days.length;
+  days.length = 0;
+  days.push(...mergedDays.map((day) => ({
+    date: day.date, total_in_paise: day.total_in_paise,
+    total_out_paise: day.total_out_paise,
+    daily_balance_paise: day.daily_balance_paise,
+    total_balance_paise: day.total_balance_paise,
+    entry_count: day.entry_count,
+  })));
   // Daily + running reconciliation. Pehle har din ke cash/online/total net
   // nikalo, phir Total Balance column ka formula auto-detect karo:
   // opening offset = Total Balance - us din tak ka cumulative net.
@@ -265,10 +484,11 @@ function parseKhatabookStatement(pages) {
       totalNet: netOf(dayEntries, null) };
   });
   const grouped = (label, bad) => {
-    if (!bad.length) return;
-    const examples = bad.slice(0, 3).map((d) => d.day.date).join(', ');
-    warnings.push(`${label}: ${bad.length} of ${days.length} days`
-      + `${bad.length > 3 ? ` (for example ${examples})` : ` (${examples})`}.`);
+    const uniqueBad = [...new Map(bad.map((d) => [d.day.date, d])).values()];
+    if (!uniqueBad.length) return;
+    const examples = uniqueBad.slice(0, 3).map((d) => d.day.date).join(', ');
+    warnings.push(`${label}: ${uniqueBad.length} of ${days.length} days`
+      + `${uniqueBad.length > 3 ? ` (for example ${examples})` : ` (${examples})`}.`);
   };
   grouped('Entry count does not match the PDF',
     dayFacts.filter((d) => d.day.entry_count !== null
@@ -292,9 +512,25 @@ function parseKhatabookStatement(pages) {
     warnings.push(`Daily Balance matched the ${dailyFormula} net on `
       + `${dailyCandidates[0].matched} of ${dailyCandidates[0].total} days.`);
   }
+  // Har formula ka opening independently infer karo: residual
+  // (Total Balance - cumulative net) ka mode hi opening hai, median
+  // tie-break ke liye. Score = mode se matched unique days. Online
+  // entries saal ke beech me shuru hon to Cash only pehle 97 din match
+  // karke lock nahi hoga — Cash + Online baad ke din bhi match karke
+  // zyada score layega. Summary opening sirf tie-break hai, zyada
+  // matched days ko override nahi karta.
+  const medianOf = (values) => {
+    if (!values.length) return null;
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid]
+      : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+  };
+  const hasCashEntries = entries.some((e) => e.mode === 'cash');
+  const hasOnlineEntries = entries.some((e) => e.mode === 'online');
   const balanceCandidates = [
-    ['cash', 'Cash only', (d) => d.cashNet],
     ['total', 'Cash + Online', (d) => d.totalNet],
+    ['cash', 'Cash only', (d) => d.cashNet],
     ['online', 'Online only', (d) => d.onlineNet],
   ].map(([name, label, pick], order) => {
     let cumulative = 0;
@@ -302,29 +538,61 @@ function parseKhatabookStatement(pages) {
     for (const d of dayFacts) {
       cumulative += pick(d);
       if (d.day.total_balance_paise !== null) {
-        offsets.push({ date: d.day.date,
-          offset: d.day.total_balance_paise - cumulative });
+        // Total Balance negative ho to statement bina minus ke absolute
+        // value dikhata hai (2022 Jan ke 3 din). Isliye residual ke dono
+        // sign options rakho; sahi opening dono me se ek se match karega.
+        const tb = d.day.total_balance_paise;
+        offsets.push({ date: d.day.date, cumulative,
+          options: [...new Set([tb - cumulative, -tb - cumulative])] });
       }
     }
     const counts = new Map();
-    for (const o of offsets) counts.set(o.offset, (counts.get(o.offset) || 0) + 1);
-    const [bestOffset = null, matched = 0] = [...counts.entries()]
-      .sort((a, b) => b[1] - a[1]
-        || (opening !== null && a[0] === opening ? -1 : 0)
-        || (opening !== null && b[0] === opening ? 1 : 0))[0] || [];
+    for (const o of offsets) {
+      for (const option of o.options) {
+        counts.set(option, (counts.get(option) || 0) + 1);
+      }
+    }
+    const matched = counts.size ? Math.max(...counts.values()) : 0;
+    const medianResidual = medianOf(offsets.map((o) => o.options[0]));
+    const modeOffsets = [...counts.entries()]
+      .filter(([, count]) => count === matched).map(([offset]) => offset);
+    const bestOffset = modeOffsets.sort((a, b) => {
+      const summaryDistance = (value) => opening === null
+        ? 0 : Math.abs(value - opening);
+      const medianDistance = (value) => medianResidual === null
+        ? 0 : Math.abs(value - medianResidual);
+      return summaryDistance(a) - summaryDistance(b)
+        || medianDistance(a) - medianDistance(b);
+    })[0] ?? null;
+    const mad = medianOf(offsets.map((o) => Math.min(
+      ...o.options.map((option) => Math.abs(option - medianResidual)))));
+    // Dono mode ki entries hon aur score tie ho to total formula zyada
+    // samjhata hai; sirf cash entries hon to Cash only hi sahi label hai.
+    const coverage = name === 'total'
+      ? (hasCashEntries && hasOnlineEntries ? 2 : 0)
+      : (name === 'cash' ? Number(hasCashEntries) : Number(hasOnlineEntries));
     return { name, label, order, offsets, opening: bestOffset, matched,
-      total: offsets.length,
-      summaryOpeningMatches: opening !== null && bestOffset === opening };
+      total: offsets.length, medianResidual, mad, coverage,
+      summaryOpeningMatches: opening !== null && bestOffset === opening,
+      summaryOpeningMatched: opening === null ? 0
+        : offsets.filter((o) => o.options.includes(opening)).length,
+      finalCumulative: cumulative };
   }).sort((a, b) => b.matched - a.matched
     || Number(b.summaryOpeningMatches) - Number(a.summaryOpeningMatches)
+    || b.coverage - a.coverage
+    || (a.mad ?? Infinity) - (b.mad ?? Infinity)
     || a.order - b.order);
   const balance = balanceCandidates[0];
   const inferredOpening = balance?.total ? balance.opening : opening;
   const lastDayBalance = [...days].reverse()
     .find((d) => d.total_balance_paise !== null)?.total_balance_paise ?? null;
-  const inferredClosing = lastDayBalance ?? closing;
+  const signedClosing = balance?.total && balance.opening !== null
+    ? balance.opening + balance.finalCumulative : null;
+  const inferredClosing = signedClosing !== null && lastDayBalance !== null
+    && Math.abs(signedClosing) === Math.abs(lastDayBalance)
+    ? signedClosing : (lastDayBalance ?? closing);
   if (balance?.total && balance.matched < balance.total) {
-    const bad = balance.offsets.filter((o) => o.offset !== balance.opening);
+    const bad = balance.offsets.filter((o) => !o.options.includes(balance.opening));
     warnings.push(`Total Balance (${balance.label}) matched on `
       + `${balance.matched} of ${balance.total} days; `
       + `${bad.length} day${bad.length === 1 ? '' : 's'} differ`
@@ -357,6 +625,10 @@ function parseKhatabookStatement(pages) {
       balance_matched_days: balance?.matched ?? 0,
       balance_day_count: balance?.total ?? 0,
       daily_balance_formula: dailyFormula,
+      day_count: days.length,
+      segment_count: segmentCount,
+      duplicate_entries_removed: duplicateEntriesRemoved,
+      transferred_entries: transferredEntries,
     },
   };
 }

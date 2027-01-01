@@ -489,7 +489,7 @@ test('pdf full-year synthetic: 365 days, 8395 entries, many pages reconcile', ()
   assert.ok(Date.now() - started < 10000, 'full-year parse phone par atakna nahi chahiye');
 });
 
-test('ss-v1.12.74 pdf auto-adapt: opening offset + Cash+Online Total Balance', () => {
+test('ss-v1.12.75 pdf auto-adapt: opening offset + Cash+Online Total Balance', () => {
   const rsText = (paise) => `₹${(paise / 100).toLocaleString('en-IN', {
     minimumFractionDigits: 2 })}`;
   const opening = 4331800; // ₹43,318 offset, screenshot jaisa case
@@ -551,7 +551,7 @@ test('ss-v1.12.74 pdf auto-adapt: opening offset + Cash+Online Total Balance', (
   assert.match(parsed.warnings.join(' '), /different opening offsets/);
 });
 
-test('ss-v1.12.74 generic columns auto-map + balance opening inference', () => {
+test('ss-v1.12.75 generic columns auto-map + balance opening inference', () => {
   const cash = normalizeCashCsvImport({ csvText: [
     'Txn Dt,Narration,Withdrawal Amt,Deposit Amt,Closing Balance',
     '01/01/2022,Sale,,1000,44318',
@@ -581,7 +581,7 @@ test('ss-v1.12.74 generic columns auto-map + balance opening inference', () => {
   assert.equal(manyDuplicates.ready_count, 30);
 });
 
-test('ss-v1.12.74 existing empty book opening choice, signed online, undo restore', async () => {
+test('ss-v1.12.75 existing empty book opening choice, signed online, undo restore', async () => {
   const created = await call('/api/cashbooks', { method: 'POST', cookie: A.cookie,
     body: { name: 'Opening Choice Book', opening_balance_paise: 0 } });
   const emptyBookId = created.data.cashbook.id;
@@ -623,7 +623,7 @@ test('ss-v1.12.74 existing empty book opening choice, signed online, undo restor
   assert.equal(detail.data.summary.entry_count, 0);
 });
 
-test('ss-v1.12.74 sample preview-only + saving hides sample markers', () => {
+test('ss-v1.12.75 sample preview-only + saving hides sample markers', () => {
   const app = readAppSource();
   for (const marker of ['Sample entries', 'Preview only — not saved separately',
     'Saving the actual file entries once',
@@ -632,4 +632,195 @@ test('ss-v1.12.74 sample preview-only + saving hides sample markers', () => {
     'Online before → after', 's.saving']) {
     assert.ok(app.includes(marker), marker);
   }
+});
+
+test('ss-v1.12.75 pdf page-break Aug15 segment, online day98, formula score', () => {
+  const rsText = (paise) => `₹${(Math.abs(paise) / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: 2 })}`;
+  const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const opening = 4331800;
+  const days = [];
+  let running = opening;
+  let totalIn = 0, totalOut = 0, cashIn = 0, cashOut = 0;
+  let onlineIn = 0, onlineOut = 0;
+  for (let d = 0; d < 228; d++) { // 01 Jan .. 16 Aug 2022
+    const date = new Date(Date.UTC(2022, 0, 1 + d));
+    const label = `${String(date.getUTCDate()).padStart(2, '0')} ${monthNames[date.getUTCMonth()]}`;
+    const entries = [{ time: '10:00AM', type: 'in', mode: 'cash',
+      amount: 100000, note: `sale ${d}` }];
+    if (d >= 97) { // online day 98 se shuru: Cash only pehle 97 din match
+      entries.push({ time: '11:00AM', type: 'out', mode: 'online',
+        amount: 10000, note: `upi ${d}`,
+        labelStyle: d % 3 === 0 ? 'before' : d % 3 === 1 ? 'after' : 'same' });
+    }
+    if (label === '15 Aug') {
+      // Legit identical entries dono bachni chahiye.
+      entries.push({ time: '12:00PM', type: 'out', mode: 'cash',
+        amount: 10000, note: 'tea' });
+      entries.push({ time: '12:00PM', type: 'out', mode: 'cash',
+        amount: 10000, note: 'tea' });
+    }
+    if (label === '16 Aug') {
+      entries.push({ time: '09:00AM', type: 'in', mode: 'cash',
+        amount: 1234500, note: 'counter collection' });
+      entries.push({ time: '09:30AM', type: 'out', mode: 'cash',
+        amount: 50000, note: 'fuel' });
+    }
+    const inPaise = entries.filter((e) => e.type === 'in')
+      .reduce((sum, e) => sum + e.amount, 0);
+    const outPaise = entries.filter((e) => e.type === 'out')
+      .reduce((sum, e) => sum + e.amount, 0);
+    running += inPaise - outPaise;
+    totalIn += inPaise; totalOut += outPaise;
+    for (const e of entries) {
+      if (e.mode === 'cash' && e.type === 'in') cashIn += e.amount;
+      if (e.mode === 'cash' && e.type === 'out') cashOut += e.amount;
+      if (e.mode === 'online' && e.type === 'in') onlineIn += e.amount;
+      if (e.mode === 'online' && e.type === 'out') onlineOut += e.amount;
+    }
+    days.push({ label, entries, inPaise, outPaise,
+      daily: inPaise - outPaise, totalBalance: running });
+  }
+  const aug15 = days.find((day) => day.label === '15 Aug');
+  const aug16 = days.find((day) => day.label === '16 Aug');
+  const lines = [
+    [['Test Shop', 60, 70]],
+    [['Cashbook Statement', 230, 130]],
+    [['01 Jan 2022 - 16 Aug 2022 (Date Range)', 180, 230]],
+    [['Total IN (+)', 60, 70], ['Total OUT (-)', 230, 80], ['Net Balance', 400, 80]],
+    [[rsText(totalIn), 60, 80], [rsText(totalOut), 230, 80],
+      [`${rsText(totalIn - totalOut)} Cr`, 400, 90]],
+    [[`Cash : ${rsText(cashIn)}`, 60, 120], [`Cash : ${rsText(cashOut)}`, 230, 120],
+      [`Total balance on 31 Dec '21: ${rsText(opening)}`, 400, 170]],
+    [[`Online : ${rsText(onlineIn)}`, 60, 130],
+      [`Online : ${rsText(onlineOut)}`, 230, 130],
+      [`Total balance on 16 Aug '22: ${rsText(running)}`, 400, 170]],
+    [['Date', 30, 35], ['Total IN', 170, 55], ['Total OUT', 280, 60],
+      ['Daily Balance', 380, 80], ['Total Balance', 490, 80]],
+  ];
+  const pushDay = (day, entriesOverride) => {
+    const entries = entriesOverride || day.entries;
+    lines.push([[day.label, 30, 50]]);
+    lines.push([[rsText(day.inPaise), 170, 70], [rsText(day.outPaise), 280, 70],
+      [rsText(day.daily), 390, 70], [rsText(day.totalBalance), 500, 80]]);
+    lines.push([[`${day.entries.length} Entries`, 30, 55]]);
+    for (const entry of entries) {
+      lines.push([[entry.time, 30, 55]]);
+      const amountLine = [[rsText(entry.amount),
+        entry.type === 'in' ? 170 : 280, 60]];
+      if (entry.mode === 'online' && entry.labelStyle === 'before') {
+        lines.push([['ONLINE', 38, 35]]);
+      } else if (entry.mode === 'online' && entry.labelStyle !== 'after') {
+        amountLine.unshift(['ONLINE', 38, 35]);
+      }
+      lines.push(amountLine);
+      if (entry.mode === 'online' && entry.labelStyle === 'after') {
+        lines.push([['ONLINE', 38, 35]]);
+      }
+      lines.push([[entry.note, 30, 80]]);
+    }
+  };
+  for (const day of days) {
+    // Aug 16 ki aakhri 2 entries asal segment me nahi, repeat segment me hain.
+    pushDay(day, day.label === '16 Aug' ? day.entries.slice(0, -2) : undefined);
+  }
+  // Page-break repeat: Aug 16 ke baad Aug 15 header dobara, uske neeche
+  // Aug 16 ki 2 entries repeat — referee deficit se transfer honi chahiye,
+  // duplicate save nahi. (Aug 16 asal segment me woh entries hain hi;
+  // repeat segment ki copies excess hain, isliye pehle dedupe/transfer
+  // logic ko count+totals dono milane honge.)
+  pushDay(aug15, aug16.entries.slice(-2));
+  const pages = [];
+  for (let i = 0; i < lines.length; i += 45) {
+    pages.push({ width: 596, height: 842,
+      items: lines.slice(i, i + 45).flatMap((parts, j) =>
+        lineItems(30 + j * 16, parts)) });
+  }
+  const parsed = parseKhatabookStatement(pages);
+  assert.ok(parsed);
+  assert.equal(parsed.summary.day_count, 228, '366-groups jaisa duplicate date merge');
+  assert.equal(parsed.summary.segment_count, 229);
+  assert.deepEqual(parsed.warnings, [], JSON.stringify(parsed.warnings));
+  assert.equal(parsed.summary.balance_formula, 'total',
+    'online day98 ke baad Cash only lock nahi hoga');
+  assert.equal(parsed.summary.opening_balance_paise, opening);
+  assert.equal(parsed.summary.balance_matched_days, 228);
+  const parsedCashIn = parsed.entries
+    .filter((e) => e.mode === 'cash' && e.type === 'in')
+    .reduce((sum, e) => sum + e.amount_paise, 0);
+  const parsedOnlineOut = parsed.entries
+    .filter((e) => e.mode === 'online' && e.type === 'out')
+    .reduce((sum, e) => sum + e.amount_paise, 0);
+  assert.equal(parsedCashIn, cashIn, 'Cash IN summary se exact');
+  assert.equal(parsedOnlineOut, onlineOut, 'ONLINE alone-line entries online hi ginengi');
+  assert.equal(parsed.entries.filter((e) => e.note === 'tea').length, 2,
+    'legit identical entries preserve');
+});
+
+test('ss-v1.12.75 pdf duplicate segment dedupe + absolute negative balance', () => {
+  const rsText = (paise) => `₹${(Math.abs(paise) / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: 2 })}`;
+  // Opening 0, pehle din cash net negative: Total Balance bina minus ke
+  // absolute dikhta hai. Aug 15 segment Aug 16 ke baad exact repeat.
+  const days = [
+    { label: '14 Aug', inPaise: 0, outPaise: 57000, daily: -57000,
+      totalBalance: 57000, entries: [
+        { time: '10:00AM', type: 'out', mode: 'cash', amount: 57000, note: 'rent' }] },
+    { label: '15 Aug', inPaise: 100000, outPaise: 20000, daily: 80000,
+      totalBalance: 23000, entries: [
+        { time: '10:00AM', type: 'in', mode: 'cash', amount: 100000, note: 'sale' },
+        { time: '12:00PM', type: 'out', mode: 'cash', amount: 10000, note: 'tea' },
+        { time: '12:00PM', type: 'out', mode: 'cash', amount: 10000, note: 'tea' }] },
+    { label: '16 Aug', inPaise: 50000, outPaise: 0, daily: 50000,
+      totalBalance: 23000, entries: [
+        { time: '10:00AM', type: 'in', mode: 'online', amount: 50000,
+          note: 'upi sale', labelStyle: 'after' }] },
+  ];
+  const lines = [
+    [['Test Shop', 60, 70]],
+    [['Cashbook Statement', 230, 130]],
+    [['14 Aug 2022 - 16 Aug 2022 (Date Range)', 180, 230]],
+    [['Total IN (+)', 60, 70], ['Total OUT (-)', 230, 80], ['Net Balance', 400, 80]],
+    [[rsText(150000), 60, 80], [rsText(77000), 230, 80], [`${rsText(73000)} Cr`, 400, 90]],
+    [[`Cash : ${rsText(100000)}`, 60, 120], [`Cash : ${rsText(77000)}`, 230, 120],
+      [`Total balance on 13 Aug '22: ${rsText(0)}`, 400, 170]],
+    [[`Online : ${rsText(50000)}`, 60, 130], [`Online : ${rsText(0)}`, 230, 130],
+      [`Total balance on 16 Aug '22: ${rsText(23000)}`, 400, 170]],
+    [['Date', 30, 35], ['Total IN', 170, 55], ['Total OUT', 280, 60],
+      ['Daily Balance', 380, 80], ['Total Balance', 490, 80]],
+  ];
+  const pushDay = (day) => {
+    lines.push([[day.label, 30, 50]]);
+    lines.push([[rsText(day.inPaise), 170, 70], [rsText(day.outPaise), 280, 70],
+      [rsText(day.daily), 390, 70], [rsText(day.totalBalance), 500, 80]]);
+    lines.push([[`${day.entries.length} Entries`, 30, 55]]);
+    for (const entry of day.entries) {
+      lines.push([[entry.time, 30, 55]]);
+      const amountLine = [[rsText(entry.amount),
+        entry.type === 'in' ? 170 : 280, 60]];
+      if (entry.mode === 'online' && entry.labelStyle !== 'after') {
+        amountLine.unshift(['ONLINE', 38, 35]);
+      }
+      lines.push(amountLine);
+      if (entry.mode === 'online' && entry.labelStyle === 'after') {
+        lines.push([['ONLINE', 38, 35]]);
+      }
+      lines.push([[entry.note, 30, 80]]);
+    }
+  };
+  days.forEach(pushDay);
+  pushDay(days[1]); // Aug 15 exact repeat segment
+  const parsed = parseKhatabookStatement([{ width: 596, height: 842,
+    items: lines.flatMap((parts, i) => lineItems(30 + i * 16, parts)) }]);
+  assert.ok(parsed);
+  assert.equal(parsed.summary.day_count, 3);
+  assert.equal(parsed.summary.segment_count, 4);
+  assert.equal(parsed.entries.length, 5, 'repeat segment duplicate save nahi');
+  assert.equal(parsed.entries.filter((e) => e.note === 'tea').length, 2);
+  assert.equal(parsed.summary.duplicate_entries_removed, 3);
+  assert.equal(parsed.summary.balance_formula, 'cash');
+  assert.equal(parsed.summary.opening_balance_paise, 0);
+  assert.equal(parsed.summary.balance_matched_days, 3,
+    'absolute negative Total Balance bhi match');
+  assert.deepEqual(parsed.warnings, [], JSON.stringify(parsed.warnings));
 });

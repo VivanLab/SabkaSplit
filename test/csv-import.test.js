@@ -189,7 +189,7 @@ test('csv UI markers: Settings row, sample download, mapping, preview and undo',
   assert.match(sample, /Settlement,Settlement payment/);
 });
 
-test('ss-v1.12.74 split auto columns: fuzzy, money-out, headerless, ambiguous', () => {
+test('ss-v1.12.75 split auto columns: fuzzy, money-out, headerless, ambiguous', () => {
   const members = [{ id: 'a', name: 'Ashish' }, { id: 'm', name: 'Manoj' }];
   const fuzzy = normalizeCsvImport({ csvText: [
     'Txn Dt,Narration,Withdrawal Amt,Paid By Name,Split Among',
