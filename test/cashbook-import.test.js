@@ -10,7 +10,8 @@ import { readAppSource } from './source-bundle.js';
 const require = createRequire(import.meta.url);
 require('../public/pdf-import.js');
 const { parseKhatabookStatement, parseGenericPdfTable, detectImportFileKind,
-  sanitizeImportText, pdfRowsToCsv, PDF_IMPORT_MAX_PAGES } = globalThis.__sabkaPdfImport;
+  sanitizeImportText, pdfRowsToCsv, PDF_IMPORT_MAX_PAGES,
+  makePdfDateResolver, pdfValidDate } = globalThis.__sabkaPdfImport;
 
 const MIGRATIONS = ['0001_init.sql','0002_google_login.sql','0003_friends.sql','0004_list_icon_color.sql','0005_offline_client_uuid.sql','0006_password_reset_tokens.sql','0008_entry_photos.sql','0009_last_active.sql','0010_mobile_number.sql','0011_list_chat.sql','0012_friend_dm.sql','0013_safe_chat_phase1.sql','0014_safe_chat_phase2.sql','0015_web_push.sql','0016_safe_chat_pin.sql','0017_cashbook.sql','0018_invite_expiry.sql','0019_email_verification.sql','0020_csv_import.sql','0021_push_preferences.sql','0022_settlement_objections.sql','0023_cashbook_csv_import.sql','0024_import_opening_balance.sql'];
 function makeEnv() {
@@ -886,6 +887,115 @@ test('pdf statement self-adjust: multi-year dates, shifted columns, plain amount
      ['2024-12-31', 'in', 'cash']]);
   assert.equal(parsed.entries[0].note, 'sep 26 bill clear',
     'date-jaisa note day header nahi banta');
+  assert.equal(parsed.summary.balance_matched_days, 731);
+  assert.deepEqual(parsed.warnings, [], JSON.stringify(parsed.warnings));
+});
+
+
+test('ss-v1.12.78 pdf date resolver: leap day sirf leap year, Safari NaN poison nahi', () => {
+  // Phone bug: 29 Feb ka candidate 2023-02-29 banta tha; Safari me
+  // Date.parse NaN deta hai aur resolver uske baad poison ho jata tha
+  // (672 din, 3813 entries). Ab invalid candidate banta hi nahi.
+  assert.equal(pdfValidDate(29, 2, 2023), false);
+  assert.equal(pdfValidDate(29, 2, 2024), true);
+  const range = [null, '01', 'Jan', '2023', '31', 'Dec', '2024'];
+  for (const mode of ['sequential', 'ascending']) {
+    const r = makePdfDateResolver(range, mode);
+    assert.equal(r.resolve('01', 'Jan'), '2023-01-01', mode);
+    assert.equal(r.resolve('28', 'Feb'), '2023-02-28', mode);
+    assert.equal(r.resolve('01', 'Mar'), '2023-03-01', mode);
+    assert.equal(r.resolve('31', 'Dec'), '2023-12-31', mode);
+    assert.equal(r.resolve('01', 'Jan'), '2024-01-01', mode);
+    assert.equal(r.resolve('28', 'Feb'), '2024-02-28', mode);
+    assert.equal(r.resolve('29', 'Feb'), '2024-02-29', mode + ' leap day');
+    assert.equal(r.resolve('01', 'Mar'), '2024-03-01', mode);
+    assert.equal(r.resolve('31', 'Dec'), '2024-12-31', mode);
+  }
+  {
+    const r = makePdfDateResolver(range, 'descending');
+    assert.equal(r.resolve('31', 'Dec'), '2024-12-31', 'range-end anchor');
+    assert.equal(r.resolve('01', 'Mar'), '2024-03-01');
+    assert.equal(r.resolve('29', 'Feb'), '2024-02-29', 'leap day');
+    assert.equal(r.resolve('28', 'Feb'), '2024-02-28');
+    assert.equal(r.resolve('02', 'Jan'), '2024-01-02');
+    assert.equal(r.resolve('01', 'Jan'), '2024-01-01');
+    assert.equal(r.resolve('31', 'Dec'), '2023-12-31');
+    assert.equal(r.resolve('30', 'Dec'), '2023-12-30');
+  }
+  {
+    // Sequential dense descending (har din header) bhi sahi saal rakhta hai.
+    const r = makePdfDateResolver(range, 'sequential');
+    assert.equal(r.resolve('31', 'Dec'), '2024-12-31');
+    assert.equal(r.resolve('30', 'Dec'), '2024-12-30');
+    assert.equal(r.resolve('02', 'Jan'), '2024-01-02');
+    assert.equal(r.resolve('01', 'Jan'), '2024-01-01');
+    assert.equal(r.resolve('31', 'Dec'), '2023-12-31');
+    assert.equal(r.resolve('30', 'Dec'), '2023-12-30');
+  }
+});
+
+test('ss-v1.12.78 pdf descending multi-year leap statement exact', () => {
+  // Descending statement (31 Dec 2024 -> 01 Jan 2023), shifted columns:
+  // din ulta order, 29 Feb sirf 2024, Total Balance chronological.
+  const plain = (paise) => (paise / 100).toFixed(2);
+  const special = new Map([
+    ['2024-02-29', [{ time: '09:00AM', type: 'out', mode: 'cash',
+      amount: 108000, note: 'leap day' }]],
+    ['2024-01-01', [{ time: '11:00AM', type: 'in', mode: 'online',
+      amount: 100000, note: 'upi' }]],
+    ['2023-01-01', [{ time: '12:00PM', type: 'in', mode: 'cash',
+      amount: 50000, note: 'sale' }]],
+  ]);
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const dayRows = [];
+  let runningCash = 100000;
+  for (let t = Date.UTC(2023, 0, 1); t <= Date.UTC(2024, 11, 31); t += 86400000) {
+    const d = new Date(t);
+    const isoDate = d.toISOString().slice(0, 10);
+    const dayEntries = special.get(isoDate) || [];
+    runningCash += dayEntries.filter((e) => e.mode === 'cash')
+      .reduce((sum, e) => sum + (e.type === 'in' ? e.amount : -e.amount), 0);
+    dayRows.push({ d, dayEntries, runningCash });
+  }
+  const lines = [
+    [['Test Shop', 60, 70]],
+    [['Cashbook Statement', 230, 130]],
+    [['01 Jan 2023 - 31 Dec 2024 (Date Range)', 180, 230]],
+    [['Total IN (+)', 60, 70], ['Total OUT (-)', 230, 80], ['Net Balance', 400, 80]],
+    [['₹1,500.00', 60, 80], ['₹1,080.00', 230, 80], ['₹420.00 Cr', 400, 90]],
+    [['Cash : ₹500.00', 60, 110], ['Cash : ₹1,080.00', 230, 110],
+      ["Total balance on 31 Dec '22: ₹1,000.00", 400, 170]],
+    [['Online : ₹1,000.00', 60, 120], ['Online : ₹0.00', 230, 110],
+      ["Total balance on 31 Dec '24: ₹420.00", 400, 170]],
+    [['Date', 30, 35], ['Total IN', 205, 55], ['Total OUT', 315, 60],
+      ['Daily Balance', 415, 80], ['Total Balance', 525, 70]],
+  ];
+  for (const { d, dayEntries, runningCash: running } of [...dayRows].reverse()) {
+    const inPaise = dayEntries.filter((e) => e.type === 'in')
+      .reduce((sum, e) => sum + e.amount, 0);
+    const outPaise = dayEntries.filter((e) => e.type === 'out')
+      .reduce((sum, e) => sum + e.amount, 0);
+    lines.push([[`${String(d.getUTCDate()).padStart(2, '0')} ${months[d.getUTCMonth()]}`, 30, 50]]);
+    lines.push([[plain(inPaise), 205, 60], [plain(outPaise), 315, 60],
+      [plain(Math.abs(inPaise - outPaise)), 425, 60],
+      [plain(Math.abs(running)), 525, 70]]);
+    lines.push([[`${dayEntries.length} ${dayEntries.length === 1 ? 'Entry' : 'Entries'}`, 30, 55]]);
+    for (const entry of dayEntries) {
+      lines.push([[entry.time, 30, 55]]);
+      const amountLine = [[plain(entry.amount),
+        entry.type === 'in' ? 205 : 315, 60]];
+      if (entry.mode === 'online') amountLine.unshift(['ONLINE', 38, 35]);
+      lines.push(amountLine);
+      lines.push([[entry.note, 30, 90]]);
+    }
+  }
+  const parsed = parseKhatabookStatement([{ width: 640, height: 842,
+    items: lines.flatMap((parts, i) => lineItems(30 + i * 16, parts)) }]);
+  assert.ok(parsed);
+  assert.equal(parsed.summary.day_count, 731, 'descending do saal ke saare din');
+  assert.deepEqual(parsed.entries.map((e) => [e.date, e.type, e.mode]),
+    [['2023-01-01', 'in', 'cash'], ['2024-01-01', 'in', 'online'],
+     ['2024-02-29', 'out', 'cash']]);
   assert.equal(parsed.summary.balance_matched_days, 731);
   assert.deepEqual(parsed.warnings, [], JSON.stringify(parsed.warnings));
 });

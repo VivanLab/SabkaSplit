@@ -58,12 +58,13 @@ const pdfAmountsIn = (text) =>
 // Tolerance strategy ka hissa hai: kuch PDF generators ek hi row ke items
 // ko thoda alag y par rakhte hain, isliye parser kai tolerance try karke
 // referee (day totals/entry count/summary) se best chunata hai.
-function pdfPagesToLines(pages, tolerance = 4) {
+function pdfPagesToLines(pages, tolerance = 4, order = 'yx') {
   const lines = [];
   pages.forEach((page, pageIndex) => {
+    // 'yx' geometry order; 'content' PDF ka apna item order.
     const items = [...(page.items || [])]
-      .filter((it) => sanitizeImportText(it.str).trim() !== '')
-      .sort((a, b) => a.y - b.y || a.x - b.x);
+      .filter((it) => sanitizeImportText(it.str).trim() !== '');
+    if (order !== 'content') items.sort((a, b) => a.y - b.y || a.x - b.x);
     let current = null;
     for (const item of items) {
       if (!current || Math.abs(item.y - current.y) > tolerance) {
@@ -85,13 +86,39 @@ const joinPdfNote = (a, b) => !a ? b
 const pdfIsFooter = (text) =>
   /^(Page \d+ of \d+|Start Using|Help:|T&C Apply|Install$|Report Generated)/i.test(text);
 
-// Date header me aksar year nahi hota ("01 Jan"). Multi-year statement
-// (2023-2024) me har date ko pehle saal me daalna galat hai — 2024 ki
-// entries 2023 se merge ho jati hain. Sequential resolver document order
-// dekhta hai: pichhli date ke sabse paas wala saal chunta hai, isliye
-// Dec -> Jan par saal badhta hai lekin page-break par repeat hua purana
-// din (Aug 15 after Aug 16) wahi saal rakhta hai. 'first' aur
-// 'descending' bhi strategies hain; referee scoring best chunata hai.
+// Date header me aksar year nahi hota ("01 Jan"); multi-year statement me
+// har date pehle saal me daalna galat hai (dusra saal merge ho jata hai).
+// Phone (Safari) bug: "29 Feb" ka candidate 2023-02-29 banta tha; V8
+// Date.parse use 01 Mar roll-over karta hai, Safari NaN deta hai —
+// diff/penalty/sort NaN hokar resolver poison ho jata tha (672 din,
+// 3813 entries). Isliye invalid candidate banta hi nahi (leap day sirf
+// leap year), Date.parse bilkul nahi — civil-days maths har engine me same.
+const pdfIsLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+const pdfValidDate = (day, month, year) => {
+  const d = Number(day), m = Number(month), y = Number(year);
+  if (!Number.isInteger(d) || !Number.isInteger(m) || !Number.isInteger(y)) return false;
+  if (m < 1 || m > 12 || d < 1) return false;
+  const daysInMonth = [31, pdfIsLeapYear(y) ? 29 : 28, 31, 30, 31, 30,
+    31, 31, 30, 31, 30, 31][m - 1];
+  return d <= daysInMonth;
+};
+// Howard Hinnant civil-from-days inverse: 1970-01-01 se din, bina Date ke.
+const pdfCivilDays = (y, m, d) => {
+  const yy = m <= 2 ? y - 1 : y;
+  const era = Math.floor(yy / 400);
+  const yoe = yy - era * 400;
+  const mp = (m + 9) % 12;
+  const doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+};
+const pdfIsoDays = (isoDate) => {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m || !pdfValidDate(m[3], m[2], m[1])) return null;
+  return pdfCivilDays(Number(m[1]), Number(m[2]), Number(m[3]));
+};
+const pdfIsoValid = (isoDate) => pdfIsoDays(isoDate) !== null;
+
 function makePdfDateResolver(range, mode = 'sequential') {
   const iso = (d, mon, y) =>
     `${y}-${String(PDF_MONTHS[String(mon).toLowerCase()] || 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
@@ -99,39 +126,60 @@ function makePdfDateResolver(range, mode = 'sequential') {
   const dateTo = range ? iso(range[4], range[5], range[6]) : null;
   const startYear = range ? Number(range[3]) : new Date().getFullYear();
   const endYear = range ? Number(range[6]) : startYear;
-  const dayMs = 86400000;
-  let last = null;
+  const fromDays = pdfIsoDays(dateFrom);
+  const toDays = pdfIsoDays(dateTo);
+  let last = null; // hamesha valid ISO date hi rehta hai
   const resolve = (day, mon, explicitYear) => {
+    const month = PDF_MONTHS[String(mon).toLowerCase()] || 1;
     if (explicitYear) {
       const y = Number(explicitYear) < 100 ? 2000 + Number(explicitYear)
         : Number(explicitYear);
-      last = iso(day, mon, y);
-      return last;
+      const picked = iso(day, mon, y);
+      // Explicit invalid date last-valid ko poison na kare (score penalty alag).
+      if (pdfValidDate(day, month, y)) last = picked;
+      return picked;
     }
-    const candidates = [];
-    for (let y = startYear; y <= endYear; y++) candidates.push(iso(day, mon, y));
+    let candidates = [];
+    for (let y = startYear; y <= endYear; y++) {
+      if (pdfValidDate(day, month, y)) candidates.push(iso(day, mon, y));
+    }
+    if (!candidates.length) return iso(day, mon, startYear);
+    const inRange = candidates.filter((c) => (!dateFrom || c >= dateFrom)
+      && (!dateTo || c <= dateTo));
+    if (inRange.length) candidates = inRange;
+    const withDiff = candidates.map((c) => ({
+      c, days: pdfIsoDays(c),
+      diff: last ? pdfIsoDays(c) - pdfIsoDays(last) : null,
+    }));
     let picked;
-    if (mode === 'first' || !last) {
-      picked = candidates.find((c) => (!dateFrom || c >= dateFrom)
-        && (!dateTo || c <= dateTo)) || candidates[0];
-      if (mode === 'descending' && !last) {
-        picked = [...candidates].reverse()
-          .find((c) => (!dateTo || c <= dateTo) && (!dateFrom || c >= dateFrom))
-          || candidates[candidates.length - 1];
-      }
+    if (!last) {
+      // Range-anchored pehla header: ascending 01 Jan, descending 31 Dec.
+      if (mode === 'descending' || mode === 'last') {
+        picked = candidates[candidates.length - 1];
+      } else if (mode === 'first' || mode === 'ascending') {
+        picked = candidates[0];
+      } else if (fromDays !== null && toDays !== null) {
+        picked = withDiff.sort((a, b) =>
+          Math.min(Math.abs(a.days - fromDays), Math.abs(a.days - toDays))
+          - Math.min(Math.abs(b.days - fromDays), Math.abs(b.days - toDays)))[0].c;
+      } else picked = candidates[0];
+    } else if (mode === 'first') {
+      picked = candidates[0];
+    } else if (mode === 'last') {
+      picked = candidates[candidates.length - 1];
+    } else if (mode === 'ascending') {
+      // Page-break repeat din (chhota peeche) wahi saal rakhega.
+      picked = (withDiff.find((x) => x.diff >= -2)
+        || withDiff[withDiff.length - 1]).c;
+    } else if (mode === 'descending') {
+      picked = ([...withDiff].reverse().find((x) => x.diff <= 2)
+        || withDiff[0]).c;
     } else {
-      const lastMs = Date.parse(`${last}T00:00:00Z`);
-      picked = candidates.map((c) => ({
-        c, diff: (Date.parse(`${c}T00:00:00Z`) - lastMs) / dayMs,
-      })).sort((a, b) => {
-        // Sequential: aage badhna natural hai, chhota peeche repeat segment
-        // hai, bada peeche matlab saal wrap. Descending iska ulta.
-        const penalty = (diff) => mode === 'descending'
-          ? (diff <= 0 ? -diff : diff * 4)
-          : (diff >= 0 ? diff : -diff * (Math.abs(diff) > 62 ? 4 : 1));
-        return penalty(a.diff) - penalty(b.diff)
-          || Math.abs(a.diff) - Math.abs(b.diff);
-      })[0].c;
+      // Sequential: pichhli date ke sabse paas wala saal, dono disha.
+      const penalty = (diff) => diff >= 0 ? diff
+        : -diff * (Math.abs(diff) > 7 ? 10 : 1);
+      picked = withDiff.sort((a, b) => penalty(a.diff) - penalty(b.diff)
+        || Math.abs(a.diff) - Math.abs(b.diff))[0].c;
     }
     last = picked;
     return picked;
@@ -225,7 +273,7 @@ function pdfStatementColumns(lines, strategy) {
 // cash+online. Isliye opening offset guess nahi hota — har din ke
 // Total Balance se formula + opening dono auto-detect hote hain.
 function parseKhatabookStatementOnce(pages, opts = {}) {
-  const lines = pdfPagesToLines(pages, opts.tolerance ?? 4);
+  const lines = pdfPagesToLines(pages, opts.tolerance ?? 4, opts.order || 'yx');
   const fullText = lines.map((l) => l.text).join('\n');
   if (!/Cashbook Statement/i.test(fullText) || !/Daily Balance/i.test(fullText)) {
     return null;
@@ -662,7 +710,10 @@ function parseKhatabookStatementOnce(pages, opts = {}) {
   ].map(([name, label, pick], order) => {
     let cumulative = 0;
     const offsets = [];
-    for (const d of dayFacts) {
+    // Total Balance chronological hai — cumulative date order me.
+    const chronological = [...dayFacts]
+      .sort((a, b) => a.day.date.localeCompare(b.day.date));
+    for (const d of chronological) {
       cumulative += pick(d);
       if (d.day.total_balance_paise !== null) {
         // Total Balance negative ho to statement bina minus ke absolute
@@ -711,8 +762,10 @@ function parseKhatabookStatementOnce(pages, opts = {}) {
     || a.order - b.order);
   const balance = balanceCandidates[0];
   const inferredOpening = balance?.total ? balance.opening : opening;
-  const lastDayBalance = [...days].reverse()
-    .find((d) => d.total_balance_paise !== null)?.total_balance_paise ?? null;
+  const lastDayBalance = [...days]
+    .filter((d) => d.total_balance_paise !== null)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .at(-1)?.total_balance_paise ?? null;
   const signedClosing = balance?.total && balance.opening !== null
     ? balance.opening + balance.finalCumulative : null;
   const inferredClosing = signedClosing !== null && lastDayBalance !== null
@@ -740,6 +793,8 @@ function parseKhatabookStatementOnce(pages, opts = {}) {
     summary: {
       book_name: bookName, date_from: dateFrom, date_to: dateTo,
       entry_count: entries.length,
+      pdf_entry_count: days.length && days.every((d) => d.entry_count !== null)
+        ? days.reduce((sum, d) => sum + d.entry_count, 0) : null,
       total_in_paise: totalIn, total_out_paise: totalOut,
       cash_in_paise: cashIn, cash_out_paise: cashOut,
       online_in_paise: onlineIn, online_out_paise: onlineOut,
@@ -785,13 +840,22 @@ function statementParseScore(parsed) {
     + diff(s.online_out_paise, sum('out', 'online'));
   const balanceRatio = s.balance_day_count
     ? s.balance_matched_days / s.balance_day_count : 0;
+  // Invalid date sabse bhari penalty — exact valid parse hamesha jeetega.
+  const invalidDates = parsed.entries.filter((e) => !pdfIsoValid(e.date)).length
+    + (parsed.days || []).filter((d) => !pdfIsoValid(d.date)).length;
+  const entryCountDiff = s.pdf_entry_count === null || s.pdf_entry_count === undefined
+    ? 0 : Math.abs(s.pdf_entry_count - parsed.entries.length);
   return balanceRatio * 100000
+    - invalidDates * 1000000
+    - entryCountDiff * 10000
     - parsed.warnings.length * 1000
     - Math.min(summaryDiff, 1000000) / 100
     + Math.min(parsed.entries.length, 10000) / 1000;
 }
 function statementParseExact(parsed) {
   if (!parsed || parsed.warnings.length) return false;
+  if (parsed.entries.some((e) => !pdfIsoValid(e.date))) return false;
+  if ((parsed.days || []).some((d) => !pdfIsoValid(d.date))) return false;
   const s = parsed.summary;
   const sum = (type, mode) => parsed.entries
     .filter((e) => e.type === type && (!mode || e.mode === mode))
@@ -803,20 +867,28 @@ function statementParseExact(parsed) {
     && eq(s.cash_out_paise, sum('out', 'cash'))
     && eq(s.online_in_paise, sum('in', 'online'))
     && eq(s.online_out_paise, sum('out', 'online'))
+    && (s.pdf_entry_count === null || s.pdf_entry_count === undefined
+      || s.pdf_entry_count === parsed.entries.length)
     && (!s.balance_day_count
       || s.balance_matched_days === s.balance_day_count);
 }
 function parseKhatabookStatement(pages) {
   const strategies = [
     { tolerance: 4, columns: 'header', dateMode: 'sequential' },
+    { tolerance: 4, columns: 'header', dateMode: 'ascending' },
+    { tolerance: 4, columns: 'header', dateMode: 'descending' },
     { tolerance: 4, columns: 'cluster', dateMode: 'sequential' },
     { tolerance: 4, columns: 'fixed', dateMode: 'sequential' },
     { tolerance: 2, columns: 'header', dateMode: 'sequential' },
     { tolerance: 6, columns: 'header', dateMode: 'sequential' },
+    { tolerance: 1, columns: 'header', dateMode: 'ascending' },
+    { tolerance: 8, columns: 'header', dateMode: 'descending' },
     { tolerance: 4, columns: 'header', dateMode: 'first' },
-    { tolerance: 4, columns: 'header', dateMode: 'descending' },
-    { tolerance: 2, columns: 'cluster', dateMode: 'sequential' },
-    { tolerance: 6, columns: 'cluster', dateMode: 'sequential' },
+    { tolerance: 4, columns: 'header', dateMode: 'last' },
+    { tolerance: 2, columns: 'cluster', dateMode: 'descending' },
+    { tolerance: 6, columns: 'cluster', dateMode: 'ascending' },
+    { tolerance: 4, columns: 'header', dateMode: 'sequential', order: 'content' },
+    { tolerance: 4, columns: 'header', dateMode: 'descending', order: 'content' },
   ];
   let best = null;
   for (const opts of strategies) {
@@ -838,7 +910,7 @@ function parseKhatabookStatement(pages) {
 // Category/Type line, participants "Name ₹share; ...", Grand Total,
 // phir Settlements section. Totals referee hain — mismatch par warning.
 function parseSabkaSplitStatementOnce(pages, opts = {}) {
-  const lines = pdfPagesToLines(pages, opts.tolerance ?? 4);
+  const lines = pdfPagesToLines(pages, opts.tolerance ?? 4, opts.order || 'yx');
   const fullText = lines.map((l) => l.text).join('\n');
   if (!/Split Statement/i.test(fullText) || !/Split among/i.test(fullText)) return null;
   const range = fullText.match(/(\d{1,2}) (\w{3}) (\d{4})\s*-\s*(\d{1,2}) (\w{3}) (\d{4})/);
@@ -976,18 +1048,24 @@ function parseSabkaSplitStatementOnce(pages, opts = {}) {
 function parseSabkaSplitStatement(pages) {
   const strategies = [
     { tolerance: 4, columns: 'header', dateMode: 'sequential' },
+    { tolerance: 4, columns: 'header', dateMode: 'ascending' },
+    { tolerance: 4, columns: 'header', dateMode: 'descending' },
     { tolerance: 4, columns: 'fixed', dateMode: 'sequential' },
     { tolerance: 2, columns: 'header', dateMode: 'sequential' },
     { tolerance: 6, columns: 'header', dateMode: 'sequential' },
     { tolerance: 4, columns: 'header', dateMode: 'first' },
-    { tolerance: 4, columns: 'header', dateMode: 'descending' },
+    { tolerance: 4, columns: 'header', dateMode: 'last' },
+    { tolerance: 4, columns: 'header', dateMode: 'sequential', order: 'content' },
+    { tolerance: 4, columns: 'header', dateMode: 'descending', order: 'content' },
   ];
   let best = null;
   for (const opts of strategies) {
     const parsed = parseSabkaSplitStatementOnce(pages, opts);
     if (!parsed) return null;
-    if (!parsed.warnings.length) return parsed;
-    const score = -parsed.warnings.length * 1000 + parsed.entry_count;
+    const invalidDates = parsed.rows.filter((r) => !pdfIsoValid(r[0])).length;
+    if (!parsed.warnings.length && !invalidDates) return parsed;
+    const score = -invalidDates * 1000000
+      - parsed.warnings.length * 1000 + parsed.entry_count;
     if (!best || score > best.score) best = { parsed, score };
   }
   return best.parsed;
@@ -1199,4 +1277,5 @@ async function parseSplitPdfFile(file, onProgress) {
 // Tests ke liye (browser me harmless).
 globalThis.__sabkaPdfImport = { parseKhatabookStatement, parseSabkaSplitStatement, parseGenericPdfTable,
   pdfPagesToLines, pdfAmountPaise, pdfRowsToCsv, detectImportFileKind,
+  makePdfDateResolver, pdfValidDate, pdfIsoValid,
   sanitizeImportText, PDF_IMPORT_MAX_PAGES };

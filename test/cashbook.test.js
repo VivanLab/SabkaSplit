@@ -435,7 +435,7 @@ test('cashbook speed: page-wise entries, server search/date, report aggregates',
   assert.match(app, /api\\\/cashbooks/, 'cashbook GET cacheable');
 });
 
-test('cashbook font smaller + line height lower (ss-v1.12.77 local)', () => {
+test('cashbook font smaller + line height lower (ss-v1.12.78 local)', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   // Main: entry rows 54px -> 46px, tighter gaps/padding, smaller fonts.
   assert.match(css, /body \.cash-entries\{gap:3px\}/);

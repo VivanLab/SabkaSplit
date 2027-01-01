@@ -35,7 +35,7 @@ const cashReport = {
   ],
 };
 
-test('ss-v1.12.77 cashbook statement: exact reference columns/rows/info', () => {
+test('ss-v1.12.78 cashbook statement: exact reference columns/rows/info', () => {
   const { TKPDF } = load('pdf.js');
   const bytes = TKPDF.buildCashbookPdfBytes({
     book: { name: 'Sample Cashbook' }, report: cashReport,
@@ -63,7 +63,7 @@ test('ss-v1.12.77 cashbook statement: exact reference columns/rows/info', () => 
   assert.ok(plain.includes('-Rs. 500.00'), 'negative running cash signed, not absolute');
 });
 
-test('ss-v1.12.77 split statement: same pattern, split fields, settlements', () => {
+test('ss-v1.12.78 split statement: same pattern, split fields, settlements', () => {
   const { TKPDF } = load('pdf.js');
   const bytes = TKPDF.buildListPdfBytes({
     list: { name: 'Sample Trip' }, me: { id: 'a', name: 'Ashish' },
@@ -105,7 +105,7 @@ const page = (rows) => [{ width: 595.92, height: 841.92,
   items: rows.flatMap((row, i) => row.map(([x, str]) =>
     ({ ...item(x, str), y: 40 + i * 16 }))) }];
 
-test('ss-v1.12.77 round-trip: cashbook + split statement parsers, zero warnings', () => {
+test('ss-v1.12.78 round-trip: cashbook + split statement parsers, zero warnings', () => {
   const ctx = load('pdf-import.js');
   const cash = ctx.__sabkaPdfImport.parseKhatabookStatement(page([
     [[66, 'Sample Cashbook'], [430, 'SabkaSplit Cashbook']],
@@ -181,9 +181,9 @@ test('ss-v1.12.77 round-trip: cashbook + split statement parsers, zero warnings'
   assert.equal(split.rows[2][1], 'Settlement');
 });
 
-test('ss-v1.12.77 typography: thin/small, summary amount one line auto-fit', () => {
+test('ss-v1.12.78 typography: thin/small, summary amount one line auto-fit', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
-  const block = css.slice(css.indexOf('ss-v1.12.77 local: reference typography'));
+  const block = css.slice(css.indexOf('ss-v1.12.78 local: reference typography'));
   assert.ok(block.length > 500);
   for (const x of [
     'body .cash-report-total b{font-size:min(13px,3.45vw);font-weight:500',
