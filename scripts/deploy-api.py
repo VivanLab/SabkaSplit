@@ -92,22 +92,22 @@ def main() -> int:
                 # wo GitHub raw se fetch hoti hai, hash verify ke saath. Isliye
                 # deploy se pehle GitHub push zaroori hai.
                 "gz": gz if len(gz) <= 120000 else "",
-                "url": ("https://raw.githubusercontent.com/VivanLab/SabkaSplit/main/public/" + name)
+                "url": ("https://cdn.jsdelivr.net/gh/VivanLab/SabkaSplit@main/public/" + name)
                        if len(gz) > 120000 else "",
             }
     # Worker ab chhote ES modules me hai; src ke saare .js upload hote hain
     # taaki naya module judne par deploy script chup-chaap purana na reh jaye.
-    # Worker modules GitHub raw se fetch hote hain (hash verify ke saath):
-    # saare modules ek connector argv me bhejna limit se bahar ho gaya hai,
-    # isliye deploy se pehle GitHub push zaroori hai (large assets jaisa hi).
-    mods = {}
-    for n in sorted(os.listdir(os.path.join(ROOT, "src"))):
-        if n.endswith(".js"):
-            data = open(os.path.join(ROOT, "src", n), "rb").read()
-            mods[n] = {
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "url": "https://raw.githubusercontent.com/VivanLab/SabkaSplit/main/src/" + n,
-            }
+    # Worker modules ek combined gzip blob me jate hain: alag-alag gz-b64
+    # total connector argv limit se bahar ho gaya tha, combined ~113KB hai.
+    mod_names = [n for n in sorted(os.listdir(os.path.join(ROOT, "src"))) if n.endswith(".js")]
+    mod_blob = b""
+    mod_lens = {}
+    for n in mod_names:
+        data = open(os.path.join(ROOT, "src", n), "rb").read()
+        mod_lens[n] = len(data)
+        mod_blob += data
+    mods = {"lens": mod_lens,
+            "gz": base64.b64encode(gzip.compress(mod_blob, 9)).decode()}
 
     # Phase 1: manifest only.
     phase1 = """
@@ -142,7 +142,7 @@ async () => {
 %s
   const form=new FormData();
   for(const h of GROUP){const f=FILES[h];let raw;
-    if(f.url){const r=await fetch(f.url);if(!r.ok)return{stage:'fetch-large-asset',status:r.status,file:f.name};
+    if(f.url){const r=await fetch(f.url,{headers:{'User-Agent':'SabkaSplit-deploy','Accept':'*/*'}});if(!r.ok)return{stage:'fetch-large-asset',status:r.status,file:f.name};
       raw=new Uint8Array(await r.arrayBuffer());
       const digest=await crypto.subtle.digest('SHA-256',raw);
       const hex=[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
@@ -182,13 +182,10 @@ async () => {
       run_worker_first:true}}};
   const form=new FormData();
   form.append('metadata',new Blob([JSON.stringify(metadata)],{type:'application/json'}));
-  for(const [name,m] of Object.entries(MODS)){const r=await fetch(m.url);
-    if(!r.ok)return{stage:'fetch-module',status:r.status,file:name};
-    const raw=new Uint8Array(await r.arrayBuffer());
-    const digest=await crypto.subtle.digest('SHA-256',raw);
-    const hex=[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
-    if(hex!==m.sha256)return{stage:'module-hash-mismatch',file:name};
-    form.append(name,new Blob([raw],{type:'application/javascript+module'}),name);}
+  const blob=await gunzip(MODS.gz); let off=0;
+  for(const [name,len] of Object.entries(MODS.lens)){
+    form.append(name,new Blob([blob.subarray(off,off+len)],{type:'application/javascript+module'}),name);
+    off+=len;}
   const put=await cloudflare.request({method:'PUT',
     path:`/accounts/${accountId}/workers/scripts/travel-khata`,body:form});
   let schedules=null;
