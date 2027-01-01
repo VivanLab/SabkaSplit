@@ -1,5 +1,9 @@
 # SabkaSplit
 
+> **Future work starts here:** read **[ROADMAP.md](ROADMAP.md)** for what
+> remains (priority order, owner blockers, decisions) and
+> **[AGENTS.md](AGENTS.md)** for the working rules before changing anything.
+
 **Split bills, not friendships.** (Renamed from Travel Khata on 2026-12-25, user final.)
 
 Free public expense-splitting + daily cashbook web app (Splitser-like, India-first). Splits + Cashbook, one free app. Anyone can
