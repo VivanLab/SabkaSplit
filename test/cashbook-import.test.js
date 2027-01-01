@@ -999,3 +999,121 @@ test('ss-v1.12.78 pdf descending multi-year leap statement exact', () => {
   assert.equal(parsed.summary.balance_matched_days, 731);
   assert.deepEqual(parsed.warnings, [], JSON.stringify(parsed.warnings));
 });
+
+test('ss-v1.12.79 pdf date-like notes, segment repair, balance discontinuity', () => {
+  const rsText = (paise) => `₹${(paise / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: 2 })}`;
+  const build = ({ range, summary, days }) => {
+    const lines = [
+      [['Test Shop', 60, 70]],
+      [['Cashbook Statement', 230, 130]],
+      [[range, 180, 230]],
+      [['Total IN (+)', 60, 70], ['Total OUT (-)', 230, 80], ['Net Balance', 400, 80]],
+      [[rsText(summary.totalIn), 60, 80], [rsText(summary.totalOut), 230, 80],
+        [`${rsText(Math.abs(summary.totalIn - summary.totalOut))} Cr`, 400, 90]],
+      [[`Cash : ${rsText(summary.cashIn)}`, 60, 120],
+        [`Cash : ${rsText(summary.cashOut)}`, 230, 120],
+        [`Total balance before: ${rsText(summary.opening)}`, 400, 170]],
+      [[`Online : ${rsText(summary.onlineIn || 0)}`, 60, 130],
+        [`Online : ${rsText(summary.onlineOut || 0)}`, 230, 130],
+        [`Total balance after: ${rsText(summary.closing)}`, 400, 170]],
+      [['Date', 30, 35], ['Total IN', 170, 55], ['Total OUT', 280, 60],
+        ['Daily Balance', 380, 80], ['Total Balance', 490, 80]],
+    ];
+    for (const day of days) {
+      lines.push([[day.label, 30, 50]]);
+      lines.push([[rsText(day.totalIn), 170, 70], [rsText(day.totalOut), 280, 70],
+        [rsText(day.daily), 390, 70], [rsText(day.totalBalance), 500, 80]]);
+      lines.push([[`${day.count} ${day.count === 1 ? 'Entry' : 'Entries'}`, 30, 55]]);
+      for (const entry of day.entries) {
+        lines.push([[entry.time, 30, 55]]);
+        lines.push([[rsText(entry.amount), entry.type === 'in' ? 170 : 280, 60]]);
+        for (const note of entry.notes || []) lines.push([[note, 30, 110]]);
+      }
+    }
+    return parseKhatabookStatement([{ width: 596, height: 842,
+      items: lines.flatMap((parts, i) => lineItems(30 + i * 16, parts)) }]);
+  };
+
+  // Note me date ("may 26 clear", "1 sep 26") day header nahi banti.
+  const noted = build({
+    range: '19 Sep 2026 - 19 Sep 2026 (Date Range)',
+    summary: { totalIn: 17000, totalOut: 10000, cashIn: 17000,
+      cashOut: 10000, opening: 100000, closing: 107000 },
+    days: [{ label: '19 Sep', totalIn: 17000, totalOut: 10000, daily: 7000,
+      totalBalance: 107000, count: 4, entries: [
+        { time: '10:00AM', type: 'in', amount: 10000,
+          notes: ['sale', 'may 26 clear'] },
+        { time: '11:00AM', type: 'in', amount: 7000,
+          notes: ['supplier', 'all clear till', '1 sep 26'] },
+        { time: '12:00PM', type: 'out', amount: 8000, notes: ['card bill'] },
+        { time: '01:00PM', type: 'out', amount: 2000, notes: ['rent'] },
+      ] }],
+  });
+  assert.ok(noted);
+  assert.deepEqual(noted.entries.map((e) => e.date),
+    Array(4).fill('2026-09-19'), 'date-jaisi notes entries ko din nahi badalti');
+  assert.match(noted.entries[0].note, /may 26 clear/);
+  assert.match(noted.entries[1].note, /1 sep 26/);
+  assert.deepEqual(noted.warnings, [], JSON.stringify(noted.warnings));
+
+  // Segment repair: do alag dinon ka excess ek deficit din me exact fit.
+  const repaired = build({
+    range: '01 Jan 2026 - 03 Jan 2026 (Date Range)',
+    summary: { totalIn: 7000, totalOut: 28000, cashIn: 7000,
+      cashOut: 28000, opening: 100000, closing: 79000 },
+    days: [
+      { label: '01 Jan', totalIn: 0, totalOut: 10000, daily: 10000,
+        totalBalance: 90000, count: 1, entries: [
+          { time: '10:00AM', type: 'out', amount: 10000, notes: ['tea'] },
+          { time: '11:00AM', type: 'in', amount: 7000, notes: ['sale'] },
+        ] },
+      { label: '02 Jan', totalIn: 0, totalOut: 10000, daily: 10000,
+        totalBalance: 80000, count: 1, entries: [
+          { time: '10:00AM', type: 'out', amount: 10000, notes: ['rent'] },
+          { time: '11:00AM', type: 'out', amount: 8000, notes: ['card'] },
+        ] },
+      { label: '03 Jan', totalIn: 7000, totalOut: 8000, daily: 1000,
+        totalBalance: 79000, count: 2, entries: [] },
+    ],
+  });
+  assert.ok(repaired);
+  assert.equal(repaired.summary.transferred_entries, 2);
+  assert.deepEqual(repaired.entries.map((e) => [e.date, e.note]),
+    [['2026-01-01', 'tea'], ['2026-01-02', 'rent'],
+     ['2026-01-03', 'sale'], ['2026-01-03', 'card']]);
+  assert.deepEqual(repaired.warnings, [], JSON.stringify(repaired.warnings));
+
+  // Balance offset discontinuity: totals exact, sirf ek note, import allowed.
+  const jump = build({
+    range: '01 Jan 2026 - 03 Jan 2026 (Date Range)',
+    summary: { totalIn: 30000, totalOut: 0, cashIn: 30000, cashOut: 0,
+      opening: 100000, closing: 180000 },
+    days: [110000, 120000, 180000].map((totalBalance, i) => ({
+      label: `0${i + 1} Jan`, totalIn: 10000, totalOut: 0, daily: 10000,
+      totalBalance, count: 1,
+      entries: [{ time: '10:00AM', type: 'in', amount: 10000, notes: ['sale'] }],
+    })),
+  });
+  assert.ok(jump);
+  assert.equal(jump.summary.totals_exact, true);
+  assert.equal(jump.summary.balance_offset_discontinuity, true);
+  assert.equal(jump.warnings.length, 1, JSON.stringify(jump.warnings));
+  assert.match(jump.warnings[0], /changes offset.*import is allowed/);
+  return (async () => {
+    const csv = ['Date,Time,Type,Note,Amount,Payment mode',
+      ...jump.entries.map((e) => `${e.date},${e.time},IN,sale,100.00,Cash`),
+    ].join('\n');
+    const preview = await call('/api/import/cashbook-csv/preview', {
+      method: 'POST', cookie: A.cookie,
+      body: { file_name: 'statement.pdf', source: 'pdf', csv_text: csv,
+        pdf_summary: jump.summary,
+        target: { mode: 'new', name: 'Jump Book', opening_balance_paise: 100000 } },
+    });
+    assert.equal(preview.status, 200, JSON.stringify(preview.data));
+    assert.equal(preview.data.preview.pdf_check.ok, true,
+      JSON.stringify(preview.data.preview.pdf_check));
+    assert.equal(preview.data.preview.can_save, true,
+      'discontinuity par bhi totals exact hon to import allowed');
+  })();
+});

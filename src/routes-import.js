@@ -273,6 +273,7 @@ async function buildCashPreview(env, me, body) {
         ? sum.balance_formula_label.slice(0, 40) : 'Cash only',
       balance_matched_days: int(sum.balance_matched_days),
       balance_day_count: int(sum.balance_day_count),
+      balance_offset_discontinuity: sum.balance_offset_discontinuity === true,
     };
     const mismatches = [];
     const check = (label, expected, actual) => {
@@ -290,7 +291,11 @@ async function buildCashPreview(env, me, body) {
       mismatches.push({ label: 'Entry count', expected_paise: summary.entry_count,
         actual_paise: preview.parsed_count, count: true });
     }
-    if (summary.opening_balance_paise !== null
+    // Total Balance offset discontinuity (PDF khud inconsistent) par
+    // closing printed balance se alag hoga; entries/summary totals exact
+    // hon to sirf closing check import nahi rokega (ek note preview me hai).
+    if (!summary.balance_offset_discontinuity
+        && summary.opening_balance_paise !== null
         && summary.closing_balance_paise !== null) {
       const formulaNet = summary.balance_formula === 'total'
         ? preview.parsed_total_in_paise - preview.parsed_total_out_paise

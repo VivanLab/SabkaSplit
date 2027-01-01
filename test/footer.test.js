@@ -64,9 +64,9 @@ test('footer: content/scan/toast footer ke peeche nahi chhupte, version markers'
   assert.match(css, /body \.addbar\{bottom:calc\(98px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /body \.cash-inout-bar,body \.cash-report-download-bar\{bottom:calc\(90px \+ env\(safe-area-inset-bottom\)\)\}/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
-  assert.ok(app.includes("VERSION = 'ss-v1.12.78'"));
-  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.78'"));
-  assert.ok(index.includes('/app.js?v=ss-v1.12.78'));
-  assert.ok(index.includes('/style.css?v=ss-v1.12.78'));
-  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.78'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.79'"));
+  assert.ok(worker.includes("APP_VERSION = 'ss-v1.12.79'"));
+  assert.ok(index.includes('/app.js?v=ss-v1.12.79'));
+  assert.ok(index.includes('/style.css?v=ss-v1.12.79'));
+  assert.ok(sw.includes("CACHE_VERSION = 'ss-v1.12.79'"));
 });

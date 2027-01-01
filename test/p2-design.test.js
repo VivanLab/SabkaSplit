@@ -128,7 +128,7 @@ test('p2 UPI sheet: big amount+receiver, QR card, PIN line, part payment, Pay vs
 });
 
 test('p2 version ss-v1.12.78, no-cut widths, entry sheet markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.78'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.79'"));
   assert.ok(css.includes('ss-v1.12.27 P2 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

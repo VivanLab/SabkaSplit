@@ -179,9 +179,9 @@ test('photo: UI markers + version ss-v1.12.78', () => {
   assert.ok(app.includes('Upload Bill'));
   assert.ok(app.includes('compressReceiptPhoto'));
   assert.ok(app.includes('detail-photo'));
-  assert.ok(index.includes('/photo.js?v=ss-v1.12.78'));
-  assert.ok(sw.includes("'/photo.js?v=ss-v1.12.78'"));
-  assert.ok(app.includes("VERSION = 'ss-v1.12.78'"));
+  assert.ok(index.includes('/photo.js?v=ss-v1.12.79'));
+  assert.ok(sw.includes("'/photo.js?v=ss-v1.12.79'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.79'"));
   // Auto crop ke baad sirf crop area upload: moderate confidence quad
   // bhi lagta hai, Full sirf user tap par, margin na ke barabar, aur
   // warped canvas hi compress hota hai.

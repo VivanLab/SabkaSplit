@@ -713,7 +713,7 @@ html[data-theme="dark"] body .cash-day-eq.net b{color:#8fc2ff}
 .cash-daypage-addbar{grid-template-columns:1fr}
 .cash-daypage-add{background:var(--blue);border-color:var(--blue);color:#fff}
 
-/* ss-v1.12.78 local: reference typography — patla/chhota system font
+/* ss-v1.12.79 local: reference typography — patla/chhota system font
    (400/500), compact rows, summary amounts ek line auto-fit, kabhi
    number ke beech wrap nahi. Inputs 16px hi rehte hain. */
 body .stickyhead.cash-sticky .cash-blue-head{padding:calc(7px + env(safe-area-inset-top)) 12px 8px}
