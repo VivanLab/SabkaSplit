@@ -824,3 +824,68 @@ test('ss-v1.12.75 pdf duplicate segment dedupe + absolute negative balance', () 
     'absolute negative Total Balance bhi match');
   assert.deepEqual(parsed.warnings, [], JSON.stringify(parsed.warnings));
 });
+
+test('pdf statement self-adjust: multi-year dates, shifted columns, plain amounts', () => {
+  // 2023-2024 do saal ka statement: date header me year nahi, columns
+  // +35px shifted, amounts bina ₹ symbol ke. Parser ko khud adjust
+  // karna hai — 2024 ki entries 2023 me merge nahi honi chahiye.
+  const plain = (paise) => (paise / 100).toFixed(2);
+  const special = new Map([
+    ['2023-01-02', [{ time: '10:00AM', type: 'out', mode: 'cash',
+      amount: 53200, note: 'sep 26 bill clear' }]],
+    ['2024-01-01', [{ time: '11:00AM', type: 'in', mode: 'online',
+      amount: 100000, note: 'upi' }]],
+    ['2024-12-31', [{ time: '12:00PM', type: 'in', mode: 'cash',
+      amount: 50000, note: 'sale' }]],
+  ]);
+  const lines = [
+    [['Test Shop', 60, 70]],
+    [['Cashbook Statement', 230, 130]],
+    [['01 Jan 2023 - 31 Dec 2024 (Date Range)', 180, 230]],
+    [['Total IN (+)', 60, 70], ['Total OUT (-)', 230, 80], ['Net Balance', 400, 80]],
+    [['₹1,500.00', 60, 80], ['₹532.00', 230, 80], ['₹968.00 Cr', 400, 90]],
+    [['Cash : ₹500.00', 60, 110], ['Cash : ₹532.00', 230, 110],
+      ["Total balance on 31 Dec '22: ₹1,000.00", 400, 170]],
+    [['Online : ₹1,000.00', 60, 120], ['Online : ₹0.00', 230, 110],
+      ["Total balance on 31 Dec '24: ₹968.00", 400, 170]],
+    [['Date', 30, 35], ['Total IN', 205, 55], ['Total OUT', 315, 60],
+      ['Daily Balance', 415, 80], ['Total Balance', 525, 70]],
+  ];
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  let runningCash = 100000;
+  for (let t = Date.UTC(2023, 0, 1); t <= Date.UTC(2024, 11, 31); t += 86400000) {
+    const d = new Date(t);
+    const isoDate = d.toISOString().slice(0, 10);
+    const dayEntries = special.get(isoDate) || [];
+    const inPaise = dayEntries.filter((e) => e.type === 'in')
+      .reduce((s, e) => s + e.amount, 0);
+    const outPaise = dayEntries.filter((e) => e.type === 'out')
+      .reduce((s, e) => s + e.amount, 0);
+    runningCash += dayEntries.filter((e) => e.mode === 'cash')
+      .reduce((s, e) => s + (e.type === 'in' ? e.amount : -e.amount), 0);
+    lines.push([[`${String(d.getUTCDate()).padStart(2, '0')} ${months[d.getUTCMonth()]}`, 30, 50]]);
+    lines.push([[plain(inPaise), 205, 60], [plain(outPaise), 315, 60],
+      [plain(Math.abs(inPaise - outPaise)), 425, 60],
+      [plain(Math.abs(runningCash)), 525, 70]]);
+    lines.push([[`${dayEntries.length} ${dayEntries.length === 1 ? 'Entry' : 'Entries'}`, 30, 55]]);
+    for (const entry of dayEntries) {
+      lines.push([[entry.time, 30, 55]]);
+      const amountLine = [[plain(entry.amount),
+        entry.type === 'in' ? 205 : 315, 60]];
+      if (entry.mode === 'online') amountLine.unshift(['ONLINE', 38, 35]);
+      lines.push(amountLine);
+      lines.push([[entry.note, 30, 90]]);
+    }
+  }
+  const parsed = parseKhatabookStatement([{ width: 640, height: 842,
+    items: lines.flatMap((parts, i) => lineItems(30 + i * 16, parts)) }]);
+  assert.ok(parsed);
+  assert.equal(parsed.summary.day_count, 731, 'do saal ke saare din alag');
+  assert.deepEqual(parsed.entries.map((e) => [e.date, e.type, e.mode]),
+    [['2023-01-02', 'out', 'cash'], ['2024-01-01', 'in', 'online'],
+     ['2024-12-31', 'in', 'cash']]);
+  assert.equal(parsed.entries[0].note, 'sep 26 bill clear',
+    'date-jaisa note day header nahi banta');
+  assert.equal(parsed.summary.balance_matched_days, 731);
+  assert.deepEqual(parsed.warnings, [], JSON.stringify(parsed.warnings));
+});

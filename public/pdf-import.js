@@ -55,7 +55,10 @@ const pdfAmountsIn = (text) =>
     .map((m) => pdfAmountPaise(m[0]));
 
 // Positioned text items -> lines (y tolerance), har line x-sorted.
-function pdfPagesToLines(pages) {
+// Tolerance strategy ka hissa hai: kuch PDF generators ek hi row ke items
+// ko thoda alag y par rakhte hain, isliye parser kai tolerance try karke
+// referee (day totals/entry count/summary) se best chunata hai.
+function pdfPagesToLines(pages, tolerance = 4) {
   const lines = [];
   pages.forEach((page, pageIndex) => {
     const items = [...(page.items || [])]
@@ -63,7 +66,7 @@ function pdfPagesToLines(pages) {
       .sort((a, b) => a.y - b.y || a.x - b.x);
     let current = null;
     for (const item of items) {
-      if (!current || Math.abs(item.y - current.y) > 4) {
+      if (!current || Math.abs(item.y - current.y) > tolerance) {
         current = { page: pageIndex, width: page.width, y: item.y, items: [] };
         lines.push(current);
       }
@@ -82,6 +85,138 @@ const joinPdfNote = (a, b) => !a ? b
 const pdfIsFooter = (text) =>
   /^(Page \d+ of \d+|Start Using|Help:|T&C Apply|Install$|Report Generated)/i.test(text);
 
+// Date header me aksar year nahi hota ("01 Jan"). Multi-year statement
+// (2023-2024) me har date ko pehle saal me daalna galat hai — 2024 ki
+// entries 2023 se merge ho jati hain. Sequential resolver document order
+// dekhta hai: pichhli date ke sabse paas wala saal chunta hai, isliye
+// Dec -> Jan par saal badhta hai lekin page-break par repeat hua purana
+// din (Aug 15 after Aug 16) wahi saal rakhta hai. 'first' aur
+// 'descending' bhi strategies hain; referee scoring best chunata hai.
+function makePdfDateResolver(range, mode = 'sequential') {
+  const iso = (d, mon, y) =>
+    `${y}-${String(PDF_MONTHS[String(mon).toLowerCase()] || 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const dateFrom = range ? iso(range[1], range[2], range[3]) : null;
+  const dateTo = range ? iso(range[4], range[5], range[6]) : null;
+  const startYear = range ? Number(range[3]) : new Date().getFullYear();
+  const endYear = range ? Number(range[6]) : startYear;
+  const dayMs = 86400000;
+  let last = null;
+  const resolve = (day, mon, explicitYear) => {
+    if (explicitYear) {
+      const y = Number(explicitYear) < 100 ? 2000 + Number(explicitYear)
+        : Number(explicitYear);
+      last = iso(day, mon, y);
+      return last;
+    }
+    const candidates = [];
+    for (let y = startYear; y <= endYear; y++) candidates.push(iso(day, mon, y));
+    let picked;
+    if (mode === 'first' || !last) {
+      picked = candidates.find((c) => (!dateFrom || c >= dateFrom)
+        && (!dateTo || c <= dateTo)) || candidates[0];
+      if (mode === 'descending' && !last) {
+        picked = [...candidates].reverse()
+          .find((c) => (!dateTo || c <= dateTo) && (!dateFrom || c >= dateFrom))
+          || candidates[candidates.length - 1];
+      }
+    } else {
+      const lastMs = Date.parse(`${last}T00:00:00Z`);
+      picked = candidates.map((c) => ({
+        c, diff: (Date.parse(`${c}T00:00:00Z`) - lastMs) / dayMs,
+      })).sort((a, b) => {
+        // Sequential: aage badhna natural hai, chhota peeche repeat segment
+        // hai, bada peeche matlab saal wrap. Descending iska ulta.
+        const penalty = (diff) => mode === 'descending'
+          ? (diff <= 0 ? -diff : diff * 4)
+          : (diff >= 0 ? diff : -diff * (Math.abs(diff) > 62 ? 4 : 1));
+        return penalty(a.diff) - penalty(b.diff)
+          || Math.abs(a.diff) - Math.abs(b.diff);
+      })[0].c;
+    }
+    last = picked;
+    return picked;
+  };
+  return { resolve, iso, dateFrom, dateTo, startYear, endYear };
+}
+const PDF_MONTH_RE = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)';
+// Day header variants: "01 Jan", "01 Jan 2023", "01-Jan-23", "Jan 01, 2023".
+function pdfDayHeader(text) {
+  let m = String(text).match(new RegExp(
+    `^(\\d{1,2})[\\s/-]${PDF_MONTH_RE}(?:[\\s/-](\\d{4}|\\d{2}))?\\b`, 'i'));
+  if (m) return { day: m[1], mon: m[2], year: m[3] || null };
+  m = String(text).match(new RegExp(
+    `^${PDF_MONTH_RE}[\\s/-](\\d{1,2})(?:,?\\s*(\\d{4}))?\\b`, 'i'));
+  if (m) return { day: m[2], mon: m[1], year: m[3] || null };
+  return null;
+}
+// Ek line ke amounts: ₹ wale, ya bina symbol ke plain decimal amounts
+// (kuch generators ₹ glyph alag item/font me dete hain).
+function pdfLineAmounts(line) {
+  const out = [];
+  for (const item of line.items) {
+    const text = sanitizeImportText(item.str).trim();
+    const withSymbol = pdfAmountsIn(text);
+    if (withSymbol.length) { out.push(...withSymbol); continue; }
+    if (/^-?[\d,]+\.\d{2}$/.test(text)) out.push(pdfAmountPaise(text));
+  }
+  return out;
+}
+const pdfAmountItemOf = (line, noteRight) => line.items.find((it) => {
+  const text = sanitizeImportText(it.str).trim();
+  return /₹/.test(text)
+    || (/^-?[\d,]+\.\d{2}$/.test(text) && it.x >= noteRight);
+});
+// Column boundaries fixed x par nirbhar nahi: pehle header row se
+// (Date | Total IN | Total OUT | ...), phir amount right-edge clusters
+// se, phir purani fixed fractions. Teeno strategies hain.
+function pdfStatementColumns(lines, strategy) {
+  const width = lines[0]?.width || 596;
+  const fixed = { noteRight: width * 0.205, inOutBoundary: width * 0.383,
+    source: 'fixed' };
+  if (strategy === 'fixed') return fixed;
+  if (strategy === 'header') {
+    for (const line of lines) {
+      if (!/^Date\b/i.test(line.text) || !/Total IN/i.test(line.text)
+          || !/Total OUT/i.test(line.text)) continue;
+      const groups = pdfHeaderGroups(line);
+      if (groups.length >= 3) {
+        const center = (g) => (g.left + g.right) / 2;
+        return {
+          noteRight: (groups[0].right + groups[1].left) / 2,
+          inOutBoundary: (center(groups[1]) + center(groups[2])) / 2,
+          source: 'header',
+        };
+      }
+    }
+    return fixed;
+  }
+  // cluster: amount items ke right edges jahan jamte hain wahi columns hain.
+  const rights = [];
+  for (const line of lines) {
+    for (const item of line.items) {
+      const text = sanitizeImportText(item.str).trim();
+      if ((/₹/.test(text) || /^-?[\d,]+\.\d{2}$/.test(text))
+          && item.x > width * 0.18) rights.push(item.x + (item.width || 0));
+    }
+  }
+  rights.sort((a, b) => a - b);
+  const clusters = [];
+  for (const right of rights) {
+    const last = clusters[clusters.length - 1];
+    if (last && right - last.max <= 16) {
+      last.max = right; last.sum += right; last.count++;
+    } else clusters.push({ min: right, max: right, sum: right, count: 1 });
+  }
+  const strong = clusters.filter((c) => c.count >= 3)
+    .map((c) => c.sum / c.count).sort((a, b) => a - b);
+  if (strong.length >= 2) {
+    return { noteRight: fixed.noteRight,
+      inOutBoundary: (strong[0] + strong[1]) / 2 - width * 0.04,
+      source: 'cluster' };
+  }
+  return fixed;
+}
+
 // ---- Khatabook-style detailed cashbook statement (exact format) ----
 // Columns: Date | Total IN | Total OUT | Daily Balance | Total Balance.
 // Date group "01 Dec / 2 Entries", entry time + note, amount IN ya OUT
@@ -89,8 +224,8 @@ const pdfIsFooter = (text) =>
 // formula PDF khud batata hai: kuch statements me sirf cash, kuch me
 // cash+online. Isliye opening offset guess nahi hota — har din ke
 // Total Balance se formula + opening dono auto-detect hote hain.
-function parseKhatabookStatement(pages) {
-  const lines = pdfPagesToLines(pages);
+function parseKhatabookStatementOnce(pages, opts = {}) {
+  const lines = pdfPagesToLines(pages, opts.tolerance ?? 4);
   const fullText = lines.map((l) => l.text).join('\n');
   if (!/Cashbook Statement/i.test(fullText) || !/Daily Balance/i.test(fullText)) {
     return null;
@@ -98,23 +233,10 @@ function parseKhatabookStatement(pages) {
   const warnings = [];
   const range = fullText.match(
     /(\d{1,2}) (\w{3}) (\d{4})\s*-\s*(\d{1,2}) (\w{3}) (\d{4})/);
-  const iso = (d, mon, y) =>
-    `${y}-${String(PDF_MONTHS[mon.toLowerCase()] || 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-  const dateFrom = range ? iso(range[1], range[2], range[3]) : null;
-  const dateTo = range ? iso(range[4], range[5], range[6]) : null;
-  const startYear = range ? Number(range[3]) : new Date().getFullYear();
-  const endYear = range ? Number(range[6]) : startYear;
-  const dateFor = (day, mon) => {
-    const month = PDF_MONTHS[mon.toLowerCase()];
-    for (let y = startYear; y <= endYear; y++) {
-      const candidate = iso(day, mon, y);
-      if ((!dateFrom || candidate >= dateFrom) && (!dateTo || candidate <= dateTo)) {
-        return candidate;
-      }
-      if (month && y === endYear) return candidate;
-    }
-    return iso(day, mon, startYear);
-  };
+  const resolver = makePdfDateResolver(range, opts.dateMode || 'sequential');
+  const { dateFrom, dateTo } = resolver;
+  const dateFor = (day, mon, year) => resolver.resolve(day, mon, year);
+  const columns = pdfStatementColumns(lines, opts.columns || 'header');
   // Summary box
   let totalIn = null, totalOut = null, cashIn = null, cashOut = null;
   let onlineIn = null, onlineOut = null, opening = null, closing = null;
@@ -150,11 +272,15 @@ function parseKhatabookStatement(pages) {
         || /Total IN \(\+\)|^Cash\s*:|^Online\s*:/i.test(text)
         || /\(Date Range\)/i.test(text)) { lastEntry = null; continue; }
     if (/^Grand Total/i.test(text)) { lastEntry = null; continue; }
-    const dayMatch = text.match(/^(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i);
-    if (dayMatch && pdfAmountsIn(text).length >= 4) {
-      const amounts = pdfAmountsIn(text);
+    // Note bhi date se shuru ho sakta hai ("sep 26 bill clear") — bina
+    // amounts wala day header sirf chhoti akeli date line hoti hai.
+    const dayHeader = pdfDayHeader(text);
+    const dayMatch = dayHeader && (pdfLineAmounts(line).length >= 4
+      || text.trim().length <= 12) ? dayHeader : null;
+    if (dayMatch && pdfLineAmounts(line).length >= 4) {
+      const amounts = pdfLineAmounts(line);
       currentDay = {
-        date: dateFor(dayMatch[1], dayMatch[2]),
+        date: dateFor(dayMatch.day, dayMatch.mon, dayMatch.year),
         total_in_paise: amounts[0], total_out_paise: amounts[1],
         daily_balance_paise: amounts[2], total_balance_paise: amounts[3],
         entry_count: null, segment_index: days.length, entries: [],
@@ -163,9 +289,9 @@ function parseKhatabookStatement(pages) {
       lastEntry = null; pendingEntry = null;
       continue;
     }
-    if (dayMatch && !pdfAmountsIn(text).length) {
+    if (dayMatch && !pdfLineAmounts(line).length) {
       // Asal statement me day totals agli line par aate hain.
-      currentDay = { date: dateFor(dayMatch[1], dayMatch[2]),
+      currentDay = { date: dateFor(dayMatch.day, dayMatch.mon, dayMatch.year),
         total_in_paise: null, total_out_paise: null,
         daily_balance_paise: null, total_balance_paise: null,
         entry_count: null, segment_index: days.length, entries: [] };
@@ -174,8 +300,8 @@ function parseKhatabookStatement(pages) {
       continue;
     }
     if (currentDay && currentDay.total_in_paise === null
-        && pdfAmountsIn(text).length >= 4 && !/^\d{1,2}:\d{2}/.test(text)) {
-      const amounts = pdfAmountsIn(text);
+        && pdfLineAmounts(line).length >= 4 && !/^\d{1,2}:\d{2}/.test(text)) {
+      const amounts = pdfLineAmounts(line);
       [currentDay.total_in_paise, currentDay.total_out_paise,
         currentDay.daily_balance_paise, currentDay.total_balance_paise] = amounts;
       continue;
@@ -190,20 +316,19 @@ function parseKhatabookStatement(pages) {
     // Note me likha chhota 'online' mode nahi hai — sirf exact label.
     const hasOnlineLabel = line.items.some((it) =>
       sanitizeImportText(it.str).trim() === 'ONLINE'
-      && it.x < (line.width || 596) * 0.205);
-    const timeMatch = text.match(/^(\d{1,2}:\d{2}(?:AM|PM))\b/i);
+      && it.x < columns.noteRight);
+    const timeMatch = text.match(/^(\d{1,2}:\d{2}\s*(?:AM|PM)?)\b/i);
     if (timeMatch && currentDay) {
       pendingEntry = { date: currentDay.date,
-        time: timeMatch[1].toUpperCase(),
+        time: timeMatch[1].toUpperCase().replace(/\s+/g, ''),
         mode: hasOnlineLabel ? 'online' : 'cash', note: '' };
       lastEntry = null;
       // Amount usi line par bhi ho sakta hai.
-      const amountItem = line.items.find((it) => /₹/.test(it.str));
+      const amountItem = pdfAmountItemOf(line, columns.noteRight);
       if (amountItem) {
         const amount = pdfAmountsIn(amountItem.str)[0] ?? pdfAmountPaise(amountItem.str);
-        const centerFrac = (amountItem.x + (amountItem.width || 0) / 2)
-          / (line.width || 596);
-        lastEntry = { ...pendingEntry, type: centerFrac < 0.383 ? 'in' : 'out',
+        const center = amountItem.x + (amountItem.width || 0) / 2;
+        lastEntry = { ...pendingEntry, type: center < columns.inOutBoundary ? 'in' : 'out',
           note: '', amount_paise: Math.abs(amount) };
         entries.push(lastEntry); currentDay.entries.push(lastEntry);
         pendingEntry = null;
@@ -211,18 +336,17 @@ function parseKhatabookStatement(pages) {
       continue;
     }
     if (pendingEntry) {
-      const amountItem = line.items.find((it) => /₹/.test(it.str));
+      const amountItem = pdfAmountItemOf(line, columns.noteRight);
       if (amountItem) {
         const amount = pdfAmountsIn(amountItem.str)[0] ?? pdfAmountPaise(amountItem.str);
-        const centerFrac = (amountItem.x + (amountItem.width || 0) / 2)
-          / (line.width || 596);
+        const center = amountItem.x + (amountItem.width || 0) / 2;
         lastEntry = { ...pendingEntry,
-          type: centerFrac < 0.383 ? 'in' : 'out', note: '',
+          type: center < columns.inOutBoundary ? 'in' : 'out', note: '',
           amount_paise: Math.abs(amount),
           mode: hasOnlineLabel ? 'online' : pendingEntry.mode,
           note: pendingEntry.note || '' };
         const noteOnLine = line.items
-          .filter((it) => it.x < (line.width || 596) * 0.205 && sanitizeImportText(it.str).trim() !== 'ONLINE')
+          .filter((it) => it.x < columns.noteRight && sanitizeImportText(it.str).trim() !== 'ONLINE')
           .map((it) => sanitizeImportText(it.str).trim()).join(' ');
         if (noteOnLine) {
           lastEntry.note = `${lastEntry.note} ${noteOnLine}`.trim();
@@ -233,7 +357,7 @@ function parseKhatabookStatement(pages) {
       }
       if (text === 'ONLINE') { pendingEntry.mode = 'online'; continue; }
       // Note amount se pehle wrap ho sakta hai — pending rakho.
-      if (line.items.every((it) => it.x < (line.width || 596) * 0.205)) {
+      if (line.items.every((it) => it.x < columns.noteRight)) {
         pendingEntry.note = joinPdfNote(pendingEntry.note || '', text);
         continue;
       }
@@ -243,7 +367,7 @@ function parseKhatabookStatement(pages) {
     // Amount ke baad akeli ONLINE line pichhli entry ka mode hai, note nahi.
     if (lastEntry && text === 'ONLINE') { lastEntry.mode = 'online'; continue; }
     // Note line: sirf date column me text, pichhli entry ka note.
-    if (lastEntry && line.items.every((it) => it.x < (line.width || 596) * 0.205)
+    if (lastEntry && line.items.every((it) => it.x < columns.noteRight)
         && !/^\d+ Entr/i.test(text)) {
       if (hasOnlineLabel) lastEntry.mode = 'online';
       const noteText = line.items
@@ -632,8 +756,78 @@ function parseKhatabookStatement(pages) {
       segment_count: segmentCount,
       duplicate_entries_removed: duplicateEntriesRemoved,
       transferred_entries: transferredEntries,
+      auto_columns: columns.source,
+      auto_date_mode: opts.dateMode || 'sequential',
+      auto_tolerance: opts.tolerance ?? 4,
     },
   };
+}
+
+// Self-adjusting wrapper: ek hi layout assumption par bharosa nahi.
+// Column source (header/cluster/fixed), line tolerance aur date-year
+// mode ke combinations try hote hain; referee hai PDF khud — summary
+// totals, day totals, entry counts aur running balance. Exact
+// reconciliation milte hi ruk jata hai, warna best-scoring parse
+// warnings ke saath wapas aata hai (galat chupchaap kabhi nahi).
+function statementParseScore(parsed) {
+  if (!parsed) return -Infinity;
+  const s = parsed.summary;
+  const sum = (type, mode) => parsed.entries
+    .filter((e) => e.type === type && (!mode || e.mode === mode))
+    .reduce((acc, e) => acc + e.amount_paise, 0);
+  const diff = (expected, actual) => expected === null || expected === undefined
+    ? 0 : Math.abs(expected - actual);
+  const summaryDiff = diff(s.total_in_paise, sum('in'))
+    + diff(s.total_out_paise, sum('out'))
+    + diff(s.cash_in_paise, sum('in', 'cash'))
+    + diff(s.cash_out_paise, sum('out', 'cash'))
+    + diff(s.online_in_paise, sum('in', 'online'))
+    + diff(s.online_out_paise, sum('out', 'online'));
+  const balanceRatio = s.balance_day_count
+    ? s.balance_matched_days / s.balance_day_count : 0;
+  return balanceRatio * 100000
+    - parsed.warnings.length * 1000
+    - Math.min(summaryDiff, 1000000) / 100
+    + Math.min(parsed.entries.length, 10000) / 1000;
+}
+function statementParseExact(parsed) {
+  if (!parsed || parsed.warnings.length) return false;
+  const s = parsed.summary;
+  const sum = (type, mode) => parsed.entries
+    .filter((e) => e.type === type && (!mode || e.mode === mode))
+    .reduce((acc, e) => acc + e.amount_paise, 0);
+  const eq = (expected, actual) => expected === null
+    || expected === undefined || expected === actual;
+  return eq(s.total_in_paise, sum('in')) && eq(s.total_out_paise, sum('out'))
+    && eq(s.cash_in_paise, sum('in', 'cash'))
+    && eq(s.cash_out_paise, sum('out', 'cash'))
+    && eq(s.online_in_paise, sum('in', 'online'))
+    && eq(s.online_out_paise, sum('out', 'online'))
+    && (!s.balance_day_count
+      || s.balance_matched_days === s.balance_day_count);
+}
+function parseKhatabookStatement(pages) {
+  const strategies = [
+    { tolerance: 4, columns: 'header', dateMode: 'sequential' },
+    { tolerance: 4, columns: 'cluster', dateMode: 'sequential' },
+    { tolerance: 4, columns: 'fixed', dateMode: 'sequential' },
+    { tolerance: 2, columns: 'header', dateMode: 'sequential' },
+    { tolerance: 6, columns: 'header', dateMode: 'sequential' },
+    { tolerance: 4, columns: 'header', dateMode: 'first' },
+    { tolerance: 4, columns: 'header', dateMode: 'descending' },
+    { tolerance: 2, columns: 'cluster', dateMode: 'sequential' },
+    { tolerance: 6, columns: 'cluster', dateMode: 'sequential' },
+  ];
+  let best = null;
+  for (const opts of strategies) {
+    const parsed = parseKhatabookStatementOnce(pages, opts);
+    if (!parsed) return null;
+    if (statementParseExact(parsed)) return parsed;
+    if (!best || statementParseScore(parsed) > statementParseScore(best)) {
+      best = parsed;
+    }
+  }
+  return best;
 }
 
 // ---- Generic PDF table (bank/cashbook/split statements) ----
@@ -643,29 +837,34 @@ function parseKhatabookStatement(pages) {
 // Date group "01 Dec / 2 Entries / Day total", entry time + description +
 // Category/Type line, participants "Name ₹share; ...", Grand Total,
 // phir Settlements section. Totals referee hain — mismatch par warning.
-function parseSabkaSplitStatement(pages) {
-  const lines = pdfPagesToLines(pages);
+function parseSabkaSplitStatementOnce(pages, opts = {}) {
+  const lines = pdfPagesToLines(pages, opts.tolerance ?? 4);
   const fullText = lines.map((l) => l.text).join('\n');
   if (!/Split Statement/i.test(fullText) || !/Split among/i.test(fullText)) return null;
   const range = fullText.match(/(\d{1,2}) (\w{3}) (\d{4})\s*-\s*(\d{1,2}) (\w{3}) (\d{4})/);
-  const iso = (d, mon, y) =>
-    `${y}-${String(PDF_MONTHS[mon.toLowerCase()] || 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-  const dateFrom = range ? iso(range[1], range[2], range[3]) : null;
-  const dateTo = range ? iso(range[4], range[5], range[6]) : null;
-  const dateFor = (day, mon) => {
-    const startYear = range ? Number(range[3]) : new Date().getFullYear();
-    const endYear = range ? Number(range[6]) : startYear;
-    for (let y = startYear; y <= endYear; y++) {
-      const candidate = iso(day, mon, y);
-      if ((!dateFrom || candidate >= dateFrom) && (!dateTo || candidate <= dateTo)) return candidate;
+  const resolver = makePdfDateResolver(range, opts.dateMode || 'sequential');
+  const dateFor = (day, mon, year) => resolver.resolve(day, mon, year);
+  // Column bounds header row se derive hote hain (shifted layout bhi
+  // chalega); header na mile to purani fixed bounds fallback hain.
+  let bounds = null;
+  if ((opts.columns || 'header') === 'header') {
+    for (const line of lines) {
+      if (!/^Date\b/i.test(line.text) || !/Split among/i.test(line.text)) continue;
+      const groups = pdfHeaderGroups(line);
+      if (groups.length === 5) {
+        bounds = groups.slice(1).map((g, i) => (groups[i].right + g.left) / 2);
+        break;
+      }
     }
-    return iso(day, mon, startYear);
-  };
-  const bounds = [108.5, 258.5, 350.5, 477.5];
+  }
+  if (!bounds) {
+    const width = lines[0]?.width || 596;
+    bounds = [108.5, 258.5, 350.5, 477.5].map((b) => b / 596 * width);
+  }
   const cellsOf = (line) => {
     const cells = ['', '', '', '', ''];
     for (const item of line.items) {
-      const center = (item.x + (item.width || 0) / 2) / (line.width || 596) * 596;
+      const center = item.x + (item.width || 0) / 2;
       let col = bounds.findIndex((b) => center < b);
       if (col === -1) col = 4;
       cells[col] = `${cells[col]} ${sanitizeImportText(item.str).trim()}`.trim();
@@ -686,7 +885,8 @@ function parseSabkaSplitStatement(pages) {
     if (pdfIsFooter(text) || /^Date Description Paid by Split among Amount$/i.test(text)) continue;
     if (/^Settlements$/i.test(text)) { checkDay(); inSettlements = true; lastEntry = null; continue; }
     const cells = cellsOf(line);
-    const dayMatch = cells[0].match(/^(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/i);
+    const dayMatchRaw = pdfDayHeader(cells[0]);
+    const dayMatch = dayMatchRaw && cells[0].length <= 12 ? dayMatchRaw : null;
     if (/^Grand Total$/i.test(cells[0])) {
       checkDay();
       grandTotal = pdfAmountsIn(cells[4])[0] ?? null;
@@ -695,7 +895,7 @@ function parseSabkaSplitStatement(pages) {
     }
     if (dayMatch && /Day total/i.test(cells[1])) {
       checkDay();
-      currentDate = dateFor(dayMatch[1], dayMatch[2]);
+      currentDate = dateFor(dayMatch.day, dayMatch.mon, dayMatch.year);
       dayTotal = pdfAmountsIn(cells[4])[0] ?? null;
       lastEntry = null;
       continue;
@@ -705,7 +905,7 @@ function parseSabkaSplitStatement(pages) {
     if (timeMatch && currentDate && !inSettlements) {
       const amount = pdfAmountsIn(cells[4])[0];
       if (amount === undefined) continue;
-      lastEntry = { date: currentDate, time: timeMatch[1].toUpperCase(),
+      lastEntry = { date: currentDate, time: timeMatch[1].toUpperCase().replace(/\s+/g, ''),
         description: cells[1], category: 'Other', type: 'expense',
         payer: cells[2], participantsText: cells[3], amount_paise: Math.abs(amount) };
       entries.push(lastEntry);
@@ -714,7 +914,7 @@ function parseSabkaSplitStatement(pages) {
     if (inSettlements && dayMatch) {
       const amount = pdfAmountsIn(cells[4])[0];
       if (amount !== undefined) {
-        settlements.push({ date: dateFor(dayMatch[1], dayMatch[2]),
+        settlements.push({ date: dateFor(dayMatch.day, dayMatch.mon, dayMatch.year),
           from: cells[2], to: cells[3], amount_paise: Math.abs(amount), status: '' });
       }
       continue;
@@ -771,6 +971,27 @@ function parseSabkaSplitStatement(pages) {
   return { rows, warnings, grand_total_paise: grandTotal,
     entry_count: entries.length, settlement_count: settlements.length };
 }
+// Split statement bhi self-adjusting: tolerance/column/date-mode
+// strategies, referee Grand Total + day totals (warnings).
+function parseSabkaSplitStatement(pages) {
+  const strategies = [
+    { tolerance: 4, columns: 'header', dateMode: 'sequential' },
+    { tolerance: 4, columns: 'fixed', dateMode: 'sequential' },
+    { tolerance: 2, columns: 'header', dateMode: 'sequential' },
+    { tolerance: 6, columns: 'header', dateMode: 'sequential' },
+    { tolerance: 4, columns: 'header', dateMode: 'first' },
+    { tolerance: 4, columns: 'header', dateMode: 'descending' },
+  ];
+  let best = null;
+  for (const opts of strategies) {
+    const parsed = parseSabkaSplitStatementOnce(pages, opts);
+    if (!parsed) return null;
+    if (!parsed.warnings.length) return parsed;
+    const score = -parsed.warnings.length * 1000 + parsed.entry_count;
+    if (!best || score > best.score) best = { parsed, score };
+  }
+  return best.parsed;
+}
 
 const PDF_HEADER_WORDS = ['date', 'description', 'details', 'particulars',
   'note', 'narration', 'amount', 'total', 'in', 'out', 'credit', 'debit',
@@ -792,8 +1013,8 @@ function pdfHeaderGroups(line) {
   }
   return groups;
 }
-function parseGenericPdfTable(pages) {
-  const lines = pdfPagesToLines(pages);
+function parseGenericPdfTableOnce(pages, tolerance = 4) {
+  const lines = pdfPagesToLines(pages, tolerance);
   let header = null, boundaries = [], headerText = '';
   const rows = [];
   let grandTotalPaise = null;
@@ -845,6 +1066,25 @@ function parseGenericPdfTable(pages) {
   }
   if (!header || !rows.length) return null;
   return { headers: header, rows, grand_total_paise: grandTotalPaise };
+}
+// Generic table: line tolerance strategies, score = date+amount wali
+// rows. Header se boundaries pehle se derive hote hain (shifted columns
+// chalenge), CSV mapping aage fuzzy scoring se auto-adjust hota hai.
+function parseGenericPdfTable(pages) {
+  let best = null;
+  for (const tolerance of [4, 2, 6, 8]) {
+    const table = parseGenericPdfTableOnce(pages, tolerance);
+    if (!table) continue;
+    const score = table.rows.filter((row) => {
+      const text = row.join(' ');
+      return /\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{4}-\d{2}-\d{2}/.test(text)
+        && /-?[\d,]+\.\d{2}/.test(text);
+    }).length * 10 + table.rows.length;
+    if (!best || score > best.score) best = { table, score };
+    if (tolerance === 4 && table.rows.length
+        && score >= table.rows.length * 10) break;
+  }
+  return best?.table || null;
 }
 
 const pdfCsvCell = (value) => {
