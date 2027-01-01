@@ -435,7 +435,7 @@ test('cashbook speed: page-wise entries, server search/date, report aggregates',
   assert.match(app, /api\\\/cashbooks/, 'cashbook GET cacheable');
 });
 
-test('cashbook font smaller + line height lower (ss-v1.12.71 local)', () => {
+test('cashbook font smaller + line height lower (ss-v1.12.72 local)', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   // Main: entry rows 54px -> 46px, tighter gaps/padding, smaller fonts.
   assert.match(css, /body \.cash-entries\{gap:3px\}/);
@@ -558,7 +558,7 @@ test('cashbook report presets: year ranges, boundaries, selected compact sheet, 
   assert.match(text, /Rs\. 12,34,567\.89/, 'PDF long-range amount not cut');
 });
 
-test('ss-v1.12.71 report top sheet + separate day page/edit + main today-only', async () => {
+test('ss-v1.12.72 report top sheet + separate day page/edit + main today-only', async () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   // Report top chevron: range sheet, purani Opening/Closing/Entries strip nahi.
@@ -618,7 +618,7 @@ test('ss-v1.12.71 report top sheet + separate day page/edit + main today-only', 
     { method: 'DELETE', cookie: A.cookie, body: {} });
 });
 
-test('ss-v1.12.71 sheet colours light tint + dark graphite, WCAG AA', () => {
+test('ss-v1.12.72 sheet colours light tint + dark graphite, WCAG AA', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   assert.match(css, /html\[data-theme="light"\] body \.cash-day-eq\.in\{background:#e7f4ec;color:#0f5c2e\}/,
     'forced light par pale green, phone dark media override nahi');
@@ -649,7 +649,7 @@ test('ss-v1.12.71 sheet colours light tint + dark graphite, WCAG AA', () => {
     assert.ok(ratio(fg, bg) >= 4.5, `${fg} on ${bg} = ${ratio(fg, bg).toFixed(2)} AA`);
 });
 
-test('ss-v1.12.71 cash entry row default Cash in/out label hata, custom note rehta hai', () => {
+test('ss-v1.12.72 cash entry row default Cash in/out label hata, custom note rehta hai', () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   const src = readFileSync(new URL('../public/cashbook.js', import.meta.url), 'utf8');
@@ -693,7 +693,7 @@ test('ss-v1.12.71 cash entry row default Cash in/out label hata, custom note reh
     'no-note row compact, blank gap nahi');
 });
 
-test('ss-v1.12.71 day page: back/range/scroll, summary sheet, add preset, pending', () => {
+test('ss-v1.12.72 day page: back/range/scroll, summary sheet, add preset, pending', () => {
   const app = readAppSource();
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   assert.match(app, /state\.cashReportScrollY = appScrollY\(\)/, 'report scroll save');
@@ -716,7 +716,7 @@ test('ss-v1.12.71 day page: back/range/scroll, summary sheet, add preset, pendin
   assert.match(css, /\.cash-daypage-addbar\{grid-template-columns:1fr\}/);
 });
 
-test('ss-v1.12.71 day entries: 205 entries pagination, empty day, member-only', async () => {
+test('ss-v1.12.72 day entries: 205 entries pagination, empty day, member-only', async () => {
   const created = await call('/api/cashbooks', { method: 'POST', cookie: A.cookie,
     body: { name: 'Many Entries Book', opening_balance_paise: 0 } });
   const manyId = created.data.cashbook.id;
@@ -745,7 +745,7 @@ test('ss-v1.12.71 day entries: 205 entries pagination, empty day, member-only', 
     { cookie: C.cookie })).status, 403, 'day entries member-only');
 });
 
-test('ss-v1.12.71 optimistic cash save: instant local, background sync, no reload', () => {
+test('ss-v1.12.72 optimistic cash save: instant local, background sync, no reload', () => {
   const app = readAppSource();
   // Save: queue + sheet band + render pehle, network baad me; double-tap guard.
   assert.match(app, /if \(saving\) return; \/\/ double tap = ek hi entry/);
@@ -797,4 +797,69 @@ test('ss-v1.12.71 optimistic cash save: instant local, background sync, no reloa
   assert.equal(day.entry_count, 0);
   ctx.applyCashDayDelta(day, null, { type: 'out', amount_paise: 300, mode: 'online', entry_date: '2027-01-02' });
   assert.equal(day.running_balance_paise, 1700, 'future entry as-of me nahi');
+});
+
+test('ss-v1.12.72 cash entry delete: day-page 789 IN, totals, repeat idempotent', async () => {
+  const app = readAppSource();
+  // Root cause regression: frontend me server-side uid() helper hai hi nahi;
+  // delete/edit queue item banate waqt ReferenceError se chupchaap rukta tha.
+  assert.ok(!/(?<![A-Za-z])uid\(\)/.test(app), 'undefined uid() frontend me nahi');
+  assert.match(app, /kind: 'cashbook-delete', client_uuid: editItem\?\.client_uuid \|\| newClientUuid\(\)/);
+  assert.match(app, /kind: 'cashbook-edit',\s+client_uuid: editItem\?\.client_uuid \|\| newClientUuid\(\)/);
+  assert.match(app, /if \(deleting\) return; \/\/ double tap = ek hi delete/);
+  assert.match(app, /Entry could not delete:/, 'delete fail par visible error');
+  const delAt = app.indexOf("const del = document.getElementById('cash-delete-entry')");
+  const delBlock = app.slice(delAt, delAt + 2600);
+  assert.ok(delBlock.indexOf('const item = { kind: \'cashbook-delete\'')
+    < delBlock.lastIndexOf("toast('Entry deleted')"), 'queue item toast se pehle banta hai');
+  assert.match(delBlock, /confirmDialog\(\{ title: 'Delete this entry\?'/, 'confirm dialog');
+  assert.match(delBlock, /saved\.then\(\(\) => syncPending\(\)\)/, 'background sync');
+
+  const created = await call('/api/cashbooks', { method: 'POST', cookie: A.cookie,
+    body: { name: 'Delete Regression Book', opening_balance_paise: 0 } });
+  const delBookId = created.data.cashbook.id;
+  const out = await call(`/api/cashbooks/${delBookId}/entries`, { method: 'POST', cookie: A.cookie,
+    body: { type: 'out', amount_paise: 1111100, mode: 'cash', note: '', entry_date: '2026-12-30' } });
+  const inn = await call(`/api/cashbooks/${delBookId}/entries`, { method: 'POST', cookie: A.cookie,
+    body: { type: 'in', amount_paise: 78900, mode: 'cash', note: '', entry_date: '2026-12-30' } });
+  assert.equal(out.status, 201); assert.equal(inn.status, 201);
+  let day = await call(`/api/cashbooks/${delBookId}/day?date=2026-12-30`, { cookie: A.cookie });
+  assert.equal(day.data.day.entry_count, 2);
+  assert.equal(day.data.day.cash_in_hand_paise, -1032200);
+  assert.equal((await call(`/api/cashbooks/${delBookId}/entries/${inn.data.entry.id}`,
+    { method: 'DELETE', cookie: C.cookie, body: {} })).status, 403, 'non-member delete blocked');
+  const del = await call(`/api/cashbooks/${delBookId}/entries/${inn.data.entry.id}`,
+    { method: 'DELETE', cookie: A.cookie, body: {} });
+  assert.equal(del.status, 200, JSON.stringify(del.data));
+  assert.equal(del.data.deleted, true);
+  const again = await call(`/api/cashbooks/${delBookId}/entries/${inn.data.entry.id}`,
+    { method: 'DELETE', cookie: A.cookie, body: {} });
+  assert.equal(again.status, 200, 'repeat delete idempotent, rollback nahi');
+  assert.equal(again.data.deduped, true);
+  day = await call(`/api/cashbooks/${delBookId}/day?date=2026-12-30`, { cookie: A.cookie });
+  assert.equal(day.data.day.entry_count, 1, 'refresh par deleted entry wapas nahi');
+  assert.equal(day.data.day.total_in_paise, 0);
+  assert.equal(day.data.day.total_out_paise, 1111100);
+  assert.equal(day.data.day.cash_in_hand_paise, -1111100);
+  const detail = await call(`/api/cashbooks/${delBookId}?today=${today}&date=2026-12-30`,
+    { cookie: A.cookie });
+  assert.deepEqual(detail.data.entries.map((e) => e.id), [out.data.entry.id]);
+  // Imported + photo entry bhi same route se delete hoti hai, photo saaf.
+  const me = await call('/api/me', { cookie: A.cookie });
+  env.db.prepare(`INSERT INTO cash_entries
+    (id, list_id, type, amount_paise, mode, note, entry_date, created_by, client_uuid,
+     created_at, updated_at, import_batch_id, import_row_hash)
+    VALUES ('imported-del-1', ?, 'in', 50000, 'online', 'Imported', '2026-12-30', ?, NULL, 1, 1, NULL, 'hash-x')`)
+    .run(delBookId, me.data.user.id);
+  env.db.prepare(`INSERT INTO cash_entry_photos
+    (entry_id, list_id, mime, byte_size, data, created_by, created_at)
+    VALUES ('imported-del-1', ?, 'image/jpeg', 3, ?, ?, 1)`)
+    .run(delBookId, new Uint8Array([1, 2, 3]), me.data.user.id);
+  assert.equal((await call(`/api/cashbooks/${delBookId}/entries/imported-del-1`,
+    { method: 'DELETE', cookie: B.cookie, body: {} })).status, 403,
+    'dusre book ka member is book me delete nahi kar sakta');
+  assert.equal((await call(`/api/cashbooks/${delBookId}/entries/imported-del-1`,
+    { method: 'DELETE', cookie: A.cookie, body: {} })).status, 200);
+  assert.equal(env.db.prepare('SELECT COUNT(*) AS n FROM cash_entry_photos WHERE entry_id=?')
+    .get('imported-del-1').n, 0, 'photo bhi delete');
 });

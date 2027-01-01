@@ -827,23 +827,35 @@ function openCashEntrySheet(type = 'in', existing = null, presetDate = '') {
     const remove = document.getElementById('cash-photo-remove');
     if (remove) remove.onclick = () => { readDraft(); photo = existing ? 'removed' : null; draw(); };
     const del = document.getElementById('cash-delete-entry');
+    let deleting = false;
     if (del) del.onclick = async () => {
-      if (!await confirmDialog({ title: 'Delete this entry?',
-        body: `${existing.type === 'in' ? 'Cash IN' : 'Cash OUT'} ${rs(existing.amount_paise)}${existing.note ? ' · ' + existing.note : ''} will be removed and balances will change.`,
-        confirmLabel: 'Delete entry', danger: true })) return;
-      // Optimistic delete: row + totals turant, server sync peeche.
-      const createItem = state.pending.find((x) => x.kind === 'cashbook'
-        && x.entry?.id === existing.id);
-      const editItem = state.pending.find((x) => x.kind === 'cashbook-edit'
-        && x.entry_id === existing.id);
-      invalidateCashReport(); closeSheet(); toast('Entry deleted');
-      if (createItem) { queueDelete(createItem.client_uuid).catch(() => {}); render(); return; }
-      const oldEntry = editItem?.old_entry || existing;
-      const item = { kind: 'cashbook-delete', client_uuid: editItem?.client_uuid || uid(),
-        entry_id: existing.id, list_id: book.id, list_name: book.name,
-        user_id: state.me.id, entry: oldEntry, created_at: Date.now(), status: 'waiting' };
-      const saved = queuePut(item); render();
-      saved.then(() => syncPending()).catch(() => {});
+      if (deleting) return; // double tap = ek hi delete
+      deleting = true;
+      try {
+        if (!await confirmDialog({ title: 'Delete this entry?',
+          body: `${existing.type === 'in' ? 'Cash IN' : 'Cash OUT'} ${rs(existing.amount_paise)}${existing.note ? ' · ' + existing.note : ''} will be removed and balances will change.`,
+          confirmLabel: 'Delete entry', danger: true })) return;
+        // Optimistic delete: row + totals turant, server sync peeche.
+        // Queue item pehle banao; koi error ho to sheet khuli rahe aur
+        // user ko wajah dikhe, chupchaap fail na ho.
+        const createItem = state.pending.find((x) => x.kind === 'cashbook'
+          && x.entry?.id === existing.id);
+        const editItem = state.pending.find((x) => x.kind === 'cashbook-edit'
+          && x.entry_id === existing.id);
+        if (createItem) {
+          invalidateCashReport(); closeSheet(); toast('Entry deleted');
+          queueDelete(createItem.client_uuid).catch(() => {}); render(); return;
+        }
+        const oldEntry = editItem?.old_entry || existing;
+        const item = { kind: 'cashbook-delete', client_uuid: editItem?.client_uuid || newClientUuid(),
+          entry_id: existing.id, list_id: book.id, list_name: book.name,
+          user_id: state.me.id, entry: oldEntry, created_at: Date.now(), status: 'waiting' };
+        const saved = queuePut(item);
+        invalidateCashReport(); closeSheet(); toast('Entry deleted'); render();
+        saved.then(() => syncPending()).catch(() => {});
+      } catch (e) {
+        toast(`Entry could not delete: ${e.message || 'Please try again'}`);
+      } finally { deleting = false; }
     };
     let saving = false;
     document.getElementById('cash-save').onclick = (e) => {
@@ -874,7 +886,7 @@ function openCashEntrySheet(type = 'in', existing = null, presetDate = '') {
         && x.entry_id === existing.id) : null;
       if (createItem) item = { ...createItem, payload, entry, status: 'waiting', last_error: '' };
       else if (existing) item = { kind: 'cashbook-edit',
-        client_uuid: editItem?.client_uuid || uid(), entry_id: existing.id,
+        client_uuid: editItem?.client_uuid || newClientUuid(), entry_id: existing.id,
         list_id: book.id, list_name: book.name, user_id: state.me.id,
         payload, entry, old_entry: editItem?.old_entry || existing,
         created_at: editItem?.created_at || Date.now(), status: 'waiting' };

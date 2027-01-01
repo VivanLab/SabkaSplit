@@ -247,5 +247,5 @@ test('security batch UI markers: widget, CSP, invite expiry text, version', () =
   assert.ok(workerSrc.includes('frame-src https://challenges.cloudflare.com'));
   assert.ok(detail.includes('This link works for 72 hours'));
   assert.ok(cashbook.includes('cash-rotate-invite'));
-  assert.ok(core.includes("VERSION = 'ss-v1.12.71'"));
+  assert.ok(core.includes("VERSION = 'ss-v1.12.72'"));
 });

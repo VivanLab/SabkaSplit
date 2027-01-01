@@ -1,4 +1,4 @@
-// ss-v1.12.71 local: blue hero text must stay white/readable.
+// ss-v1.12.72 local: blue hero text must stay white/readable.
 // Regression: generic .pos/.neg recoloured the whole Settle up hero
 // dark green/red on blue (user screenshot 2026-12-31).
 import { test } from 'node:test';
@@ -82,5 +82,5 @@ test('payment card: You never wraps mid-word, long names wrap at spaces', () => 
     'body .bal-person.is-you{flex:none}',
     'body .bal-person.is-you .bal-person-text b{white-space:nowrap;overflow-wrap:normal}',
   ]) assert.ok(css.includes(marker), marker);
-  assert.ok(app.includes("VERSION = 'ss-v1.12.71'"));
+  assert.ok(app.includes("VERSION = 'ss-v1.12.72'"));
 });

@@ -148,9 +148,17 @@ export async function handleCashbookRoutes({ request, env, url, ctx, path, metho
         `SELECT ce.*, u.name AS creator_name, p.mime AS photo_mime FROM cash_entries ce
          LEFT JOIN users u ON u.id = ce.created_by
          LEFT JOIN cash_entry_photos p ON p.entry_id = ce.id
-         WHERE ce.id = ? AND ce.list_id = ? AND ce.deleted_at IS NULL`)
+         WHERE ce.id = ? AND ce.list_id = ?`)
         .bind(entryId, bookId).first();
       if (!existing) return bad('Cash entry not found', 404);
+      // Delete retry/double-sync idempotent: pehle se deleted entry par
+      // dobara DELETE success hai, 404 par client rollback karke entry
+      // wapas dikha deta tha.
+      if (existing.deleted_at) {
+        if (action === '' && method === 'DELETE')
+          return json({ ok: true, deleted: true, deduped: true, entry_id: entryId });
+        return bad('Cash entry not found', 404);
+      }
       if (action === '/photo' && method === 'GET') {
         const row = await env.DB.prepare(
           'SELECT mime, data FROM cash_entry_photos WHERE entry_id = ? AND list_id = ?')
