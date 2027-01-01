@@ -646,6 +646,7 @@ async function openCashPdf() {
     await loadPdf();
     const bytes = window.TKPDF.buildCashbookPdfBytes({
       book: state.cashbook.cashbook, report, generatedAt: new Date(),
+      fontBytes: window.TKPDF_FONT,
     });
     const blob = new Blob([bytes], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
@@ -653,7 +654,7 @@ async function openCashPdf() {
     else {
       const a = document.createElement('a');
       a.href = url; a.target = '_blank'; a.rel = 'noopener';
-      a.download = window.TKPDF.cashbookPdfFilename(state.cashbook.cashbook.name, new Date());
+      a.download = window.TKPDF.cashbookPdfFilename(state.cashbook.cashbook.name, from, to);
       document.body.appendChild(a); a.click(); a.remove();
     }
     setTimeout(() => URL.revokeObjectURL(url), 60000);

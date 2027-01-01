@@ -33,17 +33,18 @@ test('pdf: header, list name, totals, balances, entries reconcile', () => {
   const text = pdfText(bytes);
   assert.ok(text.startsWith('%PDF-1.4'), 'PDF header');
   assert.ok(text.trimEnd().endsWith('%%EOF'), 'PDF EOF');
-  assert.match(text, /\(SabkaSplit\)/);
-  assert.match(text, /\(Jibhi Trip\)/);
-  assert.match(text, /Rs\. 3,480/, 'total spent 3360+120');
-  assert.match(text, /Rs\. 3,360/, 'spent by you');
-  assert.match(text, /You are owed Rs\. 1,620/);
-  assert.match(text, /Manoj -> Ashish \\\(you receive\\\)/);
+  assert.match(text, /SabkaSplit Split/);
+  assert.match(text, /Split Statement/);
+  assert.match(text, /Jibhi Trip/);
+  assert.match(text, /Rs\. 3,480\.00/, 'total expense 3360+120');
+  assert.ok(text.includes('Ashish') && text.includes('Rs. 1,620.00'));
+  assert.match(text, /Manoj: -Rs\. 1,620\.00/);
   assert.match(text, /\(Hotel\)/);
   assert.match(text, /\(Juice\)/);
-  assert.match(text, /you borrowed|-\s*Rs\. 60|\(.*Rs\. 60\)/);
-  assert.equal(TKPDF.pdfFilename('Jibhi Trip', new Date('2026-12-24T12:00:00')),
-    'SabkaSplit-Jibhi-Trip-2026-12-24.pdf');
+  assert.match(text, /Split among/);
+  assert.ok(text.includes('Ashish Rs. 1,680.00;') && text.includes('Manoj Rs. 1,680.00'));
+  assert.equal(TKPDF.pdfFilename('Jibhi Trip', '2026-12-24', '2026-12-24'),
+    'Split-Detailed-24.12.2026-24.12.2026.pdf');
 });
 
 test('pdf: many entries paginate, empty list still valid', () => {
@@ -62,13 +63,13 @@ test('pdf: many entries paginate, empty list still valid', () => {
   });
   const text = pdfText(bytes);
   assert.match(text, /Page 1 of [2-9]/, 'multi-page');
-  assert.match(text, /Rs\. 8,000/, '80 x Rs.100 total');
+  assert.match(text, /Rs\. 8,000\.00/, '80 x Rs.100 total');
   const empty = TKPDF.buildListPdfBytes({
     list: { name: 'Empty' }, me: { id: 'a', name: 'A' }, members: [{ id: 'a', name: 'A' }],
     balances: [{ member_id: 'a', net_paise: 0 }], payments: [], entries: [],
     categoryLabels: {}, generatedAt: new Date(),
   });
-  assert.match(pdfText(empty), /All settled/);
+  assert.match(pdfText(empty), /Outstanding/);
   assert.match(pdfText(empty), /No entries yet/);
 });
 
@@ -161,14 +162,14 @@ test('pdf: large amounts and long names wrap/shrink, never ellipsis-cut', () => 
     generatedAt: new Date('2026-12-29T02:09:00'),
   });
   const text = pdfText(bytes);
-  for (const amount of ['Rs. 9,661', 'Rs. 3,220.33', '-Rs. 3,220.33',
-    'Rs. 10,00,00,000', 'Rs. 3,33,33,333.33', '+Rs. 6,66,66,666.67']) {
-    assert.ok(text.includes(`(${amount})`), `full amount visible: ${amount}`);
+  for (const amount of ['Rs. 9,661.00', 'Rs. 3,220.33',
+    'Rs. 10,00,00,000.00', 'Rs. 3,33,33,333.33', 'Rs. 6,66,66,666.67']) {
+    assert.ok(text.includes(amount), `full amount visible: ${amount}`);
   }
   assert.doesNotMatch(text, /Rs\. [0-9,]+\.\.\./, 'no amount ellipsis');
-  assert.match(text, /\(Lent\/borrowed\)/, 'full header');
-  assert.match(text, /\(Your share\)/, 'full share header');
-  for (const part of ['(Rajat)', '(Chaudhary With)', '(A Very Long)', '(Family Name)']) {
+  assert.match(text, /\(Split among\)/, 'full header');
+  assert.match(text, /\(Paid by\)/, 'full payer header');
+  for (const part of ['Rajat', 'Chaudhary', 'Family', 'Name']) {
     assert.ok(text.includes(part), `long payer name wrapped, not cut: ${part}`);
   }
 });

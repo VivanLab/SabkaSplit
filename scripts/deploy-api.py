@@ -29,6 +29,10 @@ CT = {
     "webmanifest": "application/manifest+json",
     "png": "image/png",
     "json": "application/json",
+    "csv": "text/csv",
+    "txt": "text/plain",
+    "ttf": "font/ttf",
+    "woff2": "font/woff2",
 }
 
 GUNZIP_JS = """

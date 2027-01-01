@@ -15,7 +15,10 @@ const PDF_IMPORT_MAX_PAGES = 1000;
 // naam/MIME se upar. CSV bhi naam ke bina chalega agar text CSV jaisa hai.
 const sanitizeImportText = (value) => String(value ?? '')
   .replace(/\0/g, '')
-  .replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
+  .replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+  // Statement PDF me Devanagari ि matra cluster se pehle print hoti hai;
+  // text order wapas sahi karo (िबजली -> बिजली).
+  .replace(/\u093F([\u0915-\u0939](?:\u094D[\u0915-\u0939])*)/g, '$1\u093F');
 async function detectImportFileKind(file) {
   let head = '';
   try {
@@ -133,7 +136,7 @@ function parseKhatabookStatement(pages) {
   });
   const bookName = (lines[0]?.items || [])
     .filter((it) => it.x < (lines[0].width || 596) * 0.6)
-    .map((it) => sanitizeImportText(it.str).trim()).join(' ').trim();
+    .map((it) => sanitizeImportText(it.str).trim()).join(' ').replace(/^₹\s*/, '').trim();
 
   let entries = [];
   const days = [];
@@ -634,6 +637,141 @@ function parseKhatabookStatement(pages) {
 }
 
 // ---- Generic PDF table (bank/cashbook/split statements) ----
+
+// ---- SabkaSplit Split Statement (own export, round-trip import) ----
+// Columns: Date | Description | Paid by | Split among | Amount.
+// Date group "01 Dec / 2 Entries / Day total", entry time + description +
+// Category/Type line, participants "Name ₹share; ...", Grand Total,
+// phir Settlements section. Totals referee hain — mismatch par warning.
+function parseSabkaSplitStatement(pages) {
+  const lines = pdfPagesToLines(pages);
+  const fullText = lines.map((l) => l.text).join('\n');
+  if (!/Split Statement/i.test(fullText) || !/Split among/i.test(fullText)) return null;
+  const range = fullText.match(/(\d{1,2}) (\w{3}) (\d{4})\s*-\s*(\d{1,2}) (\w{3}) (\d{4})/);
+  const iso = (d, mon, y) =>
+    `${y}-${String(PDF_MONTHS[mon.toLowerCase()] || 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const dateFrom = range ? iso(range[1], range[2], range[3]) : null;
+  const dateTo = range ? iso(range[4], range[5], range[6]) : null;
+  const dateFor = (day, mon) => {
+    const startYear = range ? Number(range[3]) : new Date().getFullYear();
+    const endYear = range ? Number(range[6]) : startYear;
+    for (let y = startYear; y <= endYear; y++) {
+      const candidate = iso(day, mon, y);
+      if ((!dateFrom || candidate >= dateFrom) && (!dateTo || candidate <= dateTo)) return candidate;
+    }
+    return iso(day, mon, startYear);
+  };
+  const bounds = [108.5, 258.5, 350.5, 477.5];
+  const cellsOf = (line) => {
+    const cells = ['', '', '', '', ''];
+    for (const item of line.items) {
+      const center = (item.x + (item.width || 0) / 2) / (line.width || 596) * 596;
+      let col = bounds.findIndex((b) => center < b);
+      if (col === -1) col = 4;
+      cells[col] = `${cells[col]} ${sanitizeImportText(item.str).trim()}`.trim();
+    }
+    return cells;
+  };
+  const entries = [], settlements = [], warnings = [];
+  let currentDate = null, lastEntry = null, inSettlements = false;
+  let grandTotal = null, dayTotal = null, dayExpense = 0;
+  const checkDay = () => {
+    if (dayTotal !== null && dayTotal !== dayExpense) {
+      warnings.push(`Day total does not match entries on ${currentDate}.`);
+    }
+    dayTotal = null; dayExpense = 0;
+  };
+  for (const line of lines) {
+    const text = line.text;
+    if (pdfIsFooter(text) || /^Date Description Paid by Split among Amount$/i.test(text)) continue;
+    if (/^Settlements$/i.test(text)) { checkDay(); inSettlements = true; lastEntry = null; continue; }
+    const cells = cellsOf(line);
+    const dayMatch = cells[0].match(/^(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/i);
+    if (/^Grand Total$/i.test(cells[0])) {
+      checkDay();
+      grandTotal = pdfAmountsIn(cells[4])[0] ?? null;
+      lastEntry = null;
+      continue;
+    }
+    if (dayMatch && /Day total/i.test(cells[1])) {
+      checkDay();
+      currentDate = dateFor(dayMatch[1], dayMatch[2]);
+      dayTotal = pdfAmountsIn(cells[4])[0] ?? null;
+      lastEntry = null;
+      continue;
+    }
+    if (/^\d+ Entr(?:y|ies)$/i.test(cells[0])) continue;
+    const timeMatch = cells[0].match(/^(\d{1,2}:\d{2}(?:AM|PM))$/i);
+    if (timeMatch && currentDate && !inSettlements) {
+      const amount = pdfAmountsIn(cells[4])[0];
+      if (amount === undefined) continue;
+      lastEntry = { date: currentDate, time: timeMatch[1].toUpperCase(),
+        description: cells[1], category: 'Other', type: 'expense',
+        payer: cells[2], participantsText: cells[3], amount_paise: Math.abs(amount) };
+      entries.push(lastEntry);
+      continue;
+    }
+    if (inSettlements && dayMatch) {
+      const amount = pdfAmountsIn(cells[4])[0];
+      if (amount !== undefined) {
+        settlements.push({ date: dateFor(dayMatch[1], dayMatch[2]),
+          from: cells[2], to: cells[3], amount_paise: Math.abs(amount), status: '' });
+      }
+      continue;
+    }
+    if (inSettlements && /^Status:/i.test(cells[1]) && settlements.length) {
+      settlements[settlements.length - 1].status = cells[1].replace(/^Status:\s*/i, '');
+      continue;
+    }
+    if (lastEntry) {
+      // Category line wrap ho sakti hai: "Category: Food & Drink · Type:" /
+      // agli line "expense" — dono jod kar padho.
+      if (lastEntry._pendingCategory) {
+        cells[1] = `${lastEntry._pendingCategory} ${cells[1]}`.trim();
+        lastEntry._pendingCategory = '';
+      }
+      if (/^Category:/i.test(cells[1]) && !/Type:\s*\w+/i.test(cells[1])) {
+        lastEntry._pendingCategory = cells[1];
+        cells[1] = '';
+      }
+      const catMatch = cells[1].match(/^Category:\s*(.+?)\s*[·-]?\s*Type:\s*(\w+)/i);
+      if (catMatch) {
+        lastEntry.category = catMatch[1].trim();
+        lastEntry.type = catMatch[2].toLowerCase();
+        if (lastEntry.type === 'expense') dayExpense += lastEntry.amount_paise;
+      } else if (cells[1]) {
+        lastEntry.description = joinPdfNote(lastEntry.description, cells[1]);
+      }
+      if (cells[3]) {
+        lastEntry.participantsText = `${lastEntry.participantsText} ${cells[3]}`.trim();
+      }
+      if (cells[2] && !lastEntry.payer) lastEntry.payer = cells[2];
+    }
+  }
+  checkDay();
+  if (!entries.length && !settlements.length) return null;
+  const expenseTotal = entries.filter((e) => e.type === 'expense')
+    .reduce((s, e) => s + e.amount_paise, 0);
+  if (grandTotal !== null && grandTotal !== expenseTotal) {
+    warnings.push('Grand Total does not match the parsed expense entries.');
+  }
+  for (const e of entries) delete e._pendingCategory;
+  const rows = entries.map((e) => {
+    const parts = [...e.participantsText.matchAll(/([^;₹]+?)\s*₹\s*([\d,]+\.\d{2})/g)]
+      .map((m) => ({ name: m[1].trim(), amount: pdfAmountPaise(m[2]) }));
+    return [e.date, e.type, e.description, e.category,
+      (e.amount_paise / 100).toFixed(2), 'INR', e.payer,
+      parts.map((x) => x.name).join('; '), 'Exact',
+      parts.map((x) => `${x.name}:${(x.amount / 100).toFixed(2)}`).join('; '), '', ''];
+  });
+  for (const s of settlements.filter((x) => x.status === 'confirmed')) {
+    rows.push([s.date, 'Settlement', 'Settlement', 'Other',
+      (s.amount_paise / 100).toFixed(2), 'INR', '', '', '', '', s.from, s.to]);
+  }
+  return { rows, warnings, grand_total_paise: grandTotal,
+    entry_count: entries.length, settlement_count: settlements.length };
+}
+
 const PDF_HEADER_WORDS = ['date', 'description', 'details', 'particulars',
   'note', 'narration', 'amount', 'total', 'in', 'out', 'credit', 'debit',
   'balance', 'paid', 'participants', 'category', 'type', 'mode', 'currency',
@@ -793,6 +931,18 @@ async function parseCashbookPdfFile(file, onProgress) {
 
 async function parseSplitPdfFile(file, onProgress) {
   const pages = await extractPdfPages(file, onProgress);
+  const statement = parseSabkaSplitStatement(pages);
+  if (statement) {
+    return {
+      csvText: pdfRowsToCsv(
+        ['Date', 'Type', 'Description', 'Category', 'Amount', 'Currency',
+          'Paid by', 'Participants', 'Split type', 'Split values', 'From', 'To'],
+        statement.rows),
+      summary: statement.grand_total_paise !== null
+        ? { total_amount_paise: Math.abs(statement.grand_total_paise) } : null,
+      warnings: statement.warnings,
+    };
+  }
   const table = parseGenericPdfTable(pages);
   if (!table) {
     throw new Error('No readable table was found in this PDF. Try a split statement PDF or a CSV export.');
@@ -807,6 +957,6 @@ async function parseSplitPdfFile(file, onProgress) {
 }
 
 // Tests ke liye (browser me harmless).
-globalThis.__sabkaPdfImport = { parseKhatabookStatement, parseGenericPdfTable,
+globalThis.__sabkaPdfImport = { parseKhatabookStatement, parseSabkaSplitStatement, parseGenericPdfTable,
   pdfPagesToLines, pdfAmountPaise, pdfRowsToCsv, detectImportFileKind,
   sanitizeImportText, PDF_IMPORT_MAX_PAGES };

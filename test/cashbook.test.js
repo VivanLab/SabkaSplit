@@ -132,10 +132,10 @@ test('cashbook: report daywise + PDF + chat blocked + export', async () => {
   });
   const text = Buffer.from(bytes).toString('latin1');
   assert.ok(text.startsWith('%PDF-1.4'));
-  assert.match(text, /Cashbook report/);
-  assert.match(text, /Rs\. 1,058/);
-  assert.equal(ctx.TKPDF.cashbookPdfFilename('Hospital Counter', new Date('2026-12-29T12:00:00')),
-    'SabkaSplit-Cashbook-Hospital-Counter-2026-12-29.pdf');
+  assert.match(text, /Cashbook Statement/);
+  assert.match(text, /Rs\. 1,058\.00/);
+  assert.equal(ctx.TKPDF.cashbookPdfFilename('Hospital Counter', '2026-12-01', '2026-12-29'),
+    'Cashbook-Detailed-01.12.2026-29.12.2026.pdf');
 });
 
 test('cashbook day sheet: equation, Cash/Online breakdown, running as-of, empty + member-only', async () => {
@@ -435,7 +435,7 @@ test('cashbook speed: page-wise entries, server search/date, report aggregates',
   assert.match(app, /api\\\/cashbooks/, 'cashbook GET cacheable');
 });
 
-test('cashbook font smaller + line height lower (ss-v1.12.75 local)', () => {
+test('cashbook font smaller + line height lower (ss-v1.12.76 local)', () => {
   const css = readFileSync(new URL('../public/style-5.css', import.meta.url), 'utf8');
   // Main: entry rows 54px -> 46px, tighter gaps/padding, smaller fonts.
   assert.match(css, /body \.cash-entries\{gap:3px\}/);
@@ -554,7 +554,7 @@ test('cashbook report presets: year ranges, boundaries, selected compact sheet, 
     generatedAt: new Date('2026-12-31T12:00:00'),
   });
   const text = Buffer.from(bytes).toString('latin1');
-  assert.match(text, /1 Jan 2024 - 31 Dec 2025/, 'PDF shows exact two-year range');
+  assert.ok(text.includes('01 Jan 2024 - 31 Dec 2025'), 'PDF shows exact two-year range');
   assert.match(text, /Rs\. 12,34,567\.89/, 'PDF long-range amount not cut');
 });
 

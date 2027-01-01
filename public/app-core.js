@@ -4,7 +4,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const state = { me: null, lists: [], list: null, listCache: {}, tab: 'lists', listTab: 'entries', joinToken: null, googleLogin: false, emailReset: false, emailVerification: false, verifyToken: null, turnstileSiteKey: '', androidDriveUrl: '', webPush: false, vapidPublicKey: '', pushSubscribed: false, pushBusy: false, pushPrefs: null, csvImport: null, resetToken: null, menuOpen: false, friends: null, friendSearch: null, cashbooks: null, cashbook: null, openCashbookId: null, cashbookView: 'home', cashSearch: '', cashReport: null, cashFrom: '', cashTo: '', cashReportLoading: false, cashReportError: '', cashReportKey: '', cashReportDay: '', cashReportDayDetail: null, cashReportDayEntries: null, cashReportScrollY: 0, cashDateFilter: '', pending: [], chatPending: [], chat: { listId: null, messages: [], loading: false, error: '', hasMore: false, seenUpTo: 0, replyTo: null, searchQuery: '', searchResults: null, muted: false, pinned: null, hidden: false }, chatBannerCursor: 0, dmFriend: null, syncing: false, profileEdit: false, accountView: '', safeChatUnlocked: false, chatLockPending: null, admin: null, adminLoading: false, adminError: '', categoryFilter: '', online: navigator.onLine !== false, updateVersion: null, refreshing: false };
-const VERSION = 'ss-v1.12.75';
+const VERSION = 'ss-v1.12.76';
 // Portrait lock: installed/fullscreen app me browser ko portrait lock bolte hain.
 // Normal browser tab/iOS Safari isse mana kar sakta hai; wahan CSS portrait column rakhta hai.
 let portraitLockTried=false;
@@ -309,7 +309,15 @@ function loadLib(src, ready) {
 const loadQr = () => loadLib('/qrcode.js?v=' + VERSION, () => typeof window.qrcode === 'function');
 const loadReceipt = () => loadLib('/receipt.js?v=' + VERSION, () => !!window.TKReceipt);
 const loadAutoCrop = () => loadLib('/autocrop.js?v=' + VERSION, () => !!window.TKAutoCrop);
-const loadPdf = () => loadLib('/pdf.js?v=' + VERSION, () => !!window.TKPDF);
+const loadPdf = async () => {
+  await loadLib('/pdf.js?v=' + VERSION, () => !!window.TKPDF);
+  if (!window.TKPDF_FONT) {
+    try {
+      const res = await fetch('/fonts/noto-pdf.ttf?v=' + VERSION);
+      if (res.ok) window.TKPDF_FONT = new Uint8Array(await res.arrayBuffer());
+    } catch { /* Helvetica fallback in pdf.js */ }
+  }
+};
 
 // List icon/colour (chosen in New list sheet; old lists get defaults).
 const LIST_ICONS = ['🧾', '✈️', '🏖️', '🏔️', '🏠', '🍽️', '🚗', '🎉', '💼', '❤️'];

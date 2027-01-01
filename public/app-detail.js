@@ -229,10 +229,13 @@ async function openPdfReport() {
     await loadPdf();
     const bytes = window.TKPDF.buildListPdfBytes({
       list: d.list, me: state.me, members: d.members, balances: d.balances,
-      payments: d.payments, entries: d.entries, summary: d.summary,
-      categoryLabels: CAT_LABEL, generatedAt: new Date(),
+      payments: d.payments, entries: d.entries, settlements: d.settlements,
+      summary: d.summary, categoryLabels: CAT_LABEL, generatedAt: new Date(),
+      fontBytes: window.TKPDF_FONT,
     });
-    const filename = window.TKPDF.pdfFilename(d.list.name, new Date());
+    const pdfDates = d.entries.map((e) => e.entry_date).sort();
+    const filename = window.TKPDF.pdfFilename(d.list.name,
+      pdfDates[0], pdfDates[pdfDates.length - 1]);
     const blob = new Blob([bytes], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
     if (win && !win.closed) {

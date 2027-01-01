@@ -1,577 +1,748 @@
-// SabkaSplit PDF report — hand-rolled, dependency-free PDF writer.
-// Lazy-loaded only when the user taps "PDF report", so the app shell stays
-// light. Runs fully on-device; no list data leaves the phone to make it.
-// Standard Helvetica has no rupee glyph, so amounts print as "Rs. 1,120"
-// (clean and extractable) instead of a broken box.
+// SabkaSplit statement PDFs — reference detailed-statement layout, own branding.
+// Lazy-loaded only on "PDF report" / "Download report". Runs on-device.
+// Embedded subset Noto font (fetched with this script) gives the rupee sign
+// and Hindi notes; without it, Helvetica + "Rs." fallback still works.
 (function (global) {
   'use strict';
+  var PAGE_W = 595.92, PAGE_H = 841.92, M = 26.5, TABLE_W = PAGE_W - 2 * M;
+  var BLUE = [0, 0.29, 0.56], INK = [0.08, 0.09, 0.10], MUTED = [0.42, 0.45, 0.48];
+  var GREEN = [0.02, 0.51, 0.24], RED = [0.89, 0.02, 0.07], ORANGE = [0.93, 0.35, 0.05];
+  var BORDER = [0.78, 0.79, 0.80], HEAD_BG = [0.96, 0.96, 0.96], GROUP_BG = [0.94, 0.94, 0.94];
+  var IN_BG = [0.90, 0.95, 0.92], OUT_BG = [0.98, 0.92, 0.92], GRAND_BG = [0.93, 0.95, 0.97];
+  var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-  var PAGE_W = 595.28, PAGE_H = 841.89, M = 36; // A4, points
-  var BRAND = [0.09, 0.41, 0.76], BRAND_DARK = [0.06, 0.30, 0.61]; // trust blue #1769C2 / #0F4C9C
-  var INK = [0.06, 0.16, 0.26], MUTED = [0.32, 0.40, 0.48];
-  var GREEN = [0.082, 0.502, 0.239], RED = [0.863, 0.149, 0.149], GREY = MUTED;
-  var LINE = [0.85, 0.90, 0.95], SOFT = [0.90, 0.94, 0.99], CREAM = [0.965, 0.976, 0.992];
-
-  // WinAnsi-safe text: keep printable Latin-1, map common punctuation,
-  // drop emoji/other scripts rather than printing garbage.
   function clean(s) {
     return String(s == null ? '' : s)
-      .replace(/₹/g, 'Rs. ')
       .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
       .replace(/[–—]/g, '-').replace(/…/g, '...')
-      .replace(/−/g, '-').replace(/·/g, '-').replace(/→/g, '->')
-      .replace(/✓/g, '').replace(/[^\x20-\x7E\xA0-\xFF]/g, '')
-      .replace(/\s+/g, ' ').trim();
+      .replace(/−/g, '-').replace(/\s+/g, ' ').trim();
   }
   function escPdf(s) {
-    return clean(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    return clean(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
+      .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
   }
-  // Rough Helvetica width (avg ~0.52em) — enough for truncation/alignment.
-  function textWidth(s, size, bold) {
-    var w = 0;
-    var str = clean(s);
-    for (var i = 0; i < str.length; i++) {
-      var c = str[i];
-      if ('ilj.,:;|! '.indexOf(c) >= 0) w += 0.28;
-      else if ('mwMW@'.indexOf(c) >= 0) w += 0.86;
-      else if (c >= '0' && c <= '9') w += 0.556;
-      else if (c >= 'A' && c <= 'Z') w += 0.68;
-      else w += 0.52;
-    }
-    return w * size * (bold ? 1.04 : 1);
+  function amountText(paise, rupee) {
+    var abs = Math.abs(Number(paise || 0)) / 100;
+    return (rupee ? '₹' : 'Rs. ') + abs.toLocaleString('en-IN', {
+      minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
-  function fit(s, size, maxW, bold) {
-    var str = clean(s);
-    if (textWidth(str, size, bold) <= maxW) return str;
-    while (str.length > 1 && textWidth(str + '...', size, bold) > maxW) str = str.slice(0, -1);
-    return str.trim() + '...';
+  function signedText(paise, rupee) {
+    return (Number(paise || 0) < 0 ? '-' : '') + amountText(paise, rupee);
   }
-  function money(paise) {
-    var abs = Math.abs(paise) / 100;
-    var s = abs.toLocaleString('en-IN', {
-      minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2,
-    });
-    return 'Rs. ' + s;
+  function parseDate(d) {
+    var m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? { y: +m[1], mo: +m[2], day: +m[3] } : null;
   }
-  function moneySigned(paise) { return (paise < 0 ? '-' : '') + money(paise); }
   function fmtDate(d) {
-    var dt = new Date(d + 'T00:00:00');
-    if (isNaN(dt)) return clean(d);
-    return dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+    var p = parseDate(d); if (!p) return clean(d);
+    return String(p.day).padStart(2, '0') + ' ' + MONTHS[p.mo - 1] + ' ' + p.y;
+  }
+  function fmtDay(d) {
+    var p = parseDate(d); if (!p) return clean(d);
+    return String(p.day).padStart(2, '0') + ' ' + MONTHS[p.mo - 1];
+  }
+  function fmtShortYear(d) {
+    var p = parseDate(d); if (!p) return clean(d);
+    return String(p.day).padStart(2, '0') + ' ' + MONTHS[p.mo - 1] + " '" + String(p.y).slice(2);
+  }
+  function addDays(d, n) {
+    var p = parseDate(d); if (!p) return d;
+    var dt = new Date(Date.UTC(p.y, p.mo - 1, p.day + n));
+    return dt.toISOString().slice(0, 10);
+  }
+  function dateRange(from, to) {
+    var out = [], d = from, guard = 0;
+    while (d && to && d <= to && guard++ < 20000) { out.push(d); d = addDays(d, 1); }
+    return out.length ? out : [from || to].filter(Boolean);
+  }
+  function fmtTime(ts) {
+    var dt = new Date(Number(ts || 0));
+    if (isNaN(dt) || !ts) return '12:00AM';
+    var h = dt.getHours(), ap = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return String(h).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0') + ap;
   }
 
-  // data: {list:{name}, me:{id,name}, members:[{id,name}],
-  //        balances:[{member_id,net_paise}], payments:[{from_id,to_id,amount_paise}],
-  //        settlements:[{from_id,to_id,amount_paise,status,marked_by_id,active_objections}],
-  //        entries:[{entry_date,description,category,type,payer_id,amount_paise,splits:[{member_id,amount_paise}]}],
-  //        summary:{total_spent_paise,spent_by_me_paise,my_net_paise,entry_count},
-  //        categoryLabels:{key:label}, generatedAt: Date}
-  function buildListPdfBytes(data) {
-    var me = data.me || {};
-    var members = data.members || [];
-    var nameOf = function (id) {
-      var m = members.find(function (x) { return x.id === id; });
-      return m ? m.name : '?';
-    };
-    var entries = (data.entries || []).slice().sort(function (a, b) {
-      return String(a.entry_date).localeCompare(String(b.entry_date));
-    });
-    // Totals recomputed from entries so the report always reconciles.
-    var totalSpent = entries.filter(function (e) { return e.type === 'expense'; })
-      .reduce(function (s, e) { return s + e.amount_paise; }, 0);
-    var spentByMe = entries.filter(function (e) { return e.type === 'expense' && e.payer_id === me.id; })
-      .reduce(function (s, e) { return s + e.amount_paise; }, 0);
-    var balances = data.balances || [];
-    var myNet = (balances.find(function (b) { return b.member_id === me.id; }) || {}).net_paise || 0;
-    var payments = data.payments || [];
-    var settlements = (data.settlements || []).filter(function (s) {
-      return ['confirmed', 'disputed', 'cancelled'].includes(s.status);
-    });
-    var gen = data.generatedAt instanceof Date ? data.generatedAt : new Date();
-    var genText = gen.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-      + ', ' + gen.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-    var catLabel = function (k) { return (data.categoryLabels || {})[k] || k || 'Other'; };
+  // ---- Embedded TrueType subset: cmap + hmtx parsing for glyph ids/widths.
+  function parseFont(bytes) {
+    if (!bytes || !bytes.length) return null;
+    try {
+      var b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      var dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+      var u16 = function (o) { return dv.getUint16(o); };
+      var u32 = function (o) { return dv.getUint32(o); };
+      var tables = {}, n = u16(4);
+      for (var i = 0; i < n; i++) {
+        var o = 12 + i * 16;
+        tables[String.fromCharCode(b[o], b[o+1], b[o+2], b[o+3])] =
+          { off: u32(o + 8), len: u32(o + 12) };
+      }
+      var units = u16(tables.head.off + 18);
+      var numGlyphs = u16(tables.maxp.off + 4);
+      var hMetrics = u16(tables.hhea.off + 34);
+      var widths = [];
+      for (var g = 0; g < numGlyphs; g++) {
+        var idx = Math.min(g, hMetrics - 1);
+        widths.push(u16(tables.hmtx.off + idx * 4) * 1000 / units);
+      }
+      var cmapOff = tables.cmap.off, subCount = u16(cmapOff + 2), sub = null;
+      for (var s = 0; s < subCount; s++) {
+        var so = cmapOff + u32(cmapOff + 4 + s * 8 + 4);
+        var fmt = u16(so);
+        if (fmt === 12 || fmt === 4) { sub = { off: so, fmt: fmt }; if (fmt === 12) break; }
+      }
+      if (!sub) return null;
+      var glyphOf = {};
+      if (sub.fmt === 12) {
+        var groups = u32(sub.off + 12);
+        for (var gi = 0; gi < groups; gi++) {
+          var go = sub.off + 16 + gi * 12;
+          var start = u32(go), end = u32(go + 4), first = u32(go + 8);
+          for (var cp = start; cp <= end; cp++) glyphOf[cp] = first + (cp - start);
+        }
+      } else {
+        var segCount = u16(sub.off + 6) / 2;
+        var endOff = sub.off + 14, startOff = endOff + segCount * 2 + 2;
+        var deltaOff = startOff + segCount * 2, rangeOff = deltaOff + segCount * 2;
+        for (var si = 0; si < segCount; si++) {
+          var e = u16(endOff + si * 2), st = u16(startOff + si * 2);
+          var delta = dv.getInt16(deltaOff + si * 2), ro = u16(rangeOff + si * 2);
+          for (var c = st; c <= e && c !== 0xFFFF; c++) {
+            var gid = 0;
+            if (ro === 0) gid = (c + delta) & 0xFFFF;
+            else {
+              var giOff = rangeOff + si * 2 + ro + (c - st) * 2;
+              gid = u16(giOff);
+              if (gid) gid = (gid + delta) & 0xFFFF;
+            }
+            if (gid) glyphOf[c] = gid;
+          }
+        }
+      }
+      return { bytes: b, units: units, widths: widths, glyphOf: glyphOf,
+        bbox: [dv.getInt16(tables.head.off + 36), dv.getInt16(tables.head.off + 38),
+          dv.getInt16(tables.head.off + 40), dv.getInt16(tables.head.off + 42)]
+          .map(function (v) { return Math.round(v * 1000 / units); }) };
+    } catch (e) { return null; }
+  }
+  // Devanagari pre-base matra (ि) visually sits before its cluster.
+  function displayCodePoints(s) {
+    var cps = Array.from(clean(s)).map(function (ch) { return ch.codePointAt(0); });
+    for (var i = 0; i < cps.length; i++) {
+      if (cps[i] !== 0x093F) continue;
+      var j = i - 1;
+      while (j >= 1 && cps[j - 1] === 0x094D) j -= 2;
+      if (j >= 0 && j < i) { cps.splice(i, 1); cps.splice(j, 0, 0x093F); }
+    }
+    return cps;
+  }
 
-    var pages = [];
-    var ops = [];
-    var y = 0;
+  function makeDoc(fontBytes, brandRight, footerLeft, title) {
+    var font = parseFont(fontBytes);
+    var pages = [], ops = [], y = 0;
     function col(c) { return c.map(function (v) { return v.toFixed(3); }).join(' '); }
-    function rect(x, yTop, w, h, fill) {
-      ops.push(col(fill) + ' rg ' + x.toFixed(1) + ' ' + (PAGE_H - yTop - h).toFixed(1)
-        + ' ' + w.toFixed(1) + ' ' + h.toFixed(1) + ' re f');
+    function rect(x, yTop, w, h, fill, stroke) {
+      ops.push(col(fill) + ' rg ' + (stroke ? col(stroke) + ' RG 0.7 w ' : '')
+        + x.toFixed(1) + ' ' + (PAGE_H - yTop - h).toFixed(1) + ' '
+        + w.toFixed(1) + ' ' + h.toFixed(1) + ' re ' + (stroke ? 'B' : 'f'));
     }
-    function line(x1, yTop, x2) {
-      ops.push(col(LINE) + ' RG 0.7 w ' + x1.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1)
-        + ' m ' + x2.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1) + ' l S');
+    function hline(x1, yTop, x2, color, w) {
+      ops.push(col(color || BORDER) + ' RG ' + (w || 0.7) + ' w '
+        + x1.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1) + ' m '
+        + x2.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1) + ' l S');
     }
-    function text(x, yTop, s, size, opts) {
-      opts = opts || {};
-      var str = opts.noFit ? clean(s) : fit(s, size, opts.maxW || 10000, opts.bold);
-      var tx = x;
-      if (opts.align === 'right') tx = x - textWidth(str, size, opts.bold);
-      else if (opts.align === 'center') tx = x - textWidth(str, size, opts.bold) / 2;
-      ops.push('BT /' + (opts.bold ? 'F2' : 'F1') + ' ' + size + ' Tf ' + col(opts.color || INK)
-        + ' rg ' + tx.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1) + ' Td (' + escPdf(str) + ') Tj ET');
-      return str;
+    function vline(x, yTop, yBottom, color, w) {
+      ops.push(col(color || BORDER) + ' RG ' + (w || 0.7) + ' w '
+        + x.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1) + ' m '
+        + x.toFixed(1) + ' ' + (PAGE_H - yBottom).toFixed(1) + ' l S');
+    }
+    function textWidth(s, size, bold) {
+      var str = clean(s), w = 0;
+      if (font) {
+        displayCodePoints(str).forEach(function (cp) {
+          var gid = font.glyphOf[cp] || 0;
+          w += (font.widths[gid] || 500) / 1000;
+        });
+      } else {
+        str = str.replace(/₹/g, 'Rs. ');
+        for (var i = 0; i < str.length; i++) {
+          var c = str[i];
+          if ('ilj.,:;|! '.indexOf(c) >= 0) w += 0.28;
+          else if ('mwMW@'.indexOf(c) >= 0) w += 0.86;
+          else if (c >= '0' && c <= '9') w += 0.556;
+          else if (c >= 'A' && c <= 'Z') w += 0.68;
+          else w += 0.52;
+        }
+      }
+      return w * size * (bold ? 1.02 : 1);
     }
     function fittedSize(s, preferred, maxW, bold, minimum) {
       var size = preferred;
-      while (size > (minimum || 6.5) && textWidth(s, size, bold) > maxW) size -= 0.25;
+      while (size > (minimum || 6) && textWidth(s, size, bold) > maxW) size -= 0.25;
       return size;
     }
-    function wrapLines(s, size, maxW, bold) {
+    function wrap(s, size, maxW, bold) {
       var words = clean(s).split(' ').filter(Boolean);
+      // "Rs. 3,220.33" ek token: amount kabhi do line me na toote.
+      for (var wi = words.length - 2; wi >= 0; wi--) {
+        if (/^(Rs\.|₹|-Rs\.|\+Rs\.)$/.test(words[wi])) {
+          words.splice(wi, 2, words[wi] + ' ' + words[wi + 1]);
+        }
+      }
       if (!words.length) return [''];
       var lines = [], line = '';
       words.forEach(function (word) {
-        var candidate = line ? line + ' ' + word : word;
-        if (textWidth(candidate, size, bold) <= maxW) { line = candidate; return; }
+        var cand = line ? line + ' ' + word : word;
+        if (textWidth(cand, size, bold) <= maxW) { line = cand; return; }
         if (line) lines.push(line);
-        while (textWidth(word, size, bold) > maxW && word.length > 1) {
-          var cut = word.length - 1;
-          while (cut > 1 && textWidth(word.slice(0, cut), size, bold) > maxW) cut--;
-          lines.push(word.slice(0, cut));
-          word = word.slice(cut);
+        while (textWidth(word, size, bold) > maxW && Array.from(word).length > 1) {
+          var chars = Array.from(word), cut = chars.length - 1;
+          while (cut > 1 && textWidth(chars.slice(0, cut).join(''), size, bold) > maxW) cut--;
+          lines.push(chars.slice(0, cut).join(''));
+          word = chars.slice(cut).join('');
         }
         line = word;
       });
       if (line) lines.push(line);
       return lines;
     }
-    function drawWrapped(x, yTop, s, size, maxW, opts) {
-      opts = opts || {};
-      var lines = wrapLines(s, size, maxW, opts.bold);
-      lines.forEach(function (line, i) {
-        text(x, yTop + i * (opts.lineHeight || size * 1.25), line, size,
-          Object.assign({}, opts, { noFit: true }));
-      });
-      return lines.length;
-    }
-    function newPage(first) {
-      if (ops.length) pages.push(ops.join('\n'));
-      ops = [];
-      if (first) {
-        // Orange header band with logo mark + app name.
-        rect(0, 0, PAGE_W, 86, BRAND);
-        rect(M, 20, 44, 44, [1, 1, 1]);
-        text(M + 22, 50, 'Rs', 19, { bold: true, color: BRAND_DARK, align: 'center' });
-        text(M + 58, 40, 'SabkaSplit', 21, { bold: true, color: [1, 1, 1] });
-        text(M + 58, 58, 'Split expenses, settle by UPI', 10.5, { color: [0.82, 0.94, 0.91] });
-        text(PAGE_W - M, 40, 'Expense report', 12, { bold: true, color: [1, 1, 1], align: 'right' });
-        text(PAGE_W - M, 58, genText, 9.5, { color: [0.82, 0.94, 0.91], align: 'right' });
-        y = 116;
-        y += (drawWrapped(M, y, clean(data.list && data.list.name) || 'List', 19,
-          PAGE_W - 2 * M, { bold: true, lineHeight: 23 }) - 1) * 23 + 18;
-        y += drawWrapped(M, y, members.length + (members.length === 1 ? ' person' : ' people') + ': '
-          + members.map(function (m) { return clean(m.name); }).join(', '),
-          10, PAGE_W - 2 * M, { color: MUTED, lineHeight: 13 }) * 13 + 3;
-      } else {
-        rect(0, 0, PAGE_W, 34, BRAND);
-        text(M, 22, 'SabkaSplit - ' + (clean(data.list && data.list.name) || 'List'),
-          11, { bold: true, color: [1, 1, 1], maxW: PAGE_W - 2 * M - 90 });
-        text(PAGE_W - M, 22, genText, 8.5, { color: [0.82, 0.94, 0.91], align: 'right' });
-        y = 58;
-      }
-    }
-    function ensure(space) { if (y + space > PAGE_H - 48) newPage(false); }
-    function heading(s) {
-      ensure(34);
-      y += 10;
-      text(M, y, s, 12.5, { bold: true, color: BRAND_DARK });
-      y += 6; line(M, y, PAGE_W - M); y += 16;
-    }
-    function balColor(net) { return net > 0 ? GREEN : net < 0 ? RED : GREY; }
-    function balWord(net, who) {
-      if (net === 0) return 'Settled';
-      if (who === 'me') return net > 0 ? 'You are owed ' + money(net) : 'You owe ' + money(net);
-      return net > 0 ? 'Gets ' + money(net) : 'Owes ' + money(net);
-    }
-
-    newPage(true);
-
-    // Summary cards: total spent / spent by you / your balance.
-    var cardW = (PAGE_W - 2 * M - 16) / 3;
-    var cards = [
-      ['Total spent', money(totalSpent), INK],
-      ['Spent by you', money(spentByMe), INK],
-      ['Your balance', myNet === 0 ? 'Settled' : moneySigned(myNet), balColor(myNet)],
-    ];
-    cards.forEach(function (c, i) {
-      var x = M + i * (cardW + 8);
-      rect(x, y, cardW, 52, i === 2 ? SOFT : CREAM);
-      text(x + 10, y + 18, c[0].toUpperCase(), 7.5, { bold: true, color: MUTED });
-      text(x + 10, y + 40, c[1], fittedSize(c[1], 14, cardW - 18, true, 7), { bold: true, color: c[2], noFit: true });
-    });
-    y += 62;
-    y += drawWrapped(M, y, balWord(myNet, 'me') + '  -  ' + entries.length
-      + (entries.length === 1 ? ' entry' : ' entries') + ' in this report',
-      10, PAGE_W - 2 * M, { color: balColor(myNet), bold: myNet !== 0, lineHeight: 13 }) * 13 - 5;
-
-    // Category mini chart (expenses only, top 5 + Other). Purely a visual
-    // summary of the same entries below — totals above stay authoritative.
-    var catTotals = {};
-    entries.forEach(function (e) {
-      if (e.type !== 'expense') return;
-      var key = e.category || 'other';
-      catTotals[key] = (catTotals[key] || 0) + e.amount_paise;
-    });
-    var catRows = Object.keys(catTotals).map(function (k) {
-      return { key: k, label: catLabel(k), value: catTotals[k] };
-    }).sort(function (a, b) { return b.value - a.value; });
-    if (catRows.length > 5) {
-      var otherValue = catRows.slice(5).reduce(function (s, r) { return s + r.value; }, 0);
-      catRows = catRows.slice(0, 5).concat([{ key: '_other', label: 'Other categories', value: otherValue }]);
-    }
-    if (catRows.length && totalSpent > 0) {
-      heading('Category summary');
-      var chartColors = [BRAND, [0.93, 0.35, 0.05], GREEN, [0.58, 0.20, 0.92], RED, GREY];
-      var labelW = 126, amountW = 132;
-      var trackX = M + labelW, trackW = PAGE_W - 2 * M - labelW - amountW;
-      catRows.forEach(function (row, i) {
-        var labelLines = wrapLines(row.label, 9.5, labelW - 8).length;
-        ensure(Math.max(22, labelLines * 12 + 8));
-        var pct = Math.round(row.value / totalSpent * 100);
-        drawWrapped(M + 2, y + 3, row.label, 9.5, labelW - 8, { lineHeight: 12 });
-        rect(trackX, y - 6, trackW, 9, SOFT);
-        rect(trackX, y - 6, Math.max(3, trackW * row.value / totalSpent), 9,
-          chartColors[i % chartColors.length]);
-        var catAmount = money(row.value) + '  ' + pct + '%';
-        text(PAGE_W - M, y + 3, catAmount,
-          fittedSize(catAmount, 9.5, amountW, true, 6.5),
-          { bold: true, align: 'right', noFit: true });
-        y += Math.max(19, labelLines * 12 + 7);
-      });
-      y += 2;
-    }
-
-    heading('Member balances');
-    balances.slice().sort(function (a, b) { return b.net_paise - a.net_paise; }).forEach(function (b) {
-      var balText = balWord(b.net_paise, b.member_id === me.id ? 'me' : 'other');
-      var balSize = fittedSize(balText, 10.5, 190, true, 7);
-      var nameW = PAGE_W - 2 * M - textWidth(balText, balSize, true) - 18;
-      var nameLines = wrapLines(nameOf(b.member_id) + (b.member_id === me.id ? ' (you)' : ''), 10.5, nameW).length;
-      ensure(nameLines * 13 + 12);
-      drawWrapped(M + 2, y, nameOf(b.member_id) + (b.member_id === me.id ? ' (you)' : ''),
-        10.5, nameW, { lineHeight: 13 });
-      text(PAGE_W - M, y, balText, balSize,
-        { bold: true, color: balColor(b.net_paise), align: 'right', noFit: true });
-      y += nameLines * 13 - 5; line(M, y, PAGE_W - M); y += 13;
-    });
-
-    heading('Who pays whom');
-    if (!payments.length) {
-      ensure(18);
-      text(M + 2, y, 'All settled - nobody owes anything.', 10.5, { color: MUTED });
-      y += 16;
-    } else {
-      payments.forEach(function (p) {
-        var mine = p.from_id === me.id ? RED : p.to_id === me.id ? GREEN : INK;
-        var note = p.from_id === me.id ? '  (you pay)' : p.to_id === me.id ? '  (you receive)' : '';
-        var payAmount = money(p.amount_paise);
-        var paySize = fittedSize(payAmount, 10.5, 150, true, 7);
-        var payNameW = PAGE_W - 2 * M - textWidth(payAmount, paySize, true) - 18;
-        var payLines = wrapLines(nameOf(p.from_id) + ' -> ' + nameOf(p.to_id) + note, 10.5, payNameW).length;
-        ensure(payLines * 13 + 12);
-        drawWrapped(M + 2, y, nameOf(p.from_id) + ' -> ' + nameOf(p.to_id) + note,
-          10.5, payNameW, { lineHeight: 13 });
-        text(PAGE_W - M, y, payAmount, paySize,
-          { bold: true, color: mine, align: 'right', noFit: true });
-        y += payLines * 13 - 5; line(M, y, PAGE_W - M); y += 13;
-      });
-    }
-
-    if (settlements.length) {
-      heading('Settled payments and objections');
-      settlements.slice(0, 30).forEach(function (s) {
-        var status = s.status === 'confirmed' ? 'Settled'
-          : s.status === 'disputed' ? 'Objection raised - amount reopened'
-            : 'Cancelled / reopened';
-        var objections = (s.active_objections || []).map(function (o) {
-          return o.reason_label || o.reason;
-        }).join('; ');
-        var label = nameOf(s.from_id) + ' -> ' + nameOf(s.to_id) + ' - ' + status
-          + (s.marked_by_id ? ' - marked by ' + nameOf(s.marked_by_id) : '')
-          + (objections ? ' - ' + objections : '');
-        var amt = money(s.amount_paise);
-        var amtSize = fittedSize(amt, 10.5, 150, true, 7);
-        var labelW = PAGE_W - 2 * M - textWidth(amt, amtSize, true) - 18;
-        var lines = wrapLines(label, 10.5, labelW).length;
-        ensure(lines * 13 + 12);
-        drawWrapped(M + 2, y, label, 10.5, labelW, { lineHeight: 13 });
-        text(PAGE_W - M, y, amt, amtSize,
-          { bold: true, color: s.status === 'disputed' ? RED : INK, align: 'right', noFit: true });
-        y += lines * 13 - 5; line(M, y, PAGE_W - M); y += 13;
-      });
-    }
-
-    heading('Entries');
-    // Columns (x offsets from left margin), total width = PAGE_W - 2M.
-    // Money columns are deliberately wide; text columns wrap instead of
-    // stealing width from amounts. Amounts also shrink, never ellipsis.
-    var cols = [
-      { x: 0, w: 50, label: 'Date' },
-      { x: 53, w: 104, label: 'Description' },
-      { x: 160, w: 58, label: 'Category' },
-      { x: 221, w: 70, label: 'Paid by' },
-      { x: 294, w: 72, label: 'Amount', right: true },
-      { x: 369, w: 74, label: 'Your share', right: true },
-      { x: 446, w: 77, label: 'Lent/borrowed', right: true },
-    ];
-    function entriesHeader() {
-      ensure(24);
-      rect(M, y - 11, PAGE_W - 2 * M, 18, SOFT);
-      cols.forEach(function (c) {
-        text(M + c.x + (c.right ? c.w : 2), y + 2, c.label,
-          fittedSize(c.label, 8, c.w - 2, true, 6.5),
-          { bold: true, color: BRAND_DARK, align: c.right ? 'right' : 'left', noFit: true });
-      });
-      y += 20;
-    }
-    entriesHeader();
-    if (!entries.length) {
-      text(M + 2, y, 'No entries yet.', 10.5, { color: MUTED });
-      y += 16;
-    }
-    entries.forEach(function (e, idx) {
-      var myShare = ((e.splits || []).find(function (s) { return s.member_id === me.id; }) || {}).amount_paise || 0;
-      var mine = e.payer_id === me.id
-        ? (e.type === 'income' ? -(e.amount_paise - myShare) : e.amount_paise - myShare)
-        : (e.type === 'income' ? myShare : -myShare);
-      var desc = clean(e.description) + (e.type !== 'expense' ? ' (' + e.type + ')' : '');
-      var vals = [
-        fmtDate(e.entry_date), desc, catLabel(e.category),
-        e.payer_id === me.id ? 'You' : nameOf(e.payer_id),
-        money(e.amount_paise), money(myShare),
-        mine === 0 ? '-' : (mine > 0 ? '+' : '-') + money(mine),
-      ];
-      var wrapped = vals.slice(0, 4).map(function (v, i) {
-        return wrapLines(v, 8.7, cols[i].w - 4);
-      });
-      var rowLines = Math.max.apply(null, wrapped.map(function (lines) { return lines.length; }));
-      var rowH = Math.max(17, rowLines * 11 + 6);
-      if (y + rowH > PAGE_H - 48) { newPage(false); heading('Entries (continued)'); entriesHeader(); }
-      if (idx % 2 === 1) rect(M, y - 11, PAGE_W - 2 * M, rowH, CREAM);
-      wrapped.forEach(function (lines, i) {
-        lines.forEach(function (lineText, lineIdx) {
-          text(M + cols[i].x + 2, y + 2 + lineIdx * 11, lineText, 8.7, { noFit: true });
-        });
-      });
-      [4, 5, 6].forEach(function (i) {
-        var c = cols[i];
-        text(M + c.x + c.w, y + 2, vals[i],
-          fittedSize(vals[i], 8.7, c.w - 3, i !== 5, 6.2), {
-            align: 'right', noFit: true, bold: i === 4 || i === 6,
-            color: i === 6 ? balColor(mine) : INK,
-          });
-      });
-      y += rowH;
-    });
-    ensure(44);
-    y += 4; line(M, y, PAGE_W - M); y += 16;
-    text(M + 2, y, 'Total spent (expenses)', 10.5, { bold: true });
-    text(PAGE_W - M, y, money(totalSpent), fittedSize(money(totalSpent), 11, 190, true, 7), { bold: true, align: 'right', noFit: true });
-    y += 22;
-    drawWrapped(M, y, 'Made with SabkaSplit - Split bills, not friendships. Free expense splitting, settle by UPI. '
-      + 'Amounts in Rs. (INR).', 8.5, PAGE_W - 2 * M, { color: MUTED, lineHeight: 11 });
-    pages.push(ops.join('\n'));
-
-    return assemblePdf(pages, 'SabkaSplit - ' + (clean(data.list && data.list.name) || 'List') + ' report');
-  }
-
-  function assemblePdf(pages, title) {
-    var col = function (c) { return c.map(function (v) { return v.toFixed(3); }).join(' '); };
-    var objects = [];
-    function addObj(body) { objects.push(body); return objects.length; }
-    var fontReg = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
-    var fontBold = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
-    var pageIds = [];
-    var contentIds = pages.map(function (content, i) {
-      var footer = 'BT /F1 8 Tf ' + col(MUTED) + ' rg '
-        + (PAGE_W / 2 - 30).toFixed(1) + ' 26 Td (Page ' + (i + 1) + ' of ' + pages.length + ') Tj ET';
-      var stream = content + '\n' + footer;
-      return addObj('<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream');
-    });
-    var pagesId = objects.length + pages.length + 1;
-    pages.forEach(function (_, i) {
-      pageIds.push(addObj('<< /Type /Page /Parent ' + pagesId + ' 0 R /MediaBox [0 0 '
-        + PAGE_W + ' ' + PAGE_H + '] /Resources << /Font << /F1 ' + fontReg + ' 0 R /F2 '
-        + fontBold + ' 0 R >> >> /Contents ' + contentIds[i] + ' 0 R >>'));
-    });
-    var kids = pageIds.map(function (id) { return id + ' 0 R'; }).join(' ');
-    addObj('<< /Type /Pages /Kids [' + kids + '] /Count ' + pages.length + ' >>');
-    var infoId = addObj('<< /Title (' + escPdf(title) + ') /Creator (SabkaSplit) >>');
-    var catalogId = addObj('<< /Type /Catalog /Pages ' + pagesId + ' 0 R >>');
-    var out = '%PDF-1.4\n';
-    var offsets = [0];
-    objects.forEach(function (body, i) {
-      offsets.push(out.length);
-      out += (i + 1) + ' 0 obj\n' + body + '\nendobj\n';
-    });
-    var xref = out.length;
-    out += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
-    for (var i = 1; i <= objects.length; i++) {
-      out += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
-    }
-    out += 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root ' + catalogId
-      + ' 0 R /Info ' + infoId + ' 0 R >>\nstartxref\n' + xref + '\n%%EOF';
-    var bytes = new Uint8Array(out.length);
-    for (var j = 0; j < out.length; j++) bytes[j] = out.charCodeAt(j) & 0xff;
-    return bytes;
-  }
-
-  // Cashbook report: summary + day-by-day + entries. Amounts never cut:
-  // money columns right-aligned, font shrinks for very large amounts.
-  function buildCashbookPdfBytes(data) {
-    var book = data.book || {}, report = data.report || {};
-    var gen = data.generatedAt instanceof Date ? data.generatedAt : new Date();
-    var genText = gen.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-    var pages = [], ops = [], y = 0;
-    var col = function (c) { return c.map(function (v) { return v.toFixed(3); }).join(' '); };
-    function rect(x, yTop, w, h, fill) {
-      ops.push(col(fill) + ' rg ' + x.toFixed(1) + ' ' + (PAGE_H - yTop - h).toFixed(1)
-        + ' ' + w.toFixed(1) + ' ' + h.toFixed(1) + ' re f');
-    }
-    function line(x1, yTop, x2) {
-      ops.push(col(LINE) + ' RG 0.7 w ' + x1.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1)
-        + ' m ' + x2.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1) + ' l S');
-    }
     function text(x, yTop, s, size, opts) {
       opts = opts || {};
-      var str = opts.noFit ? clean(s) : fit(s, size, opts.maxW || 10000, opts.bold);
+      var str = clean(s);
+      if (!font) str = str.replace(/₹/g, 'Rs. ');
       var tx = x;
       if (opts.align === 'right') tx = x - textWidth(str, size, opts.bold);
-      ops.push('BT /' + (opts.bold ? 'F2' : 'F1') + ' ' + size + ' Tf ' + col(opts.color || INK)
-        + ' rg ' + tx.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1) + ' Td (' + escPdf(str) + ') Tj ET');
-    }
-    function moneySize(s, preferred, maxW) {
-      var size = preferred;
-      while (size > 6.2 && textWidth(s, size, true) > maxW) size -= 0.25;
-      return size;
-    }
-    function wrap(s, size, maxW) {
-      var words = clean(s).split(' ').filter(Boolean), lines = [], cur = '';
-      words.forEach(function (w) {
-        var cand = cur ? cur + ' ' + w : w;
-        if (textWidth(cand, size) <= maxW) cur = cand;
-        else { if (cur) lines.push(cur); cur = w; }
-      });
-      if (cur) lines.push(cur);
-      return lines.length ? lines : [''];
-    }
-    function newPage(first) {
-      if (ops.length) pages.push(ops.join('\n'));
-      ops = [];
-      if (first) {
-        rect(0, 0, PAGE_W, 86, BRAND);
-        rect(M, 20, 44, 44, [1, 1, 1]);
-        text(M + 22 - textWidth('Rs', 19, true) / 2, 50, 'Rs', 19, { bold: true, color: BRAND_DARK, noFit: true });
-        text(M + 58, 40, 'SabkaSplit Cashbook', 20, { bold: true, color: [1, 1, 1] });
-        text(M + 58, 58, 'Split bills, not friendships. Daily cash, clear hisaab.', 10, { color: [0.82, 0.94, 0.91] });
-        text(PAGE_W - M, 40, 'Cashbook report', 12, { bold: true, color: [1, 1, 1], align: 'right' });
-        text(PAGE_W - M, 58, genText, 9.5, { color: [0.82, 0.94, 0.91], align: 'right' });
-        y = 116;
-        wrap(book.name || 'Cash book', 19, PAGE_W - 2 * M).forEach(function (l) {
-          text(M, y, l, 19, { bold: true, noFit: true }); y += 23;
-        });
-        text(M, y, fmtDate(report.from) + ' - ' + fmtDate(report.to), 10.5, { color: MUTED });
-        y += 22;
+      else if (opts.align === 'center') tx = x - textWidth(str, size, opts.bold) / 2;
+      var color = col(opts.color || INK);
+      if (font) {
+        var hex = displayCodePoints(str).map(function (cp) {
+          return (font.glyphOf[cp] || 0).toString(16).padStart(4, '0');
+        }).join('');
+        ops.push('BT /F1 ' + size + ' Tf ' + color + ' rg '
+          + (opts.bold ? '2 Tr 0.35 w ' + color + ' RG ' : '0 Tr ')
+          + tx.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1)
+          + ' Td <' + hex + '> Tj ET');
       } else {
-        rect(0, 0, PAGE_W, 34, BRAND);
-        text(M, 22, 'SabkaSplit Cashbook - ' + (book.name || 'Cash book'), 11,
-          { bold: true, color: [1, 1, 1], maxW: PAGE_W - 2 * M - 90 });
-        text(PAGE_W - M, 22, genText, 8.5, { color: [0.82, 0.94, 0.91], align: 'right' });
-        y = 58;
+        ops.push('BT /' + (opts.bold ? 'F2' : 'F1') + ' ' + size + ' Tf ' + color + ' rg '
+          + tx.toFixed(1) + ' ' + (PAGE_H - yTop).toFixed(1)
+          + ' Td (' + escPdf(str) + ') Tj ET');
       }
     }
-    function ensure(space) { if (y + space > PAGE_H - 48) newPage(false); }
-    function heading(s) {
-      ensure(34); y += 10;
-      text(M, y, s, 12.5, { bold: true, color: BRAND_DARK });
-      y += 6; line(M, y, PAGE_W - M); y += 18;
+    function headerFooter(name) {
+      rect(0, 0, PAGE_W, 48, BLUE);
+      // White circle + orange rupee: SabkaSplit mark, no copied logo.
+      var cx = M + 15, cy = PAGE_H - 24, r = 15, k = 8.28;
+      ops.push('1 1 1 rg ' + (cx - r) + ' ' + cy + ' m '
+        + (cx - r) + ' ' + (cy + k) + ' ' + (cx - k) + ' ' + (cy + r) + ' ' + cx + ' ' + (cy + r) + ' c '
+        + (cx + k) + ' ' + (cy + r) + ' ' + (cx + r) + ' ' + (cy + k) + ' ' + (cx + r) + ' ' + cy + ' c '
+        + (cx + r) + ' ' + (cy - k) + ' ' + (cx + k) + ' ' + (cy - r) + ' ' + cx + ' ' + (cy - r) + ' c '
+        + (cx - k) + ' ' + (cy - r) + ' ' + (cx - r) + ' ' + (cy - k) + ' ' + (cx - r) + ' ' + cy + ' c f');
+      text(M + 15, 30, '₹', 15, { bold: true, color: ORANGE, align: 'center' });
+      var nameSize = fittedSize(name, 13, 300, false, 8);
+      text(M + 40, 30, name, nameSize, { color: [1, 1, 1] });
+      text(PAGE_W - M, 31, brandRight, 15, { bold: true, color: [1, 1, 1], align: 'right' });
+      rect(0, PAGE_H - 34, PAGE_W, 34, BLUE);
+      text(M, PAGE_H - 13, footerLeft, 9.5, { color: [1, 1, 1] });
+      text(PAGE_W - M, PAGE_H - 13, 'Split bills, not friendships', 9,
+        { color: [0.82, 0.90, 1], align: 'right' });
     }
-    newPage(true);
-    var cards = [
-      ['Total IN', money(report.total_in_paise || 0), GREEN],
-      ['Total OUT', money(report.total_out_paise || 0), RED],
-      ['Net balance', moneySigned(report.net_balance_paise || 0),
-        (report.net_balance_paise || 0) >= 0 ? GREEN : RED],
+    function newPage(name) {
+      if (ops.length) pages.push(ops.join('\n'));
+      ops = [];
+      headerFooter(name);
+      y = 48;
+    }
+    var BOTTOM = PAGE_H - 52;
+    function ensure(space, name, tableHeader) {
+      if (y + space <= BOTTOM) return false;
+      newPage(name);
+      y = 64;
+      if (tableHeader) tableHeader();
+      return true;
+    }
+    // Table: columns [{w,label,align,bg}], rows of cells
+    // cell: {lines:[{text,size,bold,color}], align, bg}
+    function drawTableHeader(cols) {
+      var h = 34, x = M;
+      cols.forEach(function (c) {
+        rect(x, y, c.w, h, HEAD_BG, BORDER);
+        var size = fittedSize(c.label, 10.5, c.w - 14, true, 7);
+        text(c.align === 'right' ? x + c.w - 8 : x + 8, y + 22, c.label, size,
+          { bold: true, align: c.align === 'right' ? 'right' : 'left' });
+        x += c.w;
+      });
+      y += h;
+    }
+    function cellLines(cell, colW) {
+      var out = [];
+      (cell.lines || []).forEach(function (l) {
+        // Sirf amount wali line: todne ke bajaye font shrink, ek line.
+        if (/^[-+]?(Rs\.|₹) [\d,]+\.\d{2}( Cr| Dr)?$/.test(clean(l.text))) {
+          out.push({ text: clean(l.text),
+            size: fittedSize(l.text, l.size || 10.5, colW - 14, l.bold, 5.5),
+            bold: l.bold, color: l.color });
+          return;
+        }
+        wrap(l.text, l.size || 10.5, colW - 16, l.bold).forEach(function (w) {
+          out.push({ text: w, size: l.size || 10.5, bold: l.bold, color: l.color });
+        });
+      });
+      return out.length ? out : [{ text: '', size: 10.5 }];
+    }
+    function drawRow(cols, cells, name, tableHeader, minH) {
+      var prepared = cols.map(function (c, i) { return cellLines(cells[i] || {}, c.w); });
+      var maxLines = Math.max.apply(null, prepared.map(function (l) { return l.length; }));
+      var offset = 0;
+      while (offset < maxLines) {
+        var avail = BOTTOM - y;
+        var fitLines = Math.max(1, Math.floor((avail - 14) / 15));
+        if (avail < 40) { ensure(10000, name, tableHeader); continue; }
+        var take = Math.min(maxLines - offset, fitLines);
+        var h = Math.max(minH || 48, take * 15 + 16);
+        if (h > avail && offset === 0 && maxLines <= fitLines) {
+          ensure(10000, name, tableHeader); continue;
+        }
+        var x = M;
+        cols.forEach(function (c, i) {
+          var cell = cells[i] || {};
+          rect(x, y, c.w, h, cell.bg || c.bg || [1, 1, 1], BORDER);
+          prepared[i].slice(offset, offset + take).forEach(function (l, li) {
+            var align = cell.align || c.align;
+            text(align === 'right' ? x + c.w - 8 : x + 8, y + 21 + li * 15, l.text,
+              fittedSize(l.text, l.size, c.w - 14, l.bold, 6),
+              { bold: l.bold, color: l.color, align: align === 'right' ? 'right' : 'left' });
+          });
+          x += c.w;
+        });
+        y += h;
+        offset += take;
+        if (offset < maxLines) ensure(10000, name, tableHeader);
+      }
+    }
+    function finish(generatedAt) {
+      var gen = generatedAt && typeof generatedAt.getTime === 'function'
+        ? generatedAt : new Date();
+      var genText = 'Report Generated : ' + fmtTime(gen.getTime()) + ' | '
+        + String(gen.getDate()).padStart(2, '0') + ' ' + MONTHS[gen.getMonth()]
+        + " '" + String(gen.getFullYear()).slice(2);
+      ensure(30, '', null);
+      y += 16;
+      text(M, y, genText, 9.5, { color: MUTED });
+      pages.push(ops.join('\n'));
+      return assemble(pages, title, font, col, MUTED);
+    }
+    return { text: text, rect: rect, hline: hline, wrap: wrap, textWidth: textWidth,
+      fittedSize: fittedSize, newPage: newPage, ensure: ensure,
+      drawTableHeader: drawTableHeader, drawRow: drawRow, finish: finish,
+      get y() { return y; }, set y(v) { y = v; },
+      money: function (p) { return amountText(p, !!font); },
+      signed: function (p) { return signedText(p, !!font); } };
+  }
+
+  function assemble(pages, title, font, col, muted) {
+    var objects = [];
+    function add(body) { objects.push(body); return objects.length; }
+    function bytesOf(s) {
+      var b = new Uint8Array(s.length);
+      for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0xFF;
+      return b;
+    }
+    var fontIds;
+    if (font) {
+      var used = Object.keys(font.glyphOf).map(function (cp) {
+        return { cp: +cp, gid: font.glyphOf[cp] };
+      }).sort(function (a, b) { return a.gid - b.gid; });
+      var widths = used.map(function (u) {
+        return u.gid + ' [' + Math.round(font.widths[u.gid] || 500) + ']';
+      }).join(' ');
+      var cmap = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n'
+        + '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n'
+        + '/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n'
+        + '1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n';
+      for (var ci = 0; ci < used.length; ci += 100) {
+        var chunk = used.slice(ci, ci + 100);
+        cmap += chunk.length + ' beginbfchar\n' + chunk.map(function (u) {
+          return '<' + u.gid.toString(16).padStart(4, '0') + '> <'
+            + u.cp.toString(16).padStart(4, '0') + '>';
+        }).join('\n') + '\nendbfchar\n';
+      }
+      cmap += 'endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend';
+      var fontFileId = objects.length + 1;
+      var descriptorId = fontFileId + 1, cidFontId = descriptorId + 1;
+      var toUnicodeId = cidFontId + 1, type0Id = toUnicodeId + 1;
+      add({ stream: font.bytes, dict: '<< /Length ' + font.bytes.length
+        + ' /Length1 ' + font.bytes.length + ' >>' });
+      add('<< /Type /FontDescriptor /FontName /NotoSans /Flags 4 /FontBBox ['
+        + font.bbox.join(' ') + '] /Ascent 1069 /Descent -293 /CapHeight 714'
+        + ' /StemV 80 /FontFile2 ' + fontFileId + ' 0 R >>');
+      add('<< /Type /Font /Subtype /CIDFontType2 /BaseFont /NotoSans'
+        + ' /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>'
+        + ' /FontDescriptor ' + descriptorId + ' 0 R /DW 500 /W [' + widths + '] >>');
+      add({ stream: bytesOf(cmap), dict: '<< /Length ' + cmap.length + ' >>' });
+      add('<< /Type /Font /Subtype /Type0 /BaseFont /NotoSans /Encoding /Identity-H'
+        + ' /DescendantFonts [' + cidFontId + ' 0 R] /ToUnicode ' + toUnicodeId + ' 0 R >>');
+      fontIds = { F1: type0Id, F2: type0Id };
+    } else {
+      fontIds = {
+        F1: add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'),
+        F2: add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'),
+      };
+    }
+    var contentIds = pages.map(function (content, i) {
+      var label = 'Page ' + (i + 1) + ' of ' + pages.length;
+      var footer;
+      if (font) {
+        var hex = displayCodePoints(label).map(function (cp) {
+          return (font.glyphOf[cp] || 0).toString(16).padStart(4, '0');
+        }).join('');
+        footer = 'BT /F1 8 Tf ' + col(muted) + ' rg '
+          + (PAGE_W - M - label.length * 4.4).toFixed(1) + ' 42 Td <' + hex + '> Tj ET';
+      } else {
+        footer = 'BT /F1 8 Tf ' + col(muted) + ' rg '
+          + (PAGE_W - M - label.length * 4.4).toFixed(1) + ' 42 Td (' + label + ') Tj ET';
+      }
+      var stream = content + '\n' + footer;
+      return add({ stream: bytesOf(stream), dict: '<< /Length ' + stream.length + ' >>' });
+    });
+    var pagesId = objects.length + pages.length + 1;
+    var pageIds = pages.map(function (_, i) {
+      return add('<< /Type /Page /Parent ' + pagesId + ' 0 R /MediaBox [0 0 '
+        + PAGE_W + ' ' + PAGE_H + '] /Resources << /Font << /F1 ' + fontIds.F1
+        + ' 0 R /F2 ' + fontIds.F2 + ' 0 R >> >> /Contents ' + contentIds[i] + ' 0 R >>');
+    });
+    add('<< /Type /Pages /Kids [' + pageIds.map(function (id) { return id + ' 0 R'; }).join(' ')
+      + '] /Count ' + pages.length + ' >>');
+    var infoId = add('<< /Title (' + escPdf(title) + ') /Creator (SabkaSplit) >>');
+    var catalogId = add('<< /Type /Catalog /Pages ' + pagesId + ' 0 R >>');
+
+    var chunks = [], length = 0, offsets = [0];
+    function push(b) { chunks.push(b); length += b.length; }
+    push(bytesOf('%PDF-1.4\n'));
+    objects.forEach(function (body, i) {
+      offsets.push(length);
+      push(bytesOf((i + 1) + ' 0 obj\n'));
+      if (typeof body === 'string') push(bytesOf(body));
+      else {
+        push(bytesOf(body.dict + '\nstream\n'));
+        push(body.stream);
+        push(bytesOf('\nendstream'));
+      }
+      push(bytesOf('\nendobj\n'));
+    });
+    var xref = length;
+    var tail = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
+    for (var i = 1; i <= objects.length; i++) {
+      tail += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+    }
+    tail += 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root ' + catalogId
+      + ' 0 R /Info ' + infoId + ' 0 R >>\nstartxref\n' + xref + '\n%%EOF';
+    push(bytesOf(tail));
+    var out = new Uint8Array(length), pos = 0;
+    chunks.forEach(function (c) { out.set(c, pos); pos += c.length; });
+    return out;
+  }
+
+  function summaryBox(doc, cols, operators) {
+    // cols: [{label, amount, color, lines:[{text,color}]}] 3 columns, - and =
+    var x0 = M, w = TABLE_W, colX = [x0 + 28, x0 + 170, x0 + 314];
+    var maxLines = Math.max.apply(null, cols.map(function (c) { return c.lines.length; }));
+    var h = 96 + Math.max(0, maxLines - 2) * 16;
+    doc.rect(x0, doc.y, w, h, [1, 1, 1], BORDER);
+    cols.forEach(function (c, i) {
+      doc.text(colX[i], doc.y + 28, c.label, 11, {});
+      var amtSize = doc.fittedSize(c.amount, 13, i === 2 ? 190 : 128, true, 7);
+      doc.text(colX[i], doc.y + 52, c.amount, amtSize, { bold: true, color: c.color });
+      c.lines.forEach(function (l, li) {
+        var size = doc.fittedSize(l.text, 10, i === 2 ? 222 : 132, false, 6.5);
+        doc.text(colX[i], doc.y + 72 + li * 16, l.text, size, { color: l.color || INK });
+      });
+    });
+    if (operators !== false) {
+      doc.text(colX[1] - 28, doc.y + 28, '-', 12, {});
+      doc.text(colX[2] - 28, doc.y + 28, '=', 12, {});
+    }
+    doc.y += h + 12;
+  }
+  function statementHead(doc, name, heading, from, to) {
+    doc.newPage(name);
+    doc.y = 88;
+    doc.text(PAGE_W / 2, doc.y, heading, 17, { bold: true, align: 'center' });
+    doc.y += 24;
+    doc.text(PAGE_W / 2, doc.y,
+      fmtDate(from) + ' - ' + fmtDate(to) + ' (Date Range)', 13, { align: 'center' });
+    doc.y += 26;
+  }
+
+  // ---- Cashbook: exact reference columns/rows/info. Total Balance = cash
+  // in hand (online alag summary me), Daily Balance absolute + colour.
+  function buildCashbookPdfBytes(data) {
+    var book = data.book || {}, report = data.report || {};
+    var name = clean(book.name) || 'Cash book';
+    var doc = makeDoc(data.fontBytes, 'SabkaSplit Cashbook',
+      'SabkaSplit Cashbook', 'Cashbook Statement - ' + name);
+    var entries = (report.entries || []).slice();
+    var byDate = {};
+    entries.forEach(function (e) {
+      (byDate[e.entry_date] = byDate[e.entry_date] || []).push(e);
+    });
+    Object.values(byDate).forEach(function (list) {
+      list.sort(function (a, b) { return (b.created_at || 0) - (a.created_at || 0); });
+    });
+    var dayInfo = {};
+    (report.days || []).forEach(function (d) { dayInfo[d.date] = d; });
+    var dates = dateRange(report.from, report.to);
+    var openingCash = Number(report.opening_cash_paise
+      ?? report.opening_balance_paise ?? 0);
+    var closingCash = Number(report.cash_in_hand_paise
+      ?? (openingCash + Number(report.cash_in_paise || 0)
+        - Number(report.cash_out_paise || 0)));
+    var net = Number(report.total_in_paise || 0) - Number(report.total_out_paise || 0);
+
+    statementHead(doc, name, 'Cashbook Statement', report.from, report.to);
+    summaryBox(doc, [
+      { label: 'Total IN (+)', amount: doc.money(report.total_in_paise), color: GREEN,
+        lines: [{ text: 'Cash : ' + doc.money(report.cash_in_paise) },
+          { text: 'Online : ' + doc.money(report.online_in_paise) }] },
+      { label: 'Total OUT (-)', amount: doc.money(report.total_out_paise), color: RED,
+        lines: [{ text: 'Cash : ' + doc.money(report.cash_out_paise) },
+          { text: 'Online : ' + doc.money(report.online_out_paise) }] },
+      { label: 'Net Balance',
+        amount: doc.money(net) + (net < 0 ? ' Dr' : ' Cr'),
+        color: net < 0 ? RED : GREEN,
+        lines: [
+          { text: 'Total balance on ' + fmtShortYear(addDays(report.from, -1))
+            + ': ' + doc.signed(openingCash), color: GREEN },
+          { text: 'Total balance on ' + fmtShortYear(report.to)
+            + ': ' + doc.signed(closingCash), color: GREEN }] },
+    ]);
+    var cols = [
+      { w: 96, label: 'Date' },
+      { w: 110, label: 'Total IN', align: 'right', bg: IN_BG },
+      { w: 110, label: 'Total OUT', align: 'right', bg: OUT_BG },
+      { w: 110, label: 'Daily Balance', align: 'right' },
+      { w: 117, label: 'Total Balance', align: 'right' },
     ];
-    var cardW = (PAGE_W - 2 * M - 16) / 3;
-    cards.forEach(function (c, i) {
-      var x = M + i * (cardW + 8);
-      rect(x, y - 12, cardW, 54, SOFT);
-      text(x + 10, y + 4, c[0], 9.5, { color: MUTED, bold: true });
-      text(x + 10, y + 26, c[1], moneySize(c[1], 14, cardW - 16), { bold: true, color: c[2], noFit: true });
+    var header = function () { doc.drawTableHeader(cols); };
+    header();
+    var runningCash = openingCash;
+    dates.forEach(function (date) {
+      var dayEntries = byDate[date] || [];
+      var info = dayInfo[date] || {};
+      var tin = info.total_in_paise ?? dayEntries.filter(function (e) { return e.type === 'in'; })
+        .reduce(function (s, e) { return s + e.amount_paise; }, 0);
+      var tout = info.total_out_paise ?? dayEntries.filter(function (e) { return e.type === 'out'; })
+        .reduce(function (s, e) { return s + e.amount_paise; }, 0);
+      var cashNet = (info.cash_in_paise ?? dayEntries.filter(function (e) {
+          return e.type === 'in' && e.mode !== 'online'; })
+          .reduce(function (s, e) { return s + e.amount_paise; }, 0))
+        - (info.cash_out_paise ?? dayEntries.filter(function (e) {
+          return e.type === 'out' && e.mode !== 'online'; })
+          .reduce(function (s, e) { return s + e.amount_paise; }, 0));
+      runningCash += cashNet;
+      var daily = tin - tout;
+      doc.ensure(dayEntries.length ? 100 : 52, name, header);
+      doc.drawRow(cols, [
+        { bg: GROUP_BG, lines: [
+          { text: fmtDay(date), size: 11 },
+          { text: dayEntries.length + (dayEntries.length === 1 ? ' Entry' : ' Entries'),
+            size: 8.5, color: MUTED }] },
+        { bg: IN_BG, lines: [{ text: doc.money(tin), size: 11 }] },
+        { bg: OUT_BG, lines: [{ text: doc.money(tout), size: 11 }] },
+        { bg: GROUP_BG, lines: [{ text: doc.money(daily), size: 11,
+          color: daily < 0 ? RED : daily > 0 ? GREEN : INK }] },
+        { bg: GROUP_BG, lines: [{ text: doc.signed(runningCash), size: 11,
+          color: runningCash < 0 ? RED : GREEN }] },
+      ], name, header, 48);
+      dayEntries.forEach(function (e) {
+        var first = [{ text: fmtTime(e.created_at), size: 11 }];
+        var note = clean(e.note) || (e.type === 'in' ? 'Cash in' : 'Cash out');
+        first.push({ text: note, size: 8.5, color: MUTED });
+        if (e.mode === 'online') {
+          first.push({ text: 'ONLINE', size: 8, bold: true, color: BLUE });
+        }
+        doc.drawRow(cols, [
+          { lines: first },
+          { bg: IN_BG, lines: [{ text: e.type === 'in' ? doc.money(e.amount_paise) : '', size: 11 }] },
+          { bg: OUT_BG, lines: [{ text: e.type === 'out' ? doc.money(e.amount_paise) : '', size: 11 }] },
+          { lines: [{ text: '' }] },
+          { lines: [{ text: '' }] },
+        ], name, header, 48);
+      });
     });
-    y += 58;
-    text(M, y, 'Opening ' + moneySigned(report.opening_balance_paise || 0)
-      + '  -  Closing ' + moneySigned(report.closing_balance_paise || 0)
-      + '  -  ' + (report.entry_count || 0) + ' entries', 10, { color: MUTED, maxW: PAGE_W - 2 * M });
-    y += 10;
-    heading('Day by day');
-    text(M + 2, y, 'Date', 9, { bold: true, color: MUTED });
-    text(M + 300, y, 'IN', 9, { bold: true, color: MUTED, align: 'right' });
-    text(M + 400, y, 'OUT', 9, { bold: true, color: MUTED, align: 'right' });
-    text(PAGE_W - M, y, 'Closing', 9, { bold: true, color: MUTED, align: 'right' });
-    y += 8; line(M, y, PAGE_W - M); y += 16;
-    (report.days || []).slice().reverse().forEach(function (d, idx) {
-      ensure(24);
-      if (idx % 2 === 1) rect(M, y - 11, PAGE_W - 2 * M, 20, CREAM);
-      text(M + 2, y, fmtDate(d.date), 9.5, {});
-      var inS = money(d.total_in_paise), outS = money(d.total_out_paise), closeS = moneySigned(d.running_balance_paise);
-      text(M + 300, y, inS, moneySize(inS, 9.5, 96), { align: 'right', bold: true, color: GREEN, noFit: true });
-      text(M + 400, y, outS, moneySize(outS, 9.5, 96), { align: 'right', bold: true, color: RED, noFit: true });
-      text(PAGE_W - M, y, closeS, moneySize(closeS, 9.5, 110), { align: 'right', bold: true, noFit: true });
-      y += 20;
-    });
-    heading('Entries');
-    text(M + 2, y, 'Date', 9, { bold: true, color: MUTED });
-    text(M + 92, y, 'Note', 9, { bold: true, color: MUTED });
-    text(M + 330, y, 'Mode', 9, { bold: true, color: MUTED });
-    text(M + 420, y, 'IN', 9, { bold: true, color: MUTED, align: 'right' });
-    text(PAGE_W - M, y, 'OUT', 9, { bold: true, color: MUTED, align: 'right' });
-    y += 8; line(M, y, PAGE_W - M); y += 16;
-    (report.entries || []).slice().sort(function (a, b) {
+    doc.ensure(46, name, header);
+    doc.drawRow(cols, [
+      { bg: GRAND_BG, lines: [{ text: 'Grand Total', size: 11 }] },
+      { bg: GRAND_BG, lines: [{ text: doc.money(report.total_in_paise), size: 11 }] },
+      { bg: GRAND_BG, lines: [{ text: doc.money(report.total_out_paise), size: 11 }] },
+      { bg: GRAND_BG, lines: [{ text: '' }] },
+      { bg: GRAND_BG, lines: [{ text: doc.signed(closingCash).replace(/₹|Rs\. /, ''), size: 11 }] },
+    ], name, header, 38);
+    return doc.finish(data.generatedAt);
+  }
+
+  // ---- Split: same statement pattern, split fields clearly.
+  function buildListPdfBytes(data) {
+    var list = data.list || {}, name = clean(list.name) || 'List';
+    var members = data.members || [], me = data.me || {};
+    var nameOf = function (id) {
+      var m = members.find(function (x) { return x.id === id; });
+      return m ? clean(m.name) : '?';
+    };
+    var entries = (data.entries || []).slice().sort(function (a, b) {
       return String(a.entry_date).localeCompare(String(b.entry_date))
-        || (a.created_at || 0) - (b.created_at || 0);
-    }).forEach(function (e, idx) {
-      var noteLines = wrap(e.note || (e.type === 'in' ? 'Cash in' : 'Cash out'), 9.5, 228);
-      var rowH = Math.max(20, noteLines.length * 12 + 8);
-      ensure(rowH + 4);
-      if (idx % 2 === 1) rect(M, y - 11, PAGE_W - 2 * M, rowH, CREAM);
-      text(M + 2, y, fmtDate(e.entry_date), 9, { maxW: 86 });
-      noteLines.forEach(function (l, i) { text(M + 92, y + i * 12, l, 9.5, { noFit: true }); });
-      text(M + 330, y, e.mode === 'online' ? 'Online' : 'Cash', 9.5, {});
-      var amt = money(e.amount_paise);
-      if (e.type === 'in') text(M + 420, y, amt, moneySize(amt, 9.5, 92), { align: 'right', bold: true, color: GREEN, noFit: true });
-      else text(PAGE_W - M, y, amt, moneySize(amt, 9.5, 92), { align: 'right', bold: true, color: RED, noFit: true });
-      y += rowH;
+        || (b.created_at || 0) - (a.created_at || 0);
     });
-    ensure(40); y += 6; line(M, y, PAGE_W - M); y += 18;
-    text(M + 2, y, 'Net balance (IN - OUT)', 10.5, { bold: true });
-    var netS = moneySigned(report.net_balance_paise || 0);
-    text(PAGE_W - M, y, netS, moneySize(netS, 11, 190), { bold: true, align: 'right', noFit: true });
-    y += 22;
-    text(M, y, 'Made with SabkaSplit Cashbook. Split bills, not friendships. Amounts in Rs. (INR).',
-      8.5, { color: MUTED, maxW: PAGE_W - 2 * M });
-    pages.push(ops.join('\n'));
-    return assemblePdf(pages, 'SabkaSplit Cashbook - ' + (clean(book.name) || 'Cash book') + ' report');
+    var settlements = (data.settlements || []).slice().sort(function (a, b) {
+      return (a.created_at || 0) - (b.created_at || 0);
+    });
+    var datesAll = entries.map(function (e) { return e.entry_date; })
+      .concat(settlements.map(function (s) {
+        return new Date(s.created_at || Date.now()).toISOString().slice(0, 10);
+      })).filter(Boolean).sort();
+    var from = datesAll[0] || new Date().toISOString().slice(0, 10);
+    var to = datesAll[datesAll.length - 1] || from;
+    var sumType = function (t) {
+      return entries.filter(function (e) { return e.type === t; })
+        .reduce(function (s, e) { return s + e.amount_paise; }, 0);
+    };
+    var totalExpense = sumType('expense');
+    var settled = settlements.filter(function (s) { return s.status === 'confirmed'; })
+      .reduce(function (s, x) { return s + x.amount_paise; }, 0);
+    var disputed = settlements.filter(function (s) { return s.status === 'disputed'; })
+      .reduce(function (s, x) { return s + x.amount_paise; }, 0);
+    var balances = (data.balances || []).slice()
+      .sort(function (a, b) { return b.net_paise - a.net_paise; });
+    var outstanding = balances.filter(function (b) { return b.net_paise > 0; })
+      .reduce(function (s, b) { return s + b.net_paise; }, 0);
+    var doc = makeDoc(data.fontBytes, 'SabkaSplit Split',
+      'SabkaSplit Split', 'Split Statement - ' + name);
+    statementHead(doc, name, 'Split Statement', from, to);
+    summaryBox(doc, [
+      { label: 'Total Expense', amount: doc.money(totalExpense), color: GREEN,
+        lines: [{ text: 'Expense : ' + doc.money(totalExpense) },
+          { text: 'Income : ' + doc.money(sumType('income')) },
+          { text: 'Transfer : ' + doc.money(sumType('transfer')) }] },
+      { label: 'Settled', amount: doc.money(settled), color: RED,
+        lines: [{ text: 'Settled : ' + doc.money(settled) },
+          { text: 'Objection : ' + doc.money(disputed) },
+          { text: entries.length + (entries.length === 1 ? ' Entry' : ' Entries')
+            + ' · ' + members.length + (members.length === 1 ? ' Member' : ' Members') }] },
+      { label: 'Outstanding', amount: doc.money(outstanding),
+        color: outstanding ? RED : GREEN,
+        lines: balances.length ? balances.map(function (b) {
+          return { text: nameOf(b.member_id) + (b.member_id === me.id ? ' (you)' : '')
+            + ': ' + doc.signed(b.net_paise),
+            color: b.net_paise < 0 ? RED : b.net_paise > 0 ? GREEN : INK };
+        }) : [{ text: 'All settled', color: GREEN }] },
+    ], false);
+    var cols = [
+      { w: 82, label: 'Date' },
+      { w: 150, label: 'Description' },
+      { w: 92, label: 'Paid by' },
+      { w: 127, label: 'Split among' },
+      { w: 92, label: 'Amount', align: 'right', bg: IN_BG },
+    ];
+    var header = function () { doc.drawTableHeader(cols); };
+    header();
+    var byDate = {};
+    entries.forEach(function (e) { (byDate[e.entry_date] = byDate[e.entry_date] || []).push(e); });
+    if (!entries.length) {
+      doc.drawRow(cols, [
+        { lines: [{ text: fmtDay(from), size: 11 },
+          { text: '0 Entries', size: 8.5, color: MUTED }] },
+        { lines: [{ text: 'No entries yet', size: 10.5, color: MUTED }] },
+        { lines: [{ text: '' }] }, { lines: [{ text: '' }] },
+        { bg: IN_BG, lines: [{ text: doc.money(0), size: 11 }] },
+      ], name, header, 48);
+    }
+    (entries.length ? dateRange(from, to) : []).forEach(function (date) {
+      var dayEntries = byDate[date] || [];
+      if (!dayEntries.length && entries.length) {
+        // Empty days sirf tab jab range chhoti ho; lambi range me sirf entry days.
+        if ((new Date(to) - new Date(from)) / 86400000 > 366) return;
+      }
+      var dayTotal = dayEntries.filter(function (e) { return e.type === 'expense'; })
+        .reduce(function (s, e) { return s + e.amount_paise; }, 0);
+      doc.ensure(dayEntries.length ? 100 : 52, name, header);
+      doc.drawRow(cols, [
+        { bg: GROUP_BG, lines: [{ text: fmtDay(date), size: 11 },
+          { text: dayEntries.length + (dayEntries.length === 1 ? ' Entry' : ' Entries'),
+            size: 8.5, color: MUTED }] },
+        { bg: GROUP_BG, lines: [{ text: 'Day total', size: 10.5, color: MUTED }] },
+        { bg: GROUP_BG, lines: [{ text: '' }] },
+        { bg: GROUP_BG, lines: [{ text: '' }] },
+        { bg: IN_BG, lines: [{ text: doc.money(dayTotal), size: 11 }] },
+      ], name, header, 48);
+      dayEntries.forEach(function (e) {
+        var cat = (data.categoryLabels || {})[e.category] || e.category || 'Other';
+        var participants = (e.splits || []).map(function (s) {
+          return nameOf(s.member_id) + ' ' + doc.money(s.amount_paise);
+        }).join('; ');
+        doc.drawRow(cols, [
+          { lines: [{ text: fmtTime(e.created_at), size: 11 }] },
+          { lines: [{ text: clean(e.description) || 'Entry', size: 10.5 },
+            { text: 'Category: ' + cat + ' · Type: ' + e.type,
+              size: 8.5, color: MUTED }] },
+          { lines: [{ text: nameOf(e.payer_id), size: 10.5 }] },
+          { lines: [{ text: participants || '-', size: 9.5 }] },
+          { bg: IN_BG, lines: [{ text: doc.money(e.amount_paise), size: 11 }] },
+        ], name, header, 48);
+      });
+    });
+    doc.ensure(46, name, header);
+    doc.drawRow(cols, [
+      { bg: GRAND_BG, lines: [{ text: 'Grand Total', size: 11 }] },
+      { bg: GRAND_BG, lines: [{ text: 'Total Expense', size: 10.5, color: MUTED }] },
+      { bg: GRAND_BG, lines: [{ text: '' }] },
+      { bg: GRAND_BG, lines: [{ text: '' }] },
+      { bg: GRAND_BG, lines: [{ text: doc.money(totalExpense), size: 11 }] },
+    ], name, header, 38);
+    if (settlements.length) {
+      doc.ensure(90, name, header);
+      doc.y += 14;
+      doc.text(M, doc.y, 'Settlements', 13, { bold: true });
+      doc.y += 12;
+      header();
+      settlements.forEach(function (s) {
+        var d = new Date(s.created_at || Date.now()).toISOString().slice(0, 10);
+        doc.drawRow(cols, [
+          { lines: [{ text: fmtDay(d), size: 11 },
+            { text: fmtTime(s.created_at), size: 8.5, color: MUTED }] },
+          { lines: [{ text: nameOf(s.from_id) + ' -> ' + nameOf(s.to_id), size: 10.5 },
+            { text: 'Status: ' + s.status, size: 8.5, color: MUTED }] },
+          { lines: [{ text: nameOf(s.from_id), size: 10.5 }] },
+          { lines: [{ text: nameOf(s.to_id), size: 10.5 }] },
+          { bg: OUT_BG, lines: [{ text: doc.money(s.amount_paise), size: 11 }] },
+        ], name, header, 48);
+      });
+    }
+    return doc.finish(data.generatedAt);
   }
 
-  function cashbookPdfFilename(bookName, date) {
-    var d = (date && typeof date.getTime === 'function' && !isNaN(date.getTime())) ? date : new Date();
-    var safe = clean(bookName).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'Cashbook';
-    return 'SabkaSplit-Cashbook-' + safe + '-' + d.toISOString().slice(0, 10) + '.pdf';
+  function stamp(d) {
+    var p = parseDate(d);
+    return p ? String(p.day).padStart(2, '0') + '.' + String(p.mo).padStart(2, '0')
+      + '.' + p.y : '';
   }
-
-  function pdfFilename(listName, date) {
-    var d = (date && typeof date.getTime === 'function' && !isNaN(date.getTime())) ? date : new Date();
-    var stamp = d.toISOString().slice(0, 10);
-    var safe = clean(listName).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'List';
-    return 'SabkaSplit-' + safe + '-' + stamp + '.pdf';
+  function cashbookPdfFilename(bookName, from, to) {
+    if (from && to && typeof from === 'string') {
+      return 'Cashbook-Detailed-' + stamp(from) + '-' + stamp(to) + '.pdf';
+    }
+    var d = (from && typeof from.getTime === 'function') ? from : new Date();
+    var iso = d.toISOString().slice(0, 10);
+    return 'Cashbook-Detailed-' + stamp(iso) + '-' + stamp(iso) + '.pdf';
   }
-
-  var api = { buildListPdfBytes: buildListPdfBytes, pdfFilename: pdfFilename, buildCashbookPdfBytes: buildCashbookPdfBytes, cashbookPdfFilename: cashbookPdfFilename, _clean: clean };
+  function pdfFilename(listName, from, to) {
+    if (from && to && typeof from === 'string') {
+      return 'Split-Detailed-' + stamp(from) + '-' + stamp(to) + '.pdf';
+    }
+    var d = (from && typeof from.getTime === 'function') ? from : new Date();
+    var iso = d.toISOString().slice(0, 10);
+    return 'Split-Detailed-' + stamp(iso) + '-' + stamp(iso) + '.pdf';
+  }
+  var api = { buildListPdfBytes: buildListPdfBytes, pdfFilename: pdfFilename,
+    buildCashbookPdfBytes: buildCashbookPdfBytes,
+    cashbookPdfFilename: cashbookPdfFilename, _clean: clean };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.TKPDF = api;
 })(typeof window !== 'undefined' ? window : globalThis);

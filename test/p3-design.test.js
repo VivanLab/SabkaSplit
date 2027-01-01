@@ -121,9 +121,9 @@ test('p3 admin: blue stat cards, compact rows, client search filter, Delete insi
     assert.ok(css.includes(x), x);
 });
 
-test('p3 pdf: category mini chart in bytes, summary kept, share message list name+balance', () => {
-  assert.ok(pdfSrc.includes("heading('Category summary')"));
-  assert.ok(pdfSrc.includes("'Other categories'"));
+test('p3 pdf: split statement summary/category kept, share message list name+balance', () => {
+  assert.ok(pdfSrc.includes("'Split Statement'"));
+  assert.ok(pdfSrc.includes("'Split among'"));
   const ctx = { console };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -148,12 +148,11 @@ test('p3 pdf: category mini chart in bytes, summary kept, share message list nam
   });
   const text = Buffer.from(bytes).toString('latin1');
   assert.ok(text.startsWith('%PDF-1.4'));
-  assert.match(text, /\(Category summary\)/);
-  assert.match(text, /\(Stay\)/);
-  assert.match(text, /Rs\. 3,000 61%/);
-  assert.match(text, /\(Other categories\)/, '6th category grouped');
-  assert.match(text, /\(Member balances\)/);
-  assert.ok(text.indexOf('Category summary') < text.indexOf('Member balances'));
+  assert.match(text, /Split Statement/);
+  assert.match(text, /Category: Stay/);
+  assert.match(text, /Rs\. 4,900\.00/, 'total expense');
+  assert.match(text, /Outstanding/);
+  assert.ok(text.indexOf('Total Expense') < text.indexOf('Split among'));
   // share messages: invite WhatsApp + remind carry list name and balance
   const invite = slice('function openInviteSheet()', '// UPI link with exact remaining amount');
   for (const x of ['My balance in this list: I am owed', 'My balance in this list: I owe',
@@ -180,8 +179,8 @@ test('p3 insights/history: summary, category/member bars, History label kept acc
     '.history-timeline .act-card{border-radius:18px}']) assert.ok(css.includes(x), x);
 });
 
-test('p3 version ss-v1.12.75, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
-  assert.ok(app.includes("VERSION = 'ss-v1.12.75'"));
+test('p3 version ss-v1.12.76, no-cut widths, entry sheet + sticky/footer markers untouched', () => {
+  assert.ok(app.includes("VERSION = 'ss-v1.12.76'"));
   assert.ok(css.includes('ss-v1.12.33 P3 design batch'));
   assert.ok(css.includes('@media (max-width:360px)'));
   assert.ok(css.includes('overflow-wrap:anywhere'));

@@ -712,3 +712,77 @@ html[data-theme="dark"] body .cash-day-eq.net b{color:#8fc2ff}
 .cash-daypage-dayhead{margin-top:14px}
 .cash-daypage-addbar{grid-template-columns:1fr}
 .cash-daypage-add{background:var(--blue);border-color:var(--blue);color:#fff}
+
+/* ss-v1.12.76 local: reference typography — patla/chhota system font
+   (400/500), compact rows, summary amounts ek line auto-fit, kabhi
+   number ke beech wrap nahi. Inputs 16px hi rehte hain. */
+body .stickyhead.cash-sticky .cash-blue-head{padding:calc(7px + env(safe-area-inset-top)) 12px 8px}
+body .stickyhead.cash-sticky .cash-title{font-size:16.5px;font-weight:500;letter-spacing:.1px}
+body .stickyhead.cash-sticky .cash-head-ic{width:24px;height:24px;font-size:14px}
+body .stickyhead.cash-sticky .cash-search-main{margin-top:6px;min-height:38px;border-radius:10px}
+body .stickyhead.cash-sticky .cash-search-main>span{font-size:17px}
+body .cash-report-range{padding:0 10px 8px;gap:7px}
+body .cash-report-date{gap:5px}
+body .cash-report-date>span{font-size:14px}
+body .cash-report-date b{font-size:12.5px;font-weight:500;letter-spacing:.1px}
+body .cash-report-filter{width:40px;border-radius:11px}
+body .cash-report-filter svg{width:22px;height:22px}
+body .cash-report-totals{padding:7px 8px;gap:4px}
+body .cash-report-total small{font-size:10.5px;font-weight:400;letter-spacing:.2px}
+body .cash-report-total b{font-size:min(13px,3.45vw);font-weight:500;line-height:1.15;
+  letter-spacing:-.2px;white-space:nowrap;overflow-wrap:normal;font-variant-numeric:tabular-nums}
+body .cash-report-op{font-size:12px;font-weight:400}
+body .cash-report-details-toggle{width:28px;height:28px;font-size:17px;font-weight:400}
+body .cash-report-details{padding:5px 12px 7px;gap:8px}
+body .cash-report-details small{font-size:10.5px;font-weight:400}
+body .cash-report-details b{font-size:min(12px,3.2vw);font-weight:500;white-space:nowrap;
+  overflow-wrap:normal;font-variant-numeric:tabular-nums}
+body .cash-report-cols{padding:4px 10px;font-size:10.5px;font-weight:500;letter-spacing:.2px}
+body .cash-report-days{gap:2px;padding-top:3px}
+body .cash-report-day{min-height:34px;padding:3px 9px;border-radius:10px}
+body .cash-report-day b{font-size:min(12.5px,3.3vw);font-weight:500;white-space:nowrap;
+  overflow-wrap:normal;font-variant-numeric:tabular-nums}
+body .cash-report-day-date{font-size:12px;font-weight:400}
+body .cash-report-chev{font-size:15px;font-weight:400}
+body .cash-report-download{min-height:44px;border-width:1.5px;border-radius:12px;
+  font-size:13.5px;font-weight:500}
+body .cash-summary-strip{padding:6px 7px 6px 9px}
+body .cash-summary-item b{font-size:min(13px,3.5vw);font-weight:500;white-space:nowrap;overflow-wrap:normal}
+body .cash-summary-item small{font-size:11px;font-weight:400}
+body .cash-summary-details small{font-size:10.5px;font-weight:400}
+body .cash-summary-details b{font-size:min(12px,3.2vw);font-weight:500;white-space:nowrap;overflow-wrap:normal}
+body .cash-day-label b,body .cash-day-total b{font-size:12.5px;font-weight:500}
+body .cash-entry{min-height:42px}
+body .cash-entry.cash-entry-no-note{min-height:34px}
+body .cash-entry-note{font-size:12px;font-weight:400}
+body .cash-entry-time,body .cash-entry-meta{font-size:10px;font-weight:400}
+body .cash-entry-out,body .cash-entry-in,body .cash-entry-amt{
+  font-size:min(12.5px,3.4vw);font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
+body .cash-inout-bar button{min-height:44px;padding:8px 4px;font-size:13.5px;font-weight:500;border-radius:12px}
+body .cash-day-sheet{font-size:12.5px}
+body .cash-day-sheet-head h2{font-size:14.5px;font-weight:500}
+body .cash-day-eq span{padding:5px 3px;font-size:12px;font-weight:500}
+body .cash-day-eq b{padding:6px 3px;font-size:min(12.5px,3.3vw);font-weight:500;
+  white-space:nowrap;overflow-wrap:normal}
+body .cash-day-op{font-size:13px;font-weight:400}
+body .cash-day-detail h3{padding:6px;font-size:11.5px;font-weight:500}
+body .cash-day-mode{min-height:34px;padding:4px 8px}
+body .cash-day-mode b{font-size:min(12px,3.2vw);font-weight:500;white-space:nowrap;overflow-wrap:normal}
+body .cash-day-running-head b{font-size:13.5px;font-weight:500}
+body .cash-day-running>div{min-height:32px}
+body .cash-day-running b{font-size:min(12.5px,3.3vw);font-weight:500;white-space:nowrap;overflow-wrap:normal}
+body .cash-day-range-meta small{font-size:10.5px;font-weight:400}
+body .cash-day-range-meta b{font-size:min(12.5px,3.3vw);font-weight:500;white-space:nowrap;overflow-wrap:normal}
+body .cash-entry-sheet .cash-entry-head .title{font-size:14.5px;font-weight:500}
+body .cash-entry-sheet .seg button{min-height:35px;font-size:14px;font-weight:500}
+body .cash-entry-sheet .cash-save-btn{height:36px;font-size:14px;font-weight:500}
+body .cash-entry-sheet .cash-save-btn span{font-size:14px;font-weight:500}
+body .cash-entry-sheet .cash-amount-input{height:46px;min-height:46px;font-size:25px;font-weight:500}
+body .cash-entry-sheet .cash-calc button{font-size:16px;font-weight:400}
+body .cash-entry-sheet label{font-size:11.5px;font-weight:400}
+body .home-summary strong{font-size:clamp(17px,5.6vw,20px);font-weight:500;white-space:nowrap}
+body .settle-summary-amt{font-size:clamp(17px,5.6vw,20px);font-weight:500}
+body .settle-summary-amt.amt-xl{font-size:clamp(15.5px,5vw,18px)}
+body .settle-summary-amt.amt-xxl{font-size:clamp(13.5px,4.4vw,15.5px)}
+body .bal-amt{font-weight:500}
+body .bal-flow-compact .bal-amt{font-size:15px;font-weight:500}
